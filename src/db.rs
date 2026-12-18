@@ -115,6 +115,32 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
     if !has_cat {
         conn.execute_batch("ALTER TABLE messages ADD COLUMN category TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
+    // added in 0.4: header-first sync and two-way sync markers
+    let has = |table: &str, col: &str| -> R<bool> {
+        conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name='{col}'"))
+            .and_then(|mut st| st.exists([]))
+            .map_err(err)
+    };
+    if !has("messages", "body_state")? {
+        // 1 = the whole message is stored, 0 = only its headers so far
+        conn.execute_batch("ALTER TABLE messages ADD COLUMN body_state INTEGER NOT NULL DEFAULT 1;").map_err(err)?;
+    }
+    if !has("folders", "modseq")? {
+        conn.execute_batch(
+            "ALTER TABLE folders ADD COLUMN modseq INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE folders ADD COLUMN uid_next INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE folders ADD COLUMN complete INTEGER NOT NULL DEFAULT 0;",
+        )
+        .map_err(err)?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_msg_uid ON messages(folder_id, remote_uid);
+         CREATE INDEX IF NOT EXISTS idx_msg_body ON messages(account_id, body_state);",
+    )
+    .map_err(err)?;
+    // Gmail's [Gmail]/All Mail holds every email, so it is shown under Gmail's own name
+    conn.execute("UPDATE folders SET name='All Mail' WHERE remote_path='[Gmail]/All Mail' AND name<>'All Mail'", []).map_err(err)?;
+    conn.execute("UPDATE folders SET name='All Mail' WHERE remote_path='[Google Mail]/All Mail' AND name<>'All Mail'", []).map_err(err)?;
     Ok(())
 }
 
@@ -361,9 +387,10 @@ pub struct MsgHeader {
     pub priority: i64,
     pub tags: Vec<String>,
     pub category: String,
+    pub downloaded: bool,
 }
 
-pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category";
+pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state";
 
 pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
     let tags: String = r.get(23)?;
@@ -393,6 +420,7 @@ pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
         priority: r.get(22)?,
         tags: split_tags(&tags),
         category: r.get(24)?,
+        downloaded: r.get::<_, i64>(25)? != 0,
     })
 }
 
@@ -569,6 +597,30 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
         .map_err(err)?;
     }
     Ok(id)
+}
+
+/// Stores the full message for a row that so far only had its headers.
+pub fn fill_body(conn: &Connection, id: i64, m: &NewMessage) -> R<()> {
+    let text = if m.body_text.is_empty() { html_to_text(&m.body_html) } else { m.body_text.clone() };
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    tx.execute(
+        "UPDATE messages SET body_html=?2, body_text=?3, snippet=?4, has_attachments=?5, raw=?6, body_state=1,
+         category=CASE WHEN category='' THEN ?7 ELSE category END WHERE id=?1",
+        params![
+            id, m.body_html, text, snippet_of(&text), (!m.attachments.is_empty()) as i64, m.raw,
+            m.raw.as_deref().map(crate::category::classify).unwrap_or("")
+        ],
+    )
+    .map_err(err)?;
+    tx.execute("DELETE FROM attachments WHERE message_id=?1", [id]).map_err(err)?;
+    for (name, mime, data) in &m.attachments {
+        tx.execute(
+            "INSERT INTO attachments(message_id,filename,mime,size,data) VALUES(?1,?2,?3,?4,?5)",
+            params![id, name, mime, data.len() as i64, data],
+        )
+        .map_err(err)?;
+    }
+    tx.commit().map_err(err)
 }
 
 /// Puts every copy of a message and every reply into one conversation again.

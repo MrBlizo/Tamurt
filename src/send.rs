@@ -460,7 +460,7 @@ pub async fn send_outbox(state: State<'_, AppState>) -> R<Value> {
 
 // ---------------------------------------------------------------- receive
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NewMailItem {
     id: i64,
@@ -480,7 +480,7 @@ pub struct GetMailResult {
     checked: Vec<i64>,
 }
 
-fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem> {
+pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem> {
     let (subject, from_addr, from_name, body): (String, String, String, String) = c
         .query_row("SELECT subject, from_addr, from_name, body_text FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?;

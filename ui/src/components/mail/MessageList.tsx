@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare,
 } from "lucide-react";
@@ -178,11 +178,38 @@ export function MessageList(props: {
   const bodyRef = useRef<HTMLDivElement>(null);
   const tagMap = useMemo(() => new Map(app.tags.map((t) => [t.key, t])), [app.tags]);
 
+  // Only the rows near the screen are drawn, so 50,000 emails scroll as smoothly as 50.
+  // Rows have fixed heights (measured from the first drawn row), which places every row exactly.
+  const [win, setWin] = useState({ top: 0, h: 900 });
+  const [sizes, setSizes] = useState({ row: 27, card: 74, group: 31 });
+  const posRef = useRef(new Map<number, [number, number]>());
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const update = () => setWin((w) => (Math.abs(w.top - el.scrollTop) < 60 && w.h === el.clientHeight ? w : { top: el.scrollTop, h: el.clientHeight }));
+    const ro = new ResizeObserver(update);
+    el.addEventListener("scroll", update, { passive: true });
+    ro.observe(el);
+    update();
+    return () => { el.removeEventListener("scroll", update); ro.disconnect(); };
+  }, [props.mode]);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const h = (sel: string, d: number) => (el.querySelector(sel) as HTMLElement | null)?.offsetHeight || d;
+    const next = { row: h(".tr", sizes.row), card: h(".card-row", sizes.card), group: h(".ol-group:not(.floating)", sizes.group) };
+    if (next.row !== sizes.row || next.card !== sizes.card || next.group !== sizes.group) setSizes(next);
+  });
   useEffect(() => {
     if (props.focusId == null) return;
-    const el = bodyRef.current?.querySelector(`[data-id="${props.focusId}"]`) as HTMLElement | null;
-    el?.scrollIntoView({ block: "nearest" });
+    const el = bodyRef.current;
+    const pos = posRef.current.get(props.focusId);
+    if (!el || !pos) return;
+    const [top, h] = pos;
+    if (top < el.scrollTop) el.scrollTop = top - (props.mode === "cards" ? sizes.group : 0);
+    else if (top + h > el.scrollTop + el.clientHeight) el.scrollTop = top + h - el.clientHeight;
   }, [props.focusId]);
+  const OVERSCAN = 900;
 
   const sortBy = (k?: string) => {
     if (!k) return;
@@ -298,7 +325,29 @@ export function MessageList(props: {
       { label: byDate ? "Newest on top" : "Z to A", checked: sortDir === "desc", radio: true, onClick: () => app.setSetting("view.sortDir", "desc") },
       { label: byDate ? "Oldest on top" : "A to Z", checked: sortDir === "asc", radio: true, onClick: () => app.setSetting("view.sortDir", "asc") },
     ];
-    let lastGroup = "";
+    type Item = { kind: "g"; label: string; top: number } | { kind: "r"; r: Row; top: number };
+    const items: Item[] = [];
+    const pos = new Map<number, [number, number]>();
+    let y = 0, lastGroup = "";
+    for (const r of props.rows) {
+      const group = byDate && r.depth === 0 ? dateGroup(r.latest) : "";
+      if (group && group !== lastGroup) { items.push({ kind: "g", label: group, top: y }); y += sizes.group; lastGroup = group; }
+      items.push({ kind: "r", r, top: y });
+      pos.set(r.m.id, [y, sizes.card]);
+      y += sizes.card;
+    }
+    posRef.current = pos;
+    const total = y;
+    const lo = win.top - OVERSCAN, hi = win.top + win.h + OVERSCAN;
+    let first = items.findIndex((it) => it.top + sizes.card >= lo);
+    if (first < 0) first = items.length;
+    let last = first;
+    while (last < items.length && items[last].top <= hi) last++;
+    const shown = items.slice(first, last);
+    const padTop = shown.length ? shown[0].top : 0;
+    const padBottom = Math.max(0, total - (last < items.length ? items[last].top : total));
+    // the heading of the group the screen starts in stays on top while scrolling
+    const lead = shown[0]?.kind === "r" ? [...items.slice(0, first)].reverse().find((it) => it.kind === "g") : undefined;
     return (
       <div className="ol-list">
         <div className="ol-head">
@@ -322,17 +371,17 @@ export function MessageList(props: {
         {catTabs}
         <div className="msg-list cards" ref={bodyRef} tabIndex={0} role="listbox" aria-label="Messages" aria-multiselectable>
           {props.rows.length === 0 && <div className="empty-list">{props.emptyText}</div>}
-          {props.rows.map((r) => {
+          <div style={{ height: padTop }} />
+          {lead && lead.kind === "g" && <div className="ol-group floating" style={{ marginBottom: -sizes.group }}>{lead.label}</div>}
+          {shown.map((it) => {
+            if (it.kind === "g") return <div key={"g" + it.label + it.top} className="ol-group">{it.label}</div>;
+            const r = it.r;
             const m = r.m;
             const who = props.sentLike ? m.to.split(",").map((s) => nameOf(s)).join(", ") : m.fromName || m.fromAddr;
             const unread = !m.read || (r.root && r.collapsed && r.unreadInThread > 0);
-            const group = byDate && r.depth === 0 ? dateGroup(r.latest) : "";
-            const showGroup = group && group !== lastGroup;
-            if (group) lastGroup = group;
             const sel = props.selected.has(m.id);
             return (
               <React.Fragment key={m.id}>
-                {showGroup && <div className="ol-group">{group}</div>}
                 <div data-id={m.id} draggable onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
                   className={"card-row" + (sel ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "")}
                   style={{ paddingLeft: 14 + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}) }}
@@ -370,6 +419,7 @@ export function MessageList(props: {
               </React.Fragment>
             );
           })}
+          <div style={{ height: padBottom }} />
         </div>
       </div>
     );
@@ -395,12 +445,20 @@ export function MessageList(props: {
       </div>
       <div className="msg-body" ref={bodyRef} tabIndex={0}>
         {props.rows.length === 0 && <div className="empty-list">{props.emptyText}</div>}
-        {props.rows.map((r) => {
+        {(() => {
+          const rh = sizes.row;
+          const pos = new Map<number, [number, number]>();
+          props.rows.forEach((r, i) => pos.set(r.m.id, [i * rh, rh]));
+          posRef.current = pos;
+          const first = Math.max(0, Math.floor((win.top - OVERSCAN) / rh));
+          return <div style={{ height: first * rh }} />;
+        })()}
+        {props.rows.slice(Math.max(0, Math.floor((win.top - OVERSCAN) / sizes.row)), Math.min(props.rows.length, Math.ceil((win.top + win.h + OVERSCAN) / sizes.row))).map((r) => {
           const m = r.m;
           const color = rowColor(m);
           return (
             <div key={m.id} data-id={m.id} draggable onDragStart={(e) => onDragStart(e, r)}
-              className={"tr" + (props.selected.has(m.id) ? " selected" : "") + (m.read ? "" : " unread") + (r.root && r.collapsed && r.unreadInThread ? " unread" : "") + (props.focusId === m.id ? " focused" : "") + (m.junk ? " is-junk" : "")}
+              className={"tr" + ((posRef.current.get(m.id)?.[0] ?? 0) / sizes.row % 2 ? " alt" : "") + (props.selected.has(m.id) ? " selected" : "") + (m.read ? "" : " unread") + (r.root && r.collapsed && r.unreadInThread ? " unread" : "") + (props.focusId === m.id ? " focused" : "") + (m.junk ? " is-junk" : "")}
               style={color ? ({ "--tag-color": color } as React.CSSProperties) : undefined}
               onClick={(e) => props.onRowClick(r, e)} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
               <div className="td icon-col sel-col">{rowBox(r)}</div>
@@ -413,6 +471,7 @@ export function MessageList(props: {
             </div>
           );
         })}
+        <div style={{ height: Math.max(0, props.rows.length - Math.ceil((win.top + win.h + OVERSCAN) / sizes.row)) * sizes.row }} />
       </div>
     </div>
   );

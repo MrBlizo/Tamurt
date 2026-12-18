@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
 
 export const DEFAULTS: Record<string, any> = {
@@ -152,6 +153,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [composes, setComposes] = useState<ComposeWin[]>([]);
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState("");
+  const accountsRef = useRef<Account[]>([]);
+  accountsRef.current = accounts;
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [focusRequest, setFocusRequest] = useState<Ctx["focusRequest"]>(null);
   const undoStack = useRef<UndoEntry[]>([]);
@@ -267,10 +270,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const identitiesFor = useCallback((accountId: number) => identities.filter((i) => i.parentId === accountId), [identities]);
   const space = useCallback(() => tabs.find((t) => t.id === active)?.kind || "mail", [tabs, active]);
 
-  // periodic mail check for real accounts
+  // the background engine syncs IMAP accounts by itself and tells us what changed
+  const showNewMail = useCallback((items: NewMailItem[]) => {
+    const fresh = items.filter((m) => !m.junk);
+    if (!fresh.length) return;
+    setStatus(`${fresh.length} new message${fresh.length > 1 ? "s" : ""} received`);
+    if (settingsRef.current["notify.alert"] !== false) {
+      const id = toastSeq++;
+      setAlerts((a) => [...a, { id, items: fresh }]);
+      const secs = settingsRef.current["notify.seconds"] ?? DEFAULTS["notify.seconds"];
+      setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), secs * 1000);
+    }
+    if (settingsRef.current["notify.sound"]) beep();
+  }, []);
   useEffect(() => {
     if (!boot || boot.screenshot) return;
-    const real = accounts.filter((a) => (a.kind === "imap" || a.kind === "pop3") && a.checkEvery > 0);
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    // many folders can report at once: reload once, a moment later
+    const soon = () => { if (!pending) pending = setTimeout(() => { pending = null; invalidate(); }, 400); };
+    const offs: Promise<UnlistenFn>[] = [
+      listen("mail-changed", soon),
+      listen<NewMailItem[]>("mail-new", (e) => { showNewMail(e.payload); soon(); }),
+      listen<{ accountId: number; state: string; detail: string }>("mail-sync", (e) => {
+        const name = accountsRef.current.find((a) => a.id === e.payload.accountId)?.name || "";
+        if (e.payload.state === "syncing") setStatus(`Checking ${name}...`);
+        else if (e.payload.state === "idle") setStatus((s) => (s.startsWith("Checking") ? "Up to date" : s));
+        else if (e.payload.state === "error") setStatus(`${name}: ${e.payload.detail}`);
+      }),
+    ];
+    return () => { if (pending) clearTimeout(pending); offs.forEach((p) => p.then((f) => f())); };
+  }, [boot, invalidate, showNewMail]);
+
+  // periodic mail check for POP3 accounts (IMAP ones are kept up to date by the engine)
+  useEffect(() => {
+    if (!boot || boot.screenshot) return;
+    const real = accounts.filter((a) => a.kind === "pop3" && a.checkEvery > 0);
     const timers = real.map((a) => setInterval(() => getNewMail(a.id), a.checkEvery * 60_000));
     return () => timers.forEach(clearInterval);
   }, [boot, accounts, getNewMail]);
@@ -280,7 +314,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!boot || started.current || boot.screenshot) return;
     started.current = true;
-    accounts.filter((a) => a.checkOnStart && a.kind !== "local").forEach((a) => getNewMail(a.id));
+    accounts.filter((a) => a.checkOnStart && a.kind === "pop3").forEach((a) => getNewMail(a.id));
   }, [boot, accounts, getNewMail]);
 
   const value: Ctx = {

@@ -1,6 +1,6 @@
 [package]
 name = "tamurt"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 authors = ["MrBlizo"]
@@ -26,7 +26,8 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 native-tls = "0.2"
-imap = "2.4"
+imap = { version = "=3.0.0-alpha.15", default-features = false, features = ["native-tls"] }
+imap-proto = "0.16"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "native-tls", "hostname"] }
 mail-parser = "0.9"
 ureq = { version = "2", default-features = false, features = ["native-tls", "json"] }

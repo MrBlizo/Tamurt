@@ -4,11 +4,14 @@
 mod category;
 mod commands;
 mod db;
+mod engine;
 mod filters;
 mod junk;
 mod net;
 mod secrets;
 mod send;
+#[cfg(test)]
+mod server_tests;
 mod shot;
 
 use commands::AppState;
@@ -97,6 +100,9 @@ fn main() {
                 eprintln!("categories: {e}");
             }
             db::local_account_id(&conn)?;
+            if screenshot.is_none() {
+                engine::start(app.handle().clone(), db_path.clone());
+            }
             app.manage(AppState { db: Mutex::new(conn), db_path, screenshot: screenshot.clone(), open_on_start: open_on_start.clone(), ready: Mutex::new(false) });
 
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

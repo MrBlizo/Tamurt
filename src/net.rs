@@ -4,7 +4,7 @@
 use crate::db::{self, err, Account, NewMessage, R};
 use base64::Engine;
 use mail_parser::MimeHeaders;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -567,6 +567,16 @@ fn tcp(host: &str, port: i64) -> R<TcpStream> {
     Ok(s)
 }
 
+impl imap::extensions::idle::SetReadTimeout for AnyStream {
+    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> imap::Result<()> {
+        let tcp = match self {
+            AnyStream::Plain(s) => s,
+            AnyStream::Tls(s) => s.get_mut(),
+        };
+        TcpStream::set_read_timeout(tcp, timeout).map_err(imap::Error::Io)
+    }
+}
+
 struct XOAuth2 {
     user: String,
     token: String,
@@ -619,26 +629,28 @@ pub fn imap_connect(conn: &Connection, acc: &Account) -> R<ImapSession> {
     let user = if acc.username.is_empty() { acc.email.clone() } else { acc.username.clone() };
     if acc.auth == "oauth2" {
         let token = access_token(conn, acc)?;
-        client.authenticate("XOAUTH2", &XOAuth2 { user, token }).map_err(|e| {
-            format!("The server refused the sign-in ({}). Open Account Settings for this account and click \"Sign in...\" to sign in again.", e.0)
+        client.authenticate("XOAUTH2", &XOAuth2 { user, token }).map_err(|(e, _)| {
+            format!("The server refused the sign-in ({e}). Open Account Settings for this account and click \"Sign in...\" to sign in again.")
         })
     } else {
-        client.login(user, &acc.password).map_err(|e| format!("Login failed: {}", e.0))
+        client.login(user, &acc.password).map_err(|(e, _)| format!("Login failed: {e}"))
     }
 }
 
-fn role_for(name: &str, attrs: &[imap::types::NameAttribute]) -> &'static str {
+fn role_for(name: &str, attrs: &[imap_proto::NameAttribute]) -> &'static str {
+    use imap_proto::NameAttribute as A;
     for a in attrs {
-        if let imap::types::NameAttribute::Custom(c) = a {
-            match c.to_ascii_lowercase().as_str() {
-                "\\sent" => return "sent",
-                "\\drafts" => return "drafts",
-                "\\trash" => return "trash",
-                "\\junk" => return "junk",
-                "\\archive" | "\\all" => return "archive",
-                _ => {}
-            }
+        match a {
+            A::Sent => return "sent",
+            A::Drafts => return "drafts",
+            A::Trash => return "trash",
+            A::Junk => return "junk",
+            A::Archive | A::All => return "archive",
+            _ => {}
         }
+    }
+    if name.eq_ignore_ascii_case("INBOX") {
+        return "inbox";
     }
     let leaf = name.rsplit(['/', '.']).next().unwrap_or(name).to_lowercase();
     match leaf.as_str() {
@@ -647,127 +659,467 @@ fn role_for(name: &str, attrs: &[imap::types::NameAttribute]) -> &'static str {
         "drafts" | "draft" => "drafts",
         "trash" | "deleted items" | "deleted messages" | "bin" => "trash",
         "junk" | "spam" | "junk e-mail" | "junk email" => "junk",
-        "archive" | "archives" => "archive",
+        "archive" | "archives" | "all mail" => "archive",
         "templates" => "templates",
         _ => "",
     }
 }
 
-pub struct Incoming {
-    pub ids: Vec<i64>,
-    pub errors: Vec<String>,
+/// Decodes IMAP's "modified UTF-7" folder names (RFC 3501 5.1.3), so an Arabic
+/// or accented folder name reads as itself. Bad input is returned unchanged.
+pub fn mutf7_decode(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let Some(end) = after.find('-') else { return s.to_string() };
+        let chunk = &after[..end];
+        if chunk.is_empty() {
+            out.push('&');
+        } else {
+            let b64 = chunk.replace(',', "/");
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD_NO_PAD.decode(b64.as_bytes()) else { return s.to_string() };
+            if bytes.len() % 2 != 0 {
+                return s.to_string();
+            }
+            let units: Vec<u16> = bytes.chunks(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            match String::from_utf16(&units) {
+                Ok(t) => out.push_str(&t),
+                Err(_) => return s.to_string(),
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
-/// Fetches folders and new messages from an IMAP account.
+/// The name Tamurt shows for a server folder.
+fn display_name(path: &str, leaf: &str, role: &str) -> String {
+    if role == "inbox" {
+        return "Inbox".into();
+    }
+    if path.ends_with("/All Mail") && (path.starts_with("[Gmail]") || path.starts_with("[Google Mail]")) {
+        return "All Mail".into();
+    }
+    mutf7_decode(leaf)
+}
+
+/// One sync at a time per account (the background worker and "Get Messages" share it).
+pub fn sync_lock(account_id: i64) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<std::collections::HashMap<i64, Arc<Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(Default::default);
+    map.lock().unwrap_or_else(|e| e.into_inner()).entry(account_id).or_default().clone()
+}
+
+pub struct Incoming {
+    /// new unread messages, for notifications
+    pub ids: Vec<i64>,
+    pub errors: Vec<String>,
+    /// folders whose list changed
+    pub changed: Vec<i64>,
+    /// older mail or bodies are still waiting: run another round soon
+    pub more: bool,
+}
+
+/// How many headers one round downloads per folder, and how many full bodies per account.
+const HEADERS_PER_ROUND: usize = 1000;
+const BODIES_PER_ROUND: usize = 3000;
+/// A round stops downloading bodies after this long, so new mail is never held up.
+const BODY_TIME_PER_ROUND: Duration = Duration::from_secs(8);
+
+fn folder_rank(role: &str) -> i32 {
+    match role {
+        "inbox" => 0,
+        "sent" => 1,
+        "drafts" => 2,
+        "" | "templates" => 3,
+        "junk" => 4,
+        "trash" => 5,
+        _ => 6, // archive / All Mail: biggest, last
+    }
+}
+
+/// One sync round: folders, new headers, server-side changes, then some bodies.
+/// `on_folder` is called after each folder so the list can refresh at once.
 pub fn imap_sync(conn: &Connection, acc: &Account) -> R<Incoming> {
+    imap_sync_with(conn, acc, &mut |_| {})
+}
+
+pub fn imap_sync_with(conn: &Connection, acc: &Account, on_folder: &mut dyn FnMut(i64)) -> R<Incoming> {
+    let lock = sync_lock(acc.id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = imap_connect(conn, acc)?;
+    let out = sync_session(conn, acc, &mut s, on_folder);
+    let _ = s.logout();
+    out
+}
+
+fn sync_session(conn: &Connection, acc: &Account, s: &mut ImapSession, on_folder: &mut dyn FnMut(i64)) -> R<Incoming> {
+    // CONDSTORE lets each check ask only for what changed since the last one
+    if s.capabilities().map(|c| c.has_str("CONDSTORE")).unwrap_or(false) {
+        let _ = s.run_command_and_check_ok("ENABLE CONDSTORE");
+    }
     let names = s.list(None, Some("*")).map_err(err)?;
-    let mut out = Incoming { ids: vec![], errors: vec![] };
+    let mut out = Incoming { ids: vec![], errors: vec![], changed: vec![], more: false };
     let mut entries: Vec<(String, String, &'static str, bool)> = vec![];
     for n in names.iter() {
-        let noselect = n.attributes().iter().any(|a| matches!(a, imap::types::NameAttribute::NoSelect));
+        let noselect = n.attributes().iter().any(|a| matches!(a, imap_proto::NameAttribute::NoSelect));
         let delim = n.delimiter().unwrap_or("/").to_string();
         entries.push((n.name().to_string(), delim, role_for(n.name(), n.attributes()), noselect));
     }
+    drop(names);
+    // parents before children, so each child finds its parent folder
     entries.sort_by_key(|e| e.0.matches(e.1.as_str()).count());
+    let mut selectable: Vec<(i64, String, &'static str)> = vec![];
     for (path, delim, role, noselect) in entries {
-        // find or create local folder
-        let existing: Option<i64> = conn
-            .query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path=?2", params![acc.id, path], |r| r.get(0))
-            .ok();
-        let fid = match existing {
-            Some(id) => id,
-            None => {
-                let (parent_path, leaf) = match path.rfind(delim.as_str()) {
-                    Some(i) if !delim.is_empty() => (Some(path[..i].to_string()), path[i + delim.len()..].to_string()),
-                    _ => (None, path.clone()),
-                };
-                let parent = parent_path.and_then(|pp| {
-                    conn.query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path=?2", params![acc.id, pp], |r| r.get(0)).ok()
-                });
-                // adopt an empty local role folder of the same role
-                let adopt: Option<i64> = if !role.is_empty() {
-                    conn.query_row("SELECT id FROM folders WHERE account_id=?1 AND role=?2 AND remote_path=''", params![acc.id, role], |r| r.get(0)).ok()
-                } else {
-                    None
-                };
-                if let Some(a) = adopt {
-                    conn.execute("UPDATE folders SET remote_path=?2 WHERE id=?1", params![a, path]).map_err(err)?;
-                    a
-                } else {
-                    let display = if role == "inbox" { "Inbox".to_string() } else { leaf };
-                    db::create_folder(conn, acc.id, parent, &display, role, &path)?
-                }
-            }
-        };
-        if noselect {
-            continue;
-        }
-        if let Err(e) = imap_fetch_folder(conn, acc, &mut s, fid, &path, &mut out.ids) {
-            out.errors.push(format!("{path}: {e}"));
+        let fid = ensure_remote_folder(conn, acc, &path, &delim, role)?;
+        if !noselect {
+            selectable.push((fid, path, role));
         }
     }
-    let _ = s.logout();
+    // folders deleted on the server: drop them here too (not the local ones)
+    let known: std::collections::HashSet<&str> = selectable.iter().map(|(_, p, _)| p.as_str()).collect();
+    let local: Vec<(i64, String)> = {
+        let mut st = conn.prepare("SELECT id, remote_path FROM folders WHERE account_id=?1 AND remote_path<>''").map_err(err)?;
+        let v = st.query_map([acc.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
+        v
+    };
+    for (id, path) in local {
+        let is_parent_only = !known.contains(path.as_str())
+            && conn.query_row("SELECT COUNT(*) FROM folders WHERE parent_id=?1", [id], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0;
+        if !known.contains(path.as_str()) && !is_parent_only {
+            let n: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE folder_id=?1", [id], |r| r.get(0)).unwrap_or(0);
+            if n == 0 || conn.query_row("SELECT COUNT(*) FROM messages WHERE folder_id=?1 AND remote_uid=0", [id], |r| r.get::<_, i64>(0)).unwrap_or(0) == 0 {
+                conn.execute("DELETE FROM folders WHERE id=?1", [id]).map_err(err)?;
+            }
+        }
+    }
+    selectable.sort_by_key(|(_, p, r)| (folder_rank(r), p.clone()));
+    for (fid, path, _) in &selectable {
+        match sync_folder(conn, acc, s, *fid, path) {
+            Ok(f) => {
+                out.ids.extend(f.new_unread);
+                out.more |= f.more;
+                if f.changed {
+                    out.changed.push(*fid);
+                    on_folder(*fid);
+                }
+            }
+            Err(e) => out.errors.push(format!("{path}: {e}")),
+        }
+    }
+    match fetch_bodies(conn, acc, s, BODIES_PER_ROUND) {
+        Ok((n, more)) => {
+            out.more |= more;
+            if n > 0 {
+                on_folder(0);
+            }
+        }
+        Err(e) => out.errors.push(format!("downloading messages: {e}")),
+    }
     Ok(out)
 }
 
-fn imap_fetch_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, path: &str, ids: &mut Vec<i64>) -> R<()> {
+fn ensure_remote_folder(conn: &Connection, acc: &Account, path: &str, delim: &str, role: &'static str) -> R<i64> {
+    if let Some(id) = conn
+        .query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path=?2", params![acc.id, path], |r| r.get(0))
+        .optional()
+        .map_err(err)?
+    {
+        return Ok(id);
+    }
+    let (parent_path, leaf) = match path.rfind(delim) {
+        Some(i) if !delim.is_empty() => (Some(path[..i].to_string()), path[i + delim.len()..].to_string()),
+        _ => (None, path.to_string()),
+    };
+    let parent = parent_path
+        .and_then(|pp| conn.query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path=?2", params![acc.id, pp], |r| r.get(0)).ok());
+    // adopt an empty local folder of the same role (made when the account was added)
+    let adopt: Option<i64> = if role.is_empty() {
+        None
+    } else {
+        conn.query_row("SELECT id FROM folders WHERE account_id=?1 AND role=?2 AND remote_path=''", params![acc.id, role], |r| r.get(0)).ok()
+    };
+    let display = display_name(path, &leaf, role);
+    if let Some(a) = adopt {
+        conn.execute("UPDATE folders SET remote_path=?2, name=?3 WHERE id=?1", params![a, path, display]).map_err(err)?;
+        return Ok(a);
+    }
+    db::create_folder(conn, acc.id, parent, &display, role, path)
+}
+
+struct FolderSync {
+    new_unread: Vec<i64>,
+    changed: bool,
+    more: bool,
+}
+
+/// Brings one folder in line with the server:
+/// new mail (headers first, newest first, the whole history over a few rounds),
+/// mail deleted or moved away on the server, and read / star changes made elsewhere.
+fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, path: &str) -> R<FolderSync> {
     let mbox = s.select(path).map_err(err)?;
     let validity = mbox.uid_validity.unwrap_or(0) as i64;
-    let (old_validity, last_uid): (i64, i64) = conn
-        .query_row("SELECT uid_validity, last_uid FROM folders WHERE id=?1", [fid], |r| Ok((r.get(0)?, r.get(1)?)))
+    let uid_next = mbox.uid_next.unwrap_or(0) as i64;
+    let server_modseq = mbox.highest_mod_seq.unwrap_or(0) as i64;
+    let (old_validity, old_next, old_modseq, complete): (i64, i64, i64, bool) = conn
+        .query_row("SELECT uid_validity, uid_next, modseq, complete FROM folders WHERE id=?1", [fid], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0))
+        })
         .map_err(err)?;
-    let last_uid = if old_validity != validity { 0 } else { last_uid };
-    if mbox.exists == 0 {
-        conn.execute("UPDATE folders SET uid_validity=?2 WHERE id=?1", params![fid, validity]).map_err(err)?;
-        return Ok(());
+    let mut res = FolderSync { new_unread: vec![], changed: false, more: false };
+
+    // the server renumbered the folder: start it over
+    if old_validity != 0 && old_validity != validity {
+        conn.execute("DELETE FROM messages WHERE folder_id=?1 AND remote_uid>0", [fid]).map_err(err)?;
+        conn.execute("UPDATE folders SET uid_validity=?2, uid_next=0, modseq=0, complete=0, last_uid=0 WHERE id=?1", params![fid, validity])
+            .map_err(err)?;
+        return sync_folder(conn, acc, s, fid, path).map(|mut r| {
+            r.changed = true;
+            r
+        });
     }
-    let mut uids: Vec<u32> = s.uid_search(format!("UID {}:*", last_uid + 1)).map_err(err)?.into_iter().filter(|u| *u as i64 > last_uid).collect();
-    uids.sort();
-    if last_uid == 0 && uids.len() > 200 {
-        uids = uids.split_off(uids.len() - 200); // first sync: the most recent 200
+
+    let local: std::collections::HashMap<u32, (i64, bool, bool)> = {
+        let mut st = conn.prepare("SELECT remote_uid, id, is_read, starred FROM messages WHERE folder_id=?1 AND remote_uid>0").map_err(err)?;
+        let v = st
+            .query_map([fid], |r| Ok((r.get::<_, i64>(0)? as u32, (r.get(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0))))
+            .map_err(err)?
+            .flatten()
+            .collect();
+        v
+    };
+
+    // same message count and nothing new since last time: skip the full listing
+    let unchanged_list = complete && uid_next == old_next && local.len() as u32 == mbox.exists;
+    if !unchanged_list && mbox.exists > 0 {
+        let server: std::collections::HashSet<u32> = s.uid_search("ALL").map_err(err)?;
+        // gone from the server (deleted or moved in another app)
+        let gone: Vec<i64> = local.iter().filter(|(u, _)| !server.contains(u)).map(|(_, v)| v.0).collect();
+        if !gone.is_empty() {
+            let tx = conn.unchecked_transaction().map_err(err)?;
+            for id in &gone {
+                tx.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
+            }
+            tx.commit().map_err(err)?;
+            res.changed = true;
+        }
+        // new on the server, newest first
+        let mut missing: Vec<u32> = server.iter().filter(|u| !local.contains_key(u)).copied().collect();
+        missing.sort_unstable_by(|a, b| b.cmp(a));
+        if missing.len() > HEADERS_PER_ROUND {
+            res.more = true;
+            missing.truncate(HEADERS_PER_ROUND);
+        }
+        // never synced by this engine yet (a new account, or mail from before 0.4): no notifications
+        let first_fill = old_next == 0;
+        for chunk in missing.chunks(100) {
+            let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+            let fetched = s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])").map_err(err)?;
+            let tx = conn.unchecked_transaction().map_err(err)?;
+            for f in fetched.iter() {
+                let uid = f.uid.unwrap_or(0) as i64;
+                let Some(header) = f.header() else { continue };
+                let Some(mut nm) = parse_raw(header, fid, acc.id) else { continue };
+                nm.remote_uid = uid;
+                for fl in f.flags() {
+                    match fl {
+                        imap::types::Flag::Seen => nm.read = true,
+                        imap::types::Flag::Flagged => nm.starred = true,
+                        _ => {}
+                    }
+                }
+                // a message we moved here ourselves: just remember its new number
+                if !nm.message_id.is_empty() {
+                    let mine: Option<i64> = tx
+                        .query_row(
+                            "SELECT id FROM messages WHERE folder_id=?1 AND message_id=?2 AND remote_uid=0",
+                            params![fid, nm.message_id],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(err)?;
+                    if let Some(d) = mine {
+                        tx.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1", params![d, uid]).map_err(err)?;
+                        continue;
+                    }
+                }
+                let unread = !nm.read;
+                let id = db::insert_message(&tx, &nm)?;
+                let size = f.size.unwrap_or(0) as i64;
+                let multipart_mixed = String::from_utf8_lossy(header).to_ascii_lowercase().contains("multipart/mixed");
+                tx.execute(
+                    "UPDATE messages SET body_state=0, size=MAX(size, ?2), has_attachments=?3 WHERE id=?1",
+                    params![id, size, multipart_mixed as i64],
+                )
+                .map_err(err)?;
+                // only mail that arrived since the last check is "new"; not the history download
+                if unread && !first_fill && (uid as u32) >= old_next.max(1) as u32 {
+                    res.new_unread.push(id);
+                }
+            }
+            tx.commit().map_err(err)?;
+            res.changed = true;
+        }
+    } else if mbox.exists == 0 && !local.is_empty() {
+        conn.execute("DELETE FROM messages WHERE folder_id=?1 AND remote_uid>0", [fid]).map_err(err)?;
+        res.changed = true;
     }
-    let mut max_uid = last_uid;
-    for chunk in uids.chunks(25) {
-        let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
-        let fetched = s.uid_fetch(&set, "(UID FLAGS BODY.PEEK[])").map_err(err)?;
+
+    // read / star made on another device
+    let need_flags = !local.is_empty() && (server_modseq == 0 || server_modseq != old_modseq);
+    if need_flags {
+        let query = if server_modseq > 0 && old_modseq > 0 {
+            format!("(UID FLAGS) (CHANGEDSINCE {old_modseq})")
+        } else {
+            "(UID FLAGS)".into()
+        };
+        let fetched = s.uid_fetch("1:*", &query).map_err(err)?;
+        let tx = conn.unchecked_transaction().map_err(err)?;
         for f in fetched.iter() {
-            let uid = f.uid.unwrap_or(0) as i64;
-            max_uid = max_uid.max(uid);
-            let Some(body) = f.body() else { continue };
-            let Some(mut nm) = parse_raw(body, fid, acc.id) else { continue };
-            nm.remote_uid = uid;
-            for fl in f.flags() {
-                match fl {
-                    imap::types::Flag::Seen => nm.read = true,
-                    imap::types::Flag::Flagged => nm.starred = true,
-                    _ => {}
-                }
-            }
-            // already known in this folder (e.g. moved by us)? just remember the uid
-            if !nm.message_id.is_empty() {
-                let dup: Option<i64> = conn
-                    .query_row("SELECT id FROM messages WHERE folder_id=?1 AND message_id=?2", params![fid, nm.message_id], |r| r.get(0))
-                    .ok();
-                if let Some(d) = dup {
-                    conn.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1", params![d, uid]).map_err(err)?;
-                    continue;
-                }
-            }
-            let unread = !nm.read;
-            let id = db::insert_message(conn, &nm)?;
-            if unread {
-                ids.push(id);
+            let Some(uid) = f.uid else { continue };
+            let Some(&(id, was_read, was_star)) = local.get(&uid) else { continue };
+            let read = f.flags().iter().any(|x| matches!(x, imap::types::Flag::Seen));
+            let star = f.flags().iter().any(|x| matches!(x, imap::types::Flag::Flagged));
+            if read != was_read || star != was_star {
+                tx.execute("UPDATE messages SET is_read=?2, starred=?3 WHERE id=?1", params![id, read as i64, star as i64]).map_err(err)?;
+                res.changed = true;
             }
         }
+        tx.commit().map_err(err)?;
     }
-    conn.execute("UPDATE folders SET uid_validity=?2, last_uid=?3 WHERE id=?1", params![fid, validity, max_uid]).map_err(err)?;
+
+    conn.execute(
+        "UPDATE folders SET uid_validity=?2, uid_next=?3, modseq=?4, complete=?5, last_uid=MAX(last_uid, ?3 - 1) WHERE id=?1",
+        params![fid, validity, uid_next, server_modseq, (!res.more) as i64],
+    )
+    .map_err(err)?;
     if path.eq_ignore_ascii_case("INBOX") && is_gmail(acc) {
         if let Err(e) = gmail_categories(conn, s, fid) {
             eprintln!("gmail categories: {e}");
         }
     }
+    Ok(res)
+}
+
+/// Downloads the full text of messages that so far only have headers:
+/// Inbox first, newest first. Returns how many were filled and whether more wait.
+fn fetch_bodies(conn: &Connection, acc: &Account, s: &mut ImapSession, budget: usize) -> R<(usize, bool)> {
+    let rows: Vec<(i64, i64, String)> = {
+        let mut st = conn
+            .prepare(
+                "SELECT m.id, m.remote_uid, f.remote_path FROM messages m JOIN folders f ON f.id=m.folder_id
+                 WHERE m.account_id=?1 AND m.body_state=0 AND m.remote_uid>0 AND f.remote_path<>'' AND m.date>=?3
+                 ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 WHEN 'drafts' THEN 2 WHEN 'archive' THEN 4 ELSE 3 END, m.date DESC
+                 LIMIT ?2",
+            )
+            .map_err(err)?;
+        // whole emails are kept automatically for the last N days (setting sync.bodyDays, default 90,
+        // 0 = all); older ones download when opened, so a big account does not fill the disk
+        let days = db::get_setting(conn, "sync.bodyDays").and_then(|v| v.as_i64()).unwrap_or(90);
+        let since = if days <= 0 { 0 } else { db::now_ms() - days * 86_400_000 };
+        let v = st
+            .query_map(params![acc.id, budget as i64 + 1, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?
+            .flatten()
+            .collect();
+        v
+    };
+    let more = rows.len() > budget;
+    let mut by_folder: std::collections::BTreeMap<String, Vec<(i64, i64)>> = Default::default();
+    for (id, uid, path) in rows.into_iter().take(budget) {
+        by_folder.entry(path).or_default().push((id, uid));
+    }
+    let mut filled = 0;
+    let started = std::time::Instant::now();
+    let mut stopped_early = false;
+    'folders: for (path, list) in by_folder {
+        s.select(&path).map_err(err)?;
+        for chunk in list.chunks(25) {
+            if started.elapsed() > BODY_TIME_PER_ROUND {
+                stopped_early = true;
+                break 'folders;
+            }
+            filled += fill_bodies(conn, acc, s, chunk)?;
+        }
+    }
+    Ok((filled, more || stopped_early))
+}
+
+fn fill_bodies(conn: &Connection, acc: &Account, s: &mut ImapSession, list: &[(i64, i64)]) -> R<usize> {
+    let set = list.iter().map(|(_, u)| u.to_string()).collect::<Vec<_>>().join(",");
+    let fetched = s.uid_fetch(&set, "(UID BODY.PEEK[])").map_err(err)?;
+    let mut n = 0;
+    for f in fetched.iter() {
+        let Some(uid) = f.uid else { continue };
+        let Some(&(id, _)) = list.iter().find(|(_, u)| *u == uid as i64) else { continue };
+        let Some(body) = f.body() else { continue };
+        let Some(nm) = parse_raw(body, 0, acc.id) else { continue };
+        db::fill_body(conn, id, &nm)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Downloads one message right now (it was opened before the background download reached it).
+pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64) -> R<()> {
+    let (uid, path): (i64, String) = conn
+        .query_row(
+            "SELECT m.remote_uid, f.remote_path FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(err)?;
+    if uid <= 0 || path.is_empty() {
+        return Ok(());
+    }
+    let mut s = imap_connect(conn, acc)?;
+    s.select(&path).map_err(err)?;
+    fill_bodies(conn, acc, &mut s, &[(id, uid)])?;
+    let _ = s.logout();
     Ok(())
+}
+
+/// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
+/// Returns true when the server reported a change, false on timeout.
+pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+    let mut s = imap_connect(conn, acc)?;
+    let caps = s.capabilities().map_err(err)?;
+    if !caps.has_str("IDLE") {
+        drop(caps);
+        let _ = s.logout();
+        // no push on this server: just wait for the next check
+        let end = std::time::Instant::now() + max;
+        while std::time::Instant::now() < end && !stop() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        return Ok(false);
+    }
+    drop(caps);
+    s.select("INBOX").map_err(err)?;
+    let started = std::time::Instant::now();
+    let mut changed = false;
+    // short IDLE turns so a stop request or the time limit is noticed
+    while !changed && !stop() && started.elapsed() < max {
+        let turn = (max - started.elapsed()).min(Duration::from_secs(240));
+        let outcome = s
+            .idle()
+            .timeout(turn)
+            .keepalive(false)
+            .wait_while(|r| {
+                use imap::types::UnsolicitedResponse as U;
+                !matches!(r, U::Exists(_) | U::Expunge(_) | U::Fetch { .. } | U::Vanished { .. })
+            })
+            .map_err(err)?;
+        if matches!(outcome, imap::extensions::idle::WaitOutcome::MailboxChanged) {
+            changed = true;
+        }
+    }
+    let _ = s.logout();
+    Ok(changed)
 }
 
 fn is_gmail(acc: &Account) -> bool {
@@ -797,12 +1149,28 @@ fn gmail_categories(conn: &Connection, s: &mut ImapSession, fid: i64) -> R<()> {
     Ok(())
 }
 
+fn uid_set(uids: &[i64]) -> String {
+    uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Removes messages marked deleted: only ours when the server can (UIDPLUS),
+/// so other apps' pending deletions are left alone.
+fn expunge_uids(s: &mut ImapSession, set: &str, uidplus: bool) -> R<()> {
+    if uidplus {
+        s.uid_expunge(set).map_err(err)?;
+    } else {
+        s.expunge().map_err(err)?;
+    }
+    Ok(())
+}
+
 /// Pushes a flag change or deletion for messages to the IMAP server (best effort).
 pub fn imap_push(conn: &Connection, acc: &Account, items: &[(String, i64)], op: &str) -> R<()> {
     if items.is_empty() {
         return Ok(());
     }
     let mut s = imap_connect(conn, acc)?;
+    let uidplus = s.capabilities().map(|c| c.has_str("UIDPLUS")).unwrap_or(false);
     let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
     for (p, u) in items {
         if !p.is_empty() && *u > 0 {
@@ -811,18 +1179,18 @@ pub fn imap_push(conn: &Connection, acc: &Account, items: &[(String, i64)], op: 
     }
     for (path, uids) in by_folder {
         s.select(&path).map_err(err)?;
-        let set = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        let set = uid_set(&uids);
         let q = match op {
-            "read" => "+FLAGS (\\Seen)",
-            "unread" => "-FLAGS (\\Seen)",
-            "star" => "+FLAGS (\\Flagged)",
-            "unstar" => "-FLAGS (\\Flagged)",
-            "delete" => "+FLAGS (\\Deleted)",
+            "read" => "+FLAGS.SILENT (\\Seen)",
+            "unread" => "-FLAGS.SILENT (\\Seen)",
+            "star" => "+FLAGS.SILENT (\\Flagged)",
+            "unstar" => "-FLAGS.SILENT (\\Flagged)",
+            "delete" => "+FLAGS.SILENT (\\Deleted)",
             _ => continue,
         };
         s.uid_store(&set, q).map_err(err)?;
         if op == "delete" {
-            s.expunge().map_err(err)?;
+            expunge_uids(&mut s, &set, uidplus)?;
         }
     }
     let _ = s.logout();
@@ -836,7 +1204,10 @@ pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
         return Ok(());
     }
     let mut s = imap_connect(conn, acc)?;
-    let has_move = s.capabilities().map(|c| c.has_str("MOVE")).unwrap_or(false);
+    let (has_move, uidplus) = s
+        .capabilities()
+        .map(|c| (c.has_str("MOVE"), c.has_str("UIDPLUS")))
+        .unwrap_or((false, false));
     let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
     for (p, u) in items {
         if !p.is_empty() && *u > 0 && p != dest {
@@ -845,13 +1216,13 @@ pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
     }
     for (path, uids) in by_folder {
         s.select(&path).map_err(err)?;
-        let set = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        let set = uid_set(&uids);
         if has_move {
             s.uid_mv(&set, dest).map_err(err)?;
         } else {
             s.uid_copy(&set, dest).map_err(err)?;
-            s.uid_store(&set, "+FLAGS (\\Deleted)").map_err(err)?;
-            s.expunge().map_err(err)?;
+            s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").map_err(err)?;
+            expunge_uids(&mut s, &set, uidplus)?;
         }
     }
     let _ = s.logout();
@@ -860,7 +1231,7 @@ pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
 
 pub fn imap_append(conn: &Connection, acc: &Account, path: &str, raw: &[u8]) -> R<()> {
     let mut s = imap_connect(conn, acc)?;
-    s.append_with_flags(path, raw, &[imap::types::Flag::Seen]).map_err(err)?;
+    s.append(path, raw).flag(imap::types::Flag::Seen).finish().map_err(err)?;
     let _ = s.logout();
     Ok(())
 }
@@ -929,7 +1300,7 @@ pub fn pop_sync(conn: &Connection, acc: &Account) -> R<Incoming> {
     pop.cmd("UIDL")?;
     let list = String::from_utf8_lossy(&pop.multi()?).to_string();
     let inbox = db::ensure_role_folder(conn, acc.id, "inbox")?;
-    let mut out = Incoming { ids: vec![], errors: vec![] };
+    let mut out = Incoming { ids: vec![], errors: vec![], changed: vec![], more: false };
     for l in list.lines() {
         let mut it = l.split_whitespace();
         let (Some(n), Some(uidl)) = (it.next(), it.next()) else { continue };
@@ -1017,6 +1388,15 @@ pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
 
 #[cfg(test)]
 mod sign_in_tests {
+    #[test]
+    fn folder_names_decode() {
+        assert_eq!(super::mutf7_decode("&BkUGLAZEBi8-"), "\u{0645}\u{062C}\u{0644}\u{062F}");
+        assert_eq!(super::mutf7_decode("&ANw-ber"), "\u{00DC}ber");
+        assert_eq!(super::mutf7_decode("Tom &- Jerry"), "Tom & Jerry");
+        assert_eq!(super::mutf7_decode("Plain"), "Plain");
+        assert_eq!(super::mutf7_decode("&broken"), "&broken");
+    }
+
     use super::*;
 
     #[test]

@@ -1,5 +1,7 @@
-# Builds Tamurt on Windows for every push and pull request, and keeps the
-# installer as a downloadable artifact of the run (kept 14 days).
+# For every push and pull request:
+#  - the hardcore test: Tamurt's mail engine against a real Dovecot mail server,
+#    the 10,000-email speed run, and the interface in Chrome with 20,000 emails;
+#  - a Windows build, kept as a downloadable artifact of the run (14 days).
 name: Build
 
 on:
@@ -9,7 +11,11 @@ on:
   workflow_dispatch:
 
 jobs:
+  hardcore-test:
+    uses: ./.github/workflows/hardcore-test.yml
+
   windows:
+    needs: hardcore-test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

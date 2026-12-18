@@ -105,9 +105,31 @@ pub fn list_messages(state: State<AppState>, folder_ids: Vec<i64>) -> R<Vec<MsgH
     db::headers_where(&c, &format!("folder_id IN ({}) ORDER BY date DESC", id_list(&folder_ids)), &[])
 }
 
+/// Opens a message. If only its headers are stored so far, the full message
+/// is downloaded first (the background download had not reached it yet).
 #[tauri::command]
-pub fn get_message(state: State<AppState>, id: i64) -> R<FullMessage> {
-    db::full_message(&*conn!(state), id)
+pub async fn get_message(state: State<'_, AppState>, id: i64) -> R<FullMessage> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let c = db::open(&path)?;
+        let (body_state, acc_id): (i64, i64) =
+            c.query_row("SELECT body_state, account_id FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        if body_state == 0 {
+            if let Ok(acc) = db::account(&c, acc_id) {
+                if acc.kind == "imap" {
+                    if let Err(e) = net::fetch_body_now(&c, &acc, id) {
+                        let mut m = db::full_message(&c, id)?;
+                        if m.body_html.is_empty() && m.body_text.is_empty() {
+                            m.body_text = format!("This message hasn't been downloaded yet, and Tamurt couldn't reach the mail server just now.\n\n{e}");
+                        }
+                        return Ok(m);
+                    }
+                }
+            }
+        }
+        db::full_message(&c, id)
+    })
+    .await
 }
 
 #[derive(Serialize)]

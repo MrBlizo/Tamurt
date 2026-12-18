@@ -1,0 +1,460 @@
+//! The hardcore test: Tamurt's mail engine against a real IMAP server.
+//!
+//! Start the server with `tests/dovecot/start.sh`, then run
+//! `TAMURT_TEST_IMAP=127.0.0.1:10143 cargo test --bin tamurt server_tests -- --test-threads=4`.
+//! Every test signs in as its own user, so tests never see each other's mail.
+//! Without TAMURT_TEST_IMAP the tests are skipped (CI always sets it).
+
+use crate::db::{self, Account};
+use crate::net::{self, ImapSession};
+use rusqlite::{params, Connection};
+use std::time::{Duration, Instant};
+
+fn server() -> Option<(String, i64)> {
+    let v = std::env::var("TAMURT_TEST_IMAP").ok()?;
+    let (h, p) = v.rsplit_once(':')?;
+    Some((h.to_string(), p.parse().ok()?))
+}
+
+/// A fresh database with one IMAP account for a fresh server user.
+fn setup(user: &str) -> Option<(Connection, Account)> {
+    let (host, port) = server()?;
+    let user = format!("{user}-{}", rand::random::<u32>());
+    let c = Connection::open_in_memory().unwrap();
+    db::migrate(&c).unwrap();
+    // download every body in these tests (the app default keeps the last 90 days)
+    db::set_setting(&c, "sync.bodyDays", &serde_json::json!(0)).unwrap();
+    c.execute(
+        "INSERT INTO accounts(name,email,kind,in_host,in_port,in_security,out_host,out_port,username,password,auth,check_on_start,sort_order,created)
+         VALUES(?1,?2,'imap',?3,?4,'none',?3,25,?1,'secret','password',0,0,0)",
+        params![user, format!("{user}@test.example"), host, port],
+    )
+    .unwrap();
+    let id = c.last_insert_rowid();
+    for role in ["inbox", "sent", "drafts", "trash", "junk", "archive"] {
+        db::ensure_role_folder(&c, id, role).unwrap();
+    }
+    let acc = db::account(&c, id).unwrap();
+    Some((c, acc))
+}
+
+macro_rules! need_server {
+    ($user:expr) => {
+        match setup($user) {
+            Some(x) => x,
+            None => {
+                eprintln!("skipped: set TAMURT_TEST_IMAP to run the server tests");
+                return;
+            }
+        }
+    };
+}
+
+fn admin(c: &Connection, acc: &Account) -> ImapSession {
+    net::imap_connect(c, acc).expect("admin sign-in")
+}
+
+fn mail(n: usize, subject: &str) -> Vec<u8> {
+    format!(
+        "From: Sender {n} <sender{n}@example.org>\r\nTo: me@test.example\r\nSubject: {subject}\r\n\
+         Date: Fri, 18 Dec 2026 10:{:02}:{:02} +0000\r\nMessage-ID: <m{n}.{}@example.org>\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\nBody of message {n}.\r\n",
+        (n / 60) % 60,
+        n % 60,
+        rand::random::<u32>()
+    )
+    .into_bytes()
+}
+
+fn append(s: &mut ImapSession, folder: &str, raw: &[u8]) {
+    s.append(folder, raw).finish().expect("append");
+}
+
+fn count(c: &Connection, acc: &Account, role: &str) -> i64 {
+    c.query_row(
+        "SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.account_id=?1 AND f.role=?2",
+        params![acc.id, role],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn folder_count(c: &Connection, acc: &Account, path: &str) -> i64 {
+    c.query_row(
+        "SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.account_id=?1 AND f.remote_path=?2",
+        params![acc.id, path],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn sync_until_done(c: &Connection, acc: &Account) -> usize {
+    for round in 1..=50 {
+        let inc = net::imap_sync(c, acc).expect("sync");
+        assert!(inc.errors.is_empty(), "sync errors: {:?}", inc.errors);
+        if !inc.more {
+            return round;
+        }
+    }
+    panic!("sync never finished");
+}
+
+fn uid_of(c: &Connection, acc: &Account, subject: &str) -> (i64, i64) {
+    c.query_row(
+        "SELECT id, remote_uid FROM messages WHERE account_id=?1 AND subject=?2",
+        params![acc.id, subject],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn history_comes_newest_first_headers_then_bodies() {
+    let (c, acc) = need_server!("history");
+    let mut a = admin(&c, &acc);
+    for i in 0..1250 {
+        append(&mut a, "INBOX", &mail(i, &format!("History {i}")));
+    }
+    let t = Instant::now();
+    let first = net::imap_sync(&c, &acc).unwrap();
+    let first_round = t.elapsed();
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert!(first.more, "1250 emails cannot all come in one round");
+    assert_eq!(count(&c, &acc, "inbox"), 1000, "first round lists the newest 1000");
+    // the newest email is there already, the oldest not yet
+    assert!(uid_of(&c, &acc, "History 1249").0 > 0);
+    assert_eq!(
+        c.query_row("SELECT COUNT(*) FROM messages WHERE subject='History 0'", [], |r| r.get::<_, i64>(0)).unwrap(),
+        0
+    );
+    // history download is not "new mail"
+    assert!(first.ids.is_empty(), "history must not raise notifications");
+    // the newest bodies are already downloaded
+    let body_state: i64 = c.query_row("SELECT body_state FROM messages WHERE subject='History 1249'", [], |r| r.get(0)).unwrap();
+    assert_eq!(body_state, 1);
+    eprintln!("first round with 1250 emails: {first_round:?}");
+    assert!(first_round < Duration::from_secs(20), "first round too slow: {first_round:?}");
+
+    let rounds = sync_until_done(&c, &acc);
+    assert_eq!(count(&c, &acc, "inbox"), 1250);
+    let missing: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE account_id=?1 AND body_state=0", [acc.id], |r| r.get(0)).unwrap();
+    assert_eq!(missing, 0, "every body downloaded after {rounds} more rounds");
+    let snippet: String = c.query_row("SELECT snippet FROM messages WHERE subject='History 0'", [], |r| r.get(0)).unwrap();
+    assert_eq!(snippet, "Body of message 0.");
+}
+
+#[test]
+fn only_mail_that_arrives_later_notifies() {
+    let (c, acc) = need_server!("notify");
+    let mut a = admin(&c, &acc);
+    for i in 0..30 {
+        append(&mut a, "INBOX", &mail(i, &format!("Before {i}")));
+    }
+    let first = net::imap_sync(&c, &acc).unwrap();
+    assert!(first.ids.is_empty(), "mail already there when the account is added is not announced");
+    append(&mut a, "INBOX", &mail(99, "Arrived later"));
+    let second = net::imap_sync(&c, &acc).unwrap();
+    assert_eq!(second.ids.len(), 1, "the new email is announced once");
+    let third = net::imap_sync(&c, &acc).unwrap();
+    assert!(third.ids.is_empty(), "and never again");
+}
+
+#[test]
+fn opening_an_undownloaded_email_fetches_it() {
+    let (c, acc) = need_server!("open");
+    let mut a = admin(&c, &acc);
+    for i in 0..3 {
+        append(&mut a, "INBOX", &mail(i, &format!("Open {i}")));
+    }
+    net::imap_sync(&c, &acc).unwrap();
+    let (id, _) = uid_of(&c, &acc, "Open 0");
+    // as if the background download had not reached it yet
+    c.execute("UPDATE messages SET body_state=0, body_text='', body_html='', snippet='' WHERE id=?1", [id]).unwrap();
+    net::fetch_body_now(&c, &acc, id).unwrap();
+    let m = db::full_message(&c, id).unwrap();
+    assert_eq!(m.body_text.trim(), "Body of message 0.");
+    assert!(m.header.downloaded);
+}
+
+#[test]
+fn changes_made_elsewhere_reach_tamurt() {
+    let (c, acc) = need_server!("elsewhere");
+    let mut a = admin(&c, &acc);
+    for i in 0..5 {
+        append(&mut a, "INBOX", &mail(i, &format!("Else {i}")));
+    }
+    sync_until_done(&c, &acc);
+    assert_eq!(count(&c, &acc, "inbox"), 5);
+    let (_, u_read) = uid_of(&c, &acc, "Else 0");
+    let (_, u_star) = uid_of(&c, &acc, "Else 1");
+    let (_, u_del) = uid_of(&c, &acc, "Else 2");
+    let (_, u_move) = uid_of(&c, &acc, "Else 3");
+    // another device reads, stars, deletes and moves
+    a.select("INBOX").unwrap();
+    a.uid_store(u_read.to_string(), "+FLAGS (\\Seen)").unwrap();
+    a.uid_store(u_star.to_string(), "+FLAGS (\\Flagged)").unwrap();
+    a.uid_store(u_del.to_string(), "+FLAGS (\\Deleted)").unwrap();
+    a.uid_expunge(u_del.to_string()).unwrap();
+    a.uid_mv(u_move.to_string(), "Archive").unwrap();
+    sync_until_done(&c, &acc);
+    let read: i64 = c.query_row("SELECT is_read FROM messages WHERE subject='Else 0'", [], |r| r.get(0)).unwrap();
+    let star: i64 = c.query_row("SELECT starred FROM messages WHERE subject='Else 1'", [], |r| r.get(0)).unwrap();
+    assert_eq!((read, star), (1, 1), "read and star made elsewhere show up");
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM messages WHERE subject='Else 2'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    let left: Vec<(String, String, i64)> = {
+        let mut st = c.prepare("SELECT m.subject, f.remote_path, m.remote_uid FROM messages m JOIN folders f ON f.id=m.folder_id").unwrap();
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().flatten().collect();
+        v
+    };
+    assert_eq!(folder_count(&c, &acc, "INBOX"), 3, "{left:?} moved uid {u_move}");
+    assert_eq!(folder_count(&c, &acc, "Archive"), 1, "moved email shows in Archive");
+    // and back: unread elsewhere
+    a.select("INBOX").unwrap();
+    a.uid_store(u_read.to_string(), "-FLAGS (\\Seen)").unwrap();
+    sync_until_done(&c, &acc);
+    let read: i64 = c.query_row("SELECT is_read FROM messages WHERE subject='Else 0'", [], |r| r.get(0)).unwrap();
+    assert_eq!(read, 0);
+}
+
+#[test]
+fn changes_made_in_tamurt_reach_the_server() {
+    let (c, acc) = need_server!("mine");
+    let mut a = admin(&c, &acc);
+    for i in 0..4 {
+        append(&mut a, "INBOX", &mail(i, &format!("Mine {i}")));
+    }
+    sync_until_done(&c, &acc);
+    let (_, u0) = uid_of(&c, &acc, "Mine 0");
+    let (_, u1) = uid_of(&c, &acc, "Mine 1");
+    let (_, u2) = uid_of(&c, &acc, "Mine 2");
+    let (_, u3) = uid_of(&c, &acc, "Mine 3");
+    // another app marked Mine 3 deleted but has not expunged it: Tamurt must leave it alone
+    a.select("INBOX").unwrap();
+    a.uid_store(u3.to_string(), "+FLAGS (\\Deleted)").unwrap();
+    net::imap_push(&c, &acc, &[("INBOX".into(), u0)], "read").unwrap();
+    net::imap_move(&c, &acc, &[("INBOX".into(), u1)], "Trash").unwrap();
+    net::imap_push(&c, &acc, &[("INBOX".into(), u2)], "delete").unwrap();
+    a.select("INBOX").unwrap();
+    let seen = a.uid_search("SEEN").unwrap();
+    assert!(seen.contains(&(u0 as u32)));
+    let all = a.uid_search("ALL").unwrap();
+    assert!(!all.contains(&(u1 as u32)), "moved away");
+    assert!(!all.contains(&(u2 as u32)), "deleted");
+    assert!(all.contains(&(u3 as u32)), "another app's pending delete was not expunged");
+    a.select("Trash").unwrap();
+    assert_eq!(a.uid_search("ALL").unwrap().len(), 1);
+}
+
+#[test]
+fn moved_by_tamurt_is_not_duplicated() {
+    let (c, acc) = need_server!("nodup");
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "Move me"));
+    sync_until_done(&c, &acc);
+    let (id, uid) = uid_of(&c, &acc, "Move me");
+    let trash = db::ensure_role_folder(&c, acc.id, "trash").unwrap();
+    // what the Delete button does locally, then on the server
+    c.execute("UPDATE messages SET folder_id=?2, remote_uid=0 WHERE id=?1", params![id, trash]).unwrap();
+    net::imap_move(&c, &acc, &[("INBOX".into(), uid)], "Trash").unwrap();
+    sync_until_done(&c, &acc);
+    assert_eq!(count(&c, &acc, "trash"), 1, "one copy in Trash");
+    assert_eq!(count(&c, &acc, "inbox"), 0);
+    let uid_now: i64 = c.query_row("SELECT remote_uid FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap();
+    assert!(uid_now > 0, "the moved email learned its new server number");
+}
+
+#[test]
+fn broken_and_unusual_mail_never_breaks_sync() {
+    let (c, acc) = need_server!("broken");
+    let mut a = admin(&c, &acc);
+    let big = "A".repeat(76);
+    let big_attachment: String = (0..80_000).map(|_| format!("{big}\r\n")).collect(); // about 6 MB
+    let nested = {
+        let mut body = "Content-Type: text/plain\r\n\r\ndeep inside\r\n".to_string();
+        for d in 0..60 {
+            body = format!("Content-Type: multipart/mixed; boundary=\"b{d}\"\r\n\r\n--b{d}\r\n{body}\r\n--b{d}--\r\n");
+        }
+        format!("From: n@example.org\r\nSubject: Nested\r\n{body}")
+    };
+    let corpus: Vec<Vec<u8>> = vec![
+        b"\r\n".to_vec(),
+        b"Subject: Only a header\r\n\r\n".to_vec(),
+        (0..4096u32).map(|i| (i * 7 % 256) as u8).collect(),
+        "From: \u{0623}\u{062D}\u{0645}\u{062F} <a@example.org>\r\nSubject: \u{0645}\u{0631}\u{062D}\u{0628}\u{0627} raw 8-bit\r\n\r\n\u{0646}\u{0635} \u{0639}\u{0631}\u{0628}\u{064A}\r\n"
+            .as_bytes()
+            .to_vec(),
+        b"From: e@example.org\r\nSubject: =?UTF-8?B?8J+YgCBFbW9qaQ==?=\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhi\r\n".to_vec(),
+        b"From: c@example.org\r\nSubject: Bad charset\r\nContent-Type: text/plain; charset=x-made-up\r\n\r\n\xff\xfe text\r\n".to_vec(),
+        format!("From: l@example.org\r\nSubject: Long header\r\nX-Long: {}\r\n\r\nbody\r\n", "x".repeat(100_000)).into_bytes(),
+        format!(
+            "From: b@example.org\r\nSubject: Big attachment\r\nContent-Type: multipart/mixed; boundary=\"z\"\r\n\r\n--z\r\nContent-Type: text/plain\r\n\r\nsee file\r\n--z\r\nContent-Type: application/octet-stream; name=\"big.bin\"\r\nContent-Disposition: attachment; filename=\"big.bin\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{big_attachment}--z--\r\n"
+        )
+        .into_bytes(),
+        nested.into_bytes(),
+        b"From: h@example.org\r\nSubject: Script\r\nContent-Type: text/html\r\n\r\n<script>alert(1)</script><img src=x onerror=alert(2)><p>hello</p>\r\n".to_vec(),
+        b"From: nodate@example.org\r\nSubject: No date or id\r\n\r\nno date\r\n".to_vec(),
+    ];
+    for raw in &corpus {
+        append(&mut a, "INBOX", raw);
+    }
+    sync_until_done(&c, &acc);
+    assert_eq!(count(&c, &acc, "inbox"), corpus.len() as i64, "every odd email is listed");
+    let missing: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE account_id=?1 AND body_state=0", [acc.id], |r| r.get(0)).unwrap();
+    assert_eq!(missing, 0, "every odd email downloaded");
+    let att: i64 = c
+        .query_row(
+            "SELECT a.size FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.subject='Big attachment'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(att > 4_000_000, "big attachment kept whole");
+    let emoji: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE subject LIKE '%Emoji%'", [], |r| r.get(0)).unwrap();
+    assert_eq!(emoji, 1, "encoded subject decoded");
+}
+
+#[test]
+fn idle_push_reports_new_mail_within_seconds() {
+    let (c, acc) = need_server!("push");
+    let (host, port) = server().unwrap();
+    let acc2 = acc.clone();
+    let user = acc.username.clone();
+    let waiter = std::thread::spawn(move || {
+        let c2 = Connection::open_in_memory().unwrap();
+        db::migrate(&c2).unwrap();
+        let _ = (host, port, user);
+        let t = Instant::now();
+        let changed = net::imap_idle_inbox(&c2, &acc2, Duration::from_secs(25), &|| false).unwrap();
+        (changed, t.elapsed())
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "Pushed"));
+    let (changed, took) = waiter.join().unwrap();
+    assert!(changed, "IDLE saw the new email");
+    assert!(took < Duration::from_secs(8), "push took {took:?}");
+    eprintln!("push arrived after {took:?} (1.5 s of that was waiting before sending)");
+}
+
+#[test]
+fn server_renumbering_starts_the_folder_over() {
+    let (c, acc) = need_server!("renumber");
+    let mut a = admin(&c, &acc);
+    a.create("Projects").unwrap();
+    append(&mut a, "Projects", &mail(1, "Old one"));
+    append(&mut a, "Projects", &mail(2, "Old two"));
+    sync_until_done(&c, &acc);
+    assert_eq!(folder_count(&c, &acc, "Projects"), 2);
+    a.delete("Projects").unwrap();
+    a.create("Projects").unwrap();
+    append(&mut a, "Projects", &mail(3, "New one"));
+    sync_until_done(&c, &acc);
+    assert_eq!(folder_count(&c, &acc, "Projects"), 1);
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM messages WHERE subject LIKE 'Old%'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+#[test]
+fn folders_deleted_on_the_server_disappear() {
+    let (c, acc) = need_server!("rmfolder");
+    let mut a = admin(&c, &acc);
+    a.create("Temporary").unwrap();
+    sync_until_done(&c, &acc);
+    let n = |c: &Connection| c.query_row("SELECT COUNT(*) FROM folders WHERE remote_path='Temporary'", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(n(&c), 1);
+    a.delete("Temporary").unwrap();
+    sync_until_done(&c, &acc);
+    assert_eq!(n(&c), 0);
+}
+
+#[test]
+fn old_mail_is_listed_but_downloaded_only_when_opened() {
+    let (c, acc) = need_server!("oldmail");
+    db::set_setting(&c, "sync.bodyDays", &serde_json::json!(90)).unwrap();
+    let mut a = admin(&c, &acc);
+    let old = b"From: o@example.org\r\nSubject: From 2019\r\nDate: Mon, 1 Apr 2019 10:00:00 +0000\r\nMessage-ID: <old@x>\r\n\r\nold body\r\n";
+    let new = format!("From: n@example.org\r\nSubject: From today\r\nDate: {}\r\nMessage-ID: <new@x>\r\n\r\nnew body\r\n", chrono_now());
+    append(&mut a, "INBOX", old);
+    append(&mut a, "INBOX", new.as_bytes());
+    sync_until_done(&c, &acc);
+    assert_eq!(count(&c, &acc, "inbox"), 2, "both listed");
+    let st = |subj: &str| c.query_row("SELECT body_state FROM messages WHERE subject=?1", [subj], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(st("From today"), 1, "recent mail downloaded");
+    assert_eq!(st("From 2019"), 0, "old mail waits until opened");
+    let (id, _) = uid_of(&c, &acc, "From 2019");
+    net::fetch_body_now(&c, &acc, id).unwrap();
+    assert_eq!(st("From 2019"), 1);
+}
+
+fn chrono_now() -> String {
+    // RFC 2822 date for "now", built by hand to avoid a date library in tests
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let days = secs / 86400;
+    let (y, m, d) = civil(days);
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{d} {} {y} {:02}:{:02}:{:02} +0000", months[(m - 1) as usize], secs / 3600 % 24, secs / 60 % 60, secs % 60)
+}
+
+fn civil(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + (m <= 2) as i64, m, d)
+}
+
+#[test]
+fn non_latin_folder_names_are_readable() {
+    let (c, acc) = need_server!("utf7");
+    let mut a = admin(&c, &acc);
+    // IMAP sends folder names in modified UTF-7: these are "مجلد" and "Über"
+    a.create("&BkUGLAZEBi8-").unwrap();
+    a.create("&ANw-ber").unwrap();
+    sync_until_done(&c, &acc);
+    let names: Vec<String> = {
+        let mut st = c.prepare("SELECT name FROM folders WHERE account_id=?1").unwrap();
+        let v = st.query_map([acc.id], |r| r.get(0)).unwrap().flatten().collect();
+        v
+    };
+    assert!(names.contains(&"\u{0645}\u{062C}\u{0644}\u{062F}".to_string()), "{names:?}");
+    assert!(names.contains(&"\u{00DC}ber".to_string()), "{names:?}");
+}
+
+#[test]
+fn ten_thousand_emails_stay_fast() {
+    if std::env::var("TAMURT_TEST_HEAVY").is_err() {
+        eprintln!("skipped: set TAMURT_TEST_HEAVY=1 for the 10,000-email run");
+        return;
+    }
+    let (c, acc) = need_server!("heavy");
+    let mut a = admin(&c, &acc);
+    let t = Instant::now();
+    for i in 0..10_000 {
+        append(&mut a, "INBOX", &mail(i, &format!("Heavy {i}")));
+    }
+    eprintln!("filled the server in {:?}", t.elapsed());
+    let t = Instant::now();
+    net::imap_sync(&c, &acc).unwrap();
+    let first = t.elapsed();
+    let rounds = sync_until_done(&c, &acc);
+    let all = t.elapsed();
+    eprintln!("first round {first:?}; every header and body after {} rounds in {all:?}", rounds + 1);
+    assert_eq!(count(&c, &acc, "inbox"), 10_000);
+    assert!(first < Duration::from_secs(15), "the newest 1000 must show quickly");
+    // a sync with nothing new must be quick (no full listing)
+    let t = Instant::now();
+    let inc = net::imap_sync(&c, &acc).unwrap();
+    assert!(!inc.more && inc.changed.is_empty());
+    eprintln!("sync with nothing new: {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(3));
+    // and listing them in the app stays fast
+    let inbox = db::ensure_role_folder(&c, acc.id, "inbox").unwrap();
+    let t = Instant::now();
+    let list = db::headers_where(&c, &format!("folder_id IN ({inbox}) ORDER BY date DESC"), &[]).unwrap();
+    eprintln!("listing 10,000 emails: {:?}", t.elapsed());
+    assert_eq!(list.len(), 10_000);
+    assert!(t.elapsed() < Duration::from_millis(1500));
+}

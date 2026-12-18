@@ -1,0 +1,135 @@
+//! The background mail engine: one worker per IMAP account.
+//!
+//! Each worker syncs its account, keeps downloading older mail and full messages
+//! until the account is complete, then waits on the Inbox with IMAP IDLE so new
+//! mail shows up within seconds. A full check of every folder runs on the
+//! account's "check every" interval. The interface is told through events:
+//! `mail-changed` (reload lists) and `mail-new` (show a notification).
+
+use crate::db;
+use crate::net;
+use crate::send;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Changed {
+    account_id: i64,
+    folder_ids: Vec<i64>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SyncState {
+    account_id: i64,
+    /// "syncing", "idle", "error", "offline"
+    state: String,
+    detail: String,
+}
+
+/// Starts the engine. Workers appear for new IMAP accounts and stop for removed ones.
+pub fn start(app: AppHandle, db_path: PathBuf) {
+    let running: Arc<Mutex<HashSet<i64>>> = Default::default();
+    std::thread::spawn(move || loop {
+        if let Ok(c) = db::open(&db_path) {
+            if let Ok(accounts) = db::accounts(&c) {
+                for a in accounts.into_iter().filter(|a| a.kind == "imap") {
+                    let mut r = running.lock().unwrap_or_else(|e| e.into_inner());
+                    if r.insert(a.id) {
+                        let (app, path, running) = (app.clone(), db_path.clone(), running.clone());
+                        std::thread::spawn(move || {
+                            worker(&app, &path, a.id);
+                            running.lock().unwrap_or_else(|e| e.into_inner()).remove(&a.id);
+                        });
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(20));
+    });
+}
+
+fn status(app: &AppHandle, account_id: i64, state: &str, detail: &str) {
+    let _ = app.emit("mail-sync", SyncState { account_id, state: state.into(), detail: detail.into() });
+}
+
+fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
+    let mut failures: u32 = 0;
+    let mut last_full;
+    loop {
+        let Ok(c) = db::open(db_path) else { return };
+        let Ok(acc) = db::account(&c, account_id) else { return }; // account removed
+        if acc.kind != "imap" {
+            return;
+        }
+        if db::setting_bool(&c, "app.offline", false) {
+            status(app, account_id, "offline", "");
+            std::thread::sleep(Duration::from_secs(15));
+            continue;
+        }
+        let every = Duration::from_secs((acc.check_every.max(1) as u64) * 60);
+        status(app, account_id, "syncing", "");
+        let app2 = app.clone();
+        let mut on_folder = |fid: i64| {
+            let _ = app2.emit("mail-changed", Changed { account_id, folder_ids: vec![fid] });
+        };
+        match net::imap_sync_with(&c, &acc, &mut on_folder) {
+            Ok(inc) => {
+                failures = 0;
+                last_full = Instant::now();
+                let mut fresh = vec![];
+                for id in inc.ids {
+                    let role: String = c
+                        .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
+                        .unwrap_or_default();
+                    if role == "inbox" {
+                        if let Ok(item) = send::process_incoming(&c, &acc, id) {
+                            fresh.push(item);
+                        }
+                    }
+                }
+                if !fresh.is_empty() {
+                    let _ = app.emit("mail-new", fresh);
+                }
+                if !inc.changed.is_empty() {
+                    let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
+                }
+                if let Some(e) = inc.errors.first() {
+                    status(app, account_id, "error", e);
+                }
+                if inc.more {
+                    // older mail still to fetch: keep going, gently
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+            }
+            Err(e) => {
+                failures += 1;
+                status(app, account_id, "error", &e);
+                // back off: 30 s, 1 min, 2 min ... up to 15 min
+                let wait = Duration::from_secs((30u64 << failures.min(5)).min(900));
+                std::thread::sleep(wait);
+                continue;
+            }
+        }
+        status(app, account_id, "idle", "");
+        // wait for push on the Inbox until the next full check is due
+        let left = every.saturating_sub(last_full.elapsed()).max(Duration::from_secs(30));
+        let path = db_path.clone();
+        let stop = move || {
+            db::open(&path)
+                .ok()
+                .map(|c| db::setting_bool(&c, "app.offline", false) || db::account(&c, account_id).is_err())
+                .unwrap_or(false)
+        };
+        if let Err(e) = net::imap_idle_inbox(&c, &acc, left, &stop) {
+            eprintln!("idle {}: {e}", acc.name);
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    }
+}

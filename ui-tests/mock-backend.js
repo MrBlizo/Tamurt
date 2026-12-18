@@ -1,0 +1,65 @@
+// A stand-in for Tamurt's Rust backend so the real interface can be driven in a browser.
+// window.__mock.emit(event, payload) plays an engine event; window.__mock.calls logs every command.
+(() => {
+  const N = Number(new URLSearchParams(location.search).get("n") || 20000);
+  const now = Date.now();
+  const cats = ["primary", "primary", "primary", "promotions", "updates", "social"];
+  const people = ["Amina Haddad", "Bern Backpackers", "Studentlodge Bolligen", "GitHub", "Shadeform", "University of Bern", "TikTok", "Miles & More"];
+  const msgs = Array.from({ length: N }, (_, i) => {
+    const who = people[i % people.length];
+    return {
+      id: i + 1, folderId: 2, accountId: 1, messageId: `<m${i}@x>`, inReplyTo: "", threadId: i + 1,
+      fromName: who, fromAddr: who.toLowerCase().replace(/[^a-z]/g, "") + "@example.org", to: "me@example.org", cc: "",
+      subject: `Message number ${i + 1}`, date: now - i * 37 * 60 * 1000, received: now, snippet: `Preview text of message ${i + 1}`,
+      read: i % 4 !== 0, starred: i % 17 === 0, replied: false, forwarded: false, junk: false, junkScore: 0,
+      hasAttachments: i % 9 === 0, size: 4000, priority: 3, tags: [], category: cats[i % cats.length], downloaded: i < 300,
+    };
+  });
+  const folders = [
+    { id: 1, accountId: 1, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 0, total: 0, size: 0 },
+    { id: 3, accountId: 1, parentId: null, name: "Sent", role: "sent", remotePath: "Sent", favorite: false, sortOrder: 1, unread: 0, total: 0, size: 0 },
+    { id: 4, accountId: 1, parentId: null, name: "All Mail", role: "archive", remotePath: "[Gmail]/All Mail", favorite: false, sortOrder: 2, unread: 0, total: 0, size: 0 },
+  ];
+  folders[0].id = 2;
+  folders[0].total = N; folders[0].unread = msgs.filter((m) => !m.read).length;
+  const account = {
+    id: 1, name: "test@gmail.com", email: "test@gmail.com", fullName: "Test", kind: "imap", inHost: "imap.gmail.com", inPort: 993, inSecurity: "ssl",
+    outHost: "smtp.gmail.com", outPort: 465, outSecurity: "ssl", username: "test@gmail.com", outUsername: "", hasPassword: false, auth: "oauth2",
+    oauthProvider: "google", oauthSignedIn: true, checkOnStart: true, checkEvery: 10, leaveOnServer: true, junkEnabled: true, junkMove: true, junkMarkRead: false, sortOrder: 0,
+  };
+  const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
+  const callbacks = new Map();
+  const listeners = new Map();
+  let cb = 1;
+  const calls = [];
+  const handlers = {
+    bootstrap: () => ({ accounts: [account], folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    list_folders: () => folders,
+    list_accounts: () => [account],
+    list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId)),
+    get_message: ({ id }) => { const m = msgs[id - 1]; m.downloaded = true; return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: `Full text of message ${id}.`, attachments: [], composeMeta: "" }; },
+    set_setting: ({ key, value }) => { settings[key] = value; return null; },
+    set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
+    list_records: () => [],
+    "plugin:event|listen": ({ event, handler }) => { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(handler); return handler; },
+    "plugin:event|unlisten": () => null,
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+    transformCallback: (fn, once) => { const id = cb++; callbacks.set(id, (x) => { if (once) callbacks.delete(id); fn(x); }); return id; },
+    unregisterCallback: (id) => callbacks.delete(id),
+    convertFileSrc: (p) => p,
+    invoke: async (cmd, args = {}) => {
+      calls.push(cmd);
+      const h = handlers[cmd];
+      if (h) return h(args);
+      if (cmd.startsWith("plugin:")) return null;
+      return null;
+    },
+  };
+  window.__mock = {
+    calls, msgs,
+    emit: (event, payload) => (listeners.get(event) || []).forEach((id) => callbacks.get(id)?.({ event, id: 0, payload })),
+  };
+})();

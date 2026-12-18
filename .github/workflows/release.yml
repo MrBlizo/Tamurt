@@ -19,7 +19,11 @@ permissions:
   contents: write
 
 jobs:
+  hardcore-test:
+    uses: ./.github/workflows/hardcore-test.yml
+
   windows:
+    needs: hardcore-test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

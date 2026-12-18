@@ -14,7 +14,7 @@ export interface MsgHeader {
   id: number; folderId: number; accountId: number; messageId: string; inReplyTo: string; threadId: number;
   fromName: string; fromAddr: string; to: string; cc: string; subject: string; date: number; received: number; snippet: string;
   read: boolean; starred: boolean; replied: boolean; forwarded: boolean; junk: boolean; junkScore: number;
-  hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string;
+  hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean;
 }
 export interface AttachmentInfo { id: number; filename: string; mime: string; size: number }
 export interface FullMessage extends MsgHeader {
