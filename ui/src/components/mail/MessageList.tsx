@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare,
+  ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock,
 } from "lucide-react";
 import { Folder, MsgHeader } from "../../api";
 import { useApp } from "../../store";
@@ -431,6 +431,7 @@ export function MessageList(props: {
                       {m.forwarded && <Forward size={12} className="status-icon" />}
                       <span className="subject-text ellipsis">{m.subject || "(no subject)"}</span>
                       {m.hasAttachments && <Paperclip size={13} className="cell-icon" />}
+                      {(m.security || "").includes('"encrypted":true') && <Lock size={12} className="cell-icon" aria-label="Encrypted" />}
                       {m.junk && <Flame size={13} className="cell-icon junk" />}
                       {multiAccount && (() => { const a = app.accountOf(m.accountId); return a ? <i className="acc-dot" style={{ background: accountColor(a.sortOrder, a.id) }} title={a.name} /> : null; })()}
                       <span className="card-date">{fmtDate(m.date, "compact")}</span>

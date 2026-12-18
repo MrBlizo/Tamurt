@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ChevronDown, Download, ExternalLink, FileText, Flame, Forward, Image as ImageIcon, MoreHorizontal, Paperclip, Pencil,
-  Reply, ReplyAll, ShieldAlert, Star, Trash2, CalendarPlus, X, Search, ArrowUp, ArrowDown, AlertTriangle,
+  Reply, ReplyAll, ShieldAlert, Star, Trash2, CalendarPlus, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX,
 } from "lucide-react";
-import { api, errText, FullMessage, Rec } from "../../api";
+import { api, errText, FullMessage, Rec, Security } from "../../api";
 import { useApp } from "../../store";
 import { useMailActions } from "../../mailActions";
 import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, parseIcs, splitAddrs, nameOf, addrOf } from "../../util";
@@ -291,6 +291,22 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
           </div>
         )}
       </div>
+      {(() => {
+        // OpenPGP: what Tamurt could check about this email
+        let sec: Security | null = null;
+        try { sec = m.security ? JSON.parse(m.security) : null; } catch { sec = null; }
+        if (!sec) return null;
+        const sig = sec.signature;
+        const cls = sec.error || sig === "bad" ? "bad" : sig === "good" ? "good" : "info";
+        const parts: React.ReactNode[] = [];
+        if (sec.error) parts.push(<span key="e">{sec.error}</span>);
+        else if (sec.encrypted) parts.push(<span key="enc"><b>Encrypted.</b> Only you and the other people on this email can read it.</span>);
+        if (sig === "good") parts.push(<span key="g"> Signed by <b>{sec.signer}</b>: the signature checks out.</span>);
+        if (sig === "bad") parts.push(<span key="b"> <b>The signature does not match.</b> This email was changed after it was signed, or it did not come from {sec.signer}.</span>);
+        if (sig === "unknown") parts.push(<span key="u"> Signed, but Tamurt doesn't have {sec.signer}'s key to check it. Import their public key in Settings &gt; Privacy &amp; Security.</span>);
+        const Icon = cls === "bad" ? ShieldX : sig === "good" ? ShieldCheck : sec.encrypted ? Lock : ShieldQuestion;
+        return <div className={"sec-banner " + cls} role="status"><Icon size={15} /><span>{parts}</span></div>;
+      })()}
       {m.junk && (
         <div className="notice junk"><Flame size={16} /> Tamurt thinks this message is junk mail.
           <button className="btn small" onClick={() => actions.junk([m], false)}>Not Junk</button>

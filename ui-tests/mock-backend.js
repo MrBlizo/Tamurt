@@ -32,6 +32,7 @@
   folders.push({ id: 9, accountId: 7, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 2, total: 3, size: 0 });
   folders.push({ id: 10, accountId: 1, parentId: null, name: "Templates", role: "templates", remotePath: "", favorite: false, sortOrder: 5, unread: 0, total: 1, size: 0 });
   for (let i = 0; i < 3; i++) msgs.push({ ...msgs[i], id: N + 1 + i, folderId: 9, accountId: 7, subject: `Outlook mail ${i + 1}`, messageId: `<o${i}@x>`, threadId: N + 1 + i, date: now - i * 1000 - 500 });
+  msgs.push({ ...msgs[1], id: N + 11, folderId: 9, accountId: 7, subject: "Encrypted hello", messageId: "<e@x>", threadId: N + 11, date: now + 1000, security: JSON.stringify({ encrypted: true, signature: "good", signer: "amina@example.org", error: "" }) });
   msgs.push({ ...msgs[0], id: N + 10, folderId: 10, subject: "Thanks {{first name}}", messageId: "<t@x>", threadId: N + 10, category: "" });
   const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
   const callbacks = new Map();
@@ -47,6 +48,8 @@
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     list_records: () => [],
+    pgp_status: ({ recipients }) => ({ ownKey: true, haveKeys: recipients.map((r) => !r.includes("nokey")) }),
+    pgp_list: () => [{ id: 1, own: true, fingerprint: "ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234", userIds: ["Test <test@gmail.com>"], email: "test@gmail.com", created: 0, source: "own" }],
     "plugin:event|listen": ({ event, handler }) => { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(handler); return handler; },
     "plugin:event|unlisten": () => null,
   };

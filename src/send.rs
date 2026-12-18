@@ -54,6 +54,7 @@ pub fn addr_of(s: &str) -> String {
     }
 }
 
+#[derive(Default, Clone)]
 pub struct Outgoing {
     pub from: String,
     pub to: Vec<String>,
@@ -71,6 +72,8 @@ pub struct Outgoing {
     pub receipt: bool,
     pub attachments: Vec<(String, String, Vec<u8>)>,
     pub date: i64,
+    pub pgp_sign: bool,
+    pub pgp_encrypt: bool,
 }
 
 #[derive(Clone)]
@@ -149,11 +152,15 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
             .singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
             .singlepart(SinglePart::builder().header(header::ContentType::TEXT_HTML).body(html_doc.clone()))
     };
-    let msg = if o.attachments.is_empty() {
+    enum Body {
+        Single(SinglePart),
+        Multi(MultiPart),
+    }
+    let body = if o.attachments.is_empty() {
         if o.is_html {
-            b.multipart(alt())
+            Body::Multi(alt())
         } else {
-            b.header(header::ContentType::TEXT_PLAIN).body(text.clone())
+            Body::Single(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
         }
     } else {
         let mut mixed = if o.is_html {
@@ -165,9 +172,70 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
             let ct = header::ContentType::parse(mime).unwrap_or_else(|_| header::ContentType::parse("application/octet-stream").unwrap());
             mixed = mixed.singlepart(Attachment::new(name.clone()).body(data.clone(), ct));
         }
-        b.multipart(mixed)
+        Body::Multi(mixed)
     };
-    msg.map_err(err)
+
+    // OpenPGP (PGP/MIME, RFC 3156) and Autocrypt
+    let from_addr = from.email.to_string();
+    let recipients: Vec<String> = o.to.iter().chain(&o.cc).chain(&o.bcc).filter_map(|a| mailbox(a).map(|m| m.email.to_string())).collect();
+    let plan = crate::openpgp::plan(&from_addr, &recipients, o.pgp_sign, o.pgp_encrypt)?;
+    if let Some(ac) = &plan.autocrypt {
+        // a long key: folded by hand so no line goes over the mail limit
+        let (head, data) = ac.split_once("keydata=").unwrap_or((ac.as_str(), ""));
+        let folded: Vec<String> = data.as_bytes().chunks(72).map(|c| String::from_utf8_lossy(c).to_string()).collect();
+        let value = format!("{head}keydata=\r\n {}", folded.join("\r\n "));
+        b = b.raw_header(header::HeaderValue::dangerous_new_pre_encoded(
+            header::HeaderName::new_from_ascii_str("Autocrypt"),
+            ac.clone(),
+            value,
+        ));
+    }
+    let inner_bytes = |b: &Body| match b {
+        Body::Single(p) => p.formatted(),
+        Body::Multi(p) => p.formatted(),
+    };
+    if o.pgp_encrypt {
+        let armored = crate::openpgp::encrypt(&inner_bytes(&body), &plan.encrypt_to, plan.sign.as_ref())?;
+        let outer = MultiPart::encrypted("application/pgp-encrypted".into())
+            .singlepart(
+                SinglePart::builder()
+                    .header(header::ContentType::parse("application/pgp-encrypted").map_err(err)?)
+                    .body("Version: 1".to_string()),
+            )
+            .singlepart(
+                SinglePart::builder()
+                    .header(header::ContentType::parse("application/octet-stream; name=\"encrypted.asc\"").map_err(err)?)
+                    .header(header::ContentDisposition::inline_with_name("encrypted.asc"))
+                    .body(armored),
+            );
+        return b.multipart(outer).map_err(err);
+    }
+    if o.pgp_sign {
+        let key = plan.sign.as_ref().ok_or("No key to sign with.")?;
+        // RFC 3156: the signature covers the part exactly as sent, without the line break before the boundary
+        let mut data = inner_bytes(&body);
+        if data.ends_with(b"\r\n") {
+            data.truncate(data.len() - 2);
+        }
+        let sig = crate::openpgp::sign_detached(&data, key)?;
+        let outer = MultiPart::signed("application/pgp-signature".into(), "pgp-sha256".into());
+        let outer = match body {
+            Body::Single(p) => outer.singlepart(p),
+            Body::Multi(p) => outer.multipart(p),
+        };
+        let outer = outer.singlepart(
+            SinglePart::builder()
+                .header(header::ContentType::parse("application/pgp-signature; name=\"signature.asc\"").map_err(err)?)
+                .header(header::ContentDisposition::attachment("signature.asc"))
+                .body(sig),
+        );
+        return b.multipart(outer).map_err(err);
+    }
+    match body {
+        Body::Single(p) => b.singlepart(p),
+        Body::Multi(p) => b.multipart(p),
+    }
+    .map_err(err)
 }
 
 pub fn outgoing_from_db(c: &Connection, id: i64) -> R<Outgoing> {
@@ -199,6 +267,8 @@ pub fn outgoing_from_db(c: &Connection, id: i64) -> R<Outgoing> {
         receipt: false,
         attachments: atts,
         date: m.header.date,
+        pgp_sign: false,
+        pgp_encrypt: false,
     })
 }
 
@@ -235,6 +305,9 @@ pub struct Compose {
     pub receipt: bool,
     pub reply_of_id: Option<i64>,
     pub forward_of_id: Option<i64>,
+    /// OpenPGP: sign with your key / encrypt to every recipient's key
+    pub pgp_sign: bool,
+    pub pgp_encrypt: bool,
 }
 
 fn load_attachments(c: &Connection, atts: &[ComposeAttachment]) -> R<Vec<(String, String, Vec<u8>)>> {
@@ -354,6 +427,8 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
         receipt: m.receipt,
         attachments: nm.attachments.clone(),
         date: nm.date,
+        pgp_sign: m.pgp_sign,
+        pgp_encrypt: m.pgp_encrypt,
     };
     let email = build_lettre(&out)?;
     let raw = email.formatted();
@@ -366,6 +441,15 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
         _ => "This account has no mail server, so the message was only saved in Sent.".to_string(),
     };
     nm.raw = Some(raw.clone());
+    if m.pgp_encrypt || m.pgp_sign {
+        nm.security = crate::openpgp::Security {
+            encrypted: m.pgp_encrypt,
+            signature: if m.pgp_sign { "good".into() } else { String::new() },
+            signer: m.from_addr.clone(),
+            error: String::new(),
+        }
+        .to_json();
+    }
     let sent_id = db::insert_message(c, &nm)?;
     if let Some(r) = m.reply_of_id {
         c.execute("UPDATE messages SET replied=1 WHERE id=?1", [r]).map_err(err)?;

@@ -14,7 +14,7 @@ export interface MsgHeader {
   id: number; folderId: number; accountId: number; messageId: string; inReplyTo: string; threadId: number;
   fromName: string; fromAddr: string; to: string; cc: string; subject: string; date: number; received: number; snippet: string;
   read: boolean; starred: boolean; replied: boolean; forwarded: boolean; junk: boolean; junkScore: number;
-  hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean;
+  hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean; security: string;
 }
 export interface AttachmentInfo { id: number; filename: string; mime: string; size: number }
 export interface FullMessage extends MsgHeader {
@@ -32,6 +32,7 @@ export interface Compose {
   draftId?: number | null; accountId: number; fromName: string; fromAddr: string; to: string[]; cc: string[]; bcc: string[];
   replyTo: string; subject: string; bodyHtml: string; bodyText: string; isHtml: boolean; attachments: ComposeAttachment[];
   inReplyTo: string; references: string; priority: number; receipt: boolean; replyOfId?: number | null; forwardOfId?: number | null;
+  pgpSign?: boolean; pgpEncrypt?: boolean;
 }
 export interface ServerCfg { protocol: string; host: string; port: number; security: string; username: string; auth: string }
 export interface DetectResult { source: string; incoming: ServerCfg[]; outgoing: ServerCfg | null; oauthProvider: string; log: string[] }
@@ -41,7 +42,16 @@ export interface TbAccount { email: string; fullName: string; kind: string; inHo
 export interface TbScan { profile: string; profiles: string[]; accounts: TbAccount[]; contacts: number; events: number; localFolders: [string, number][] }
 export interface TbImported { accounts: number; contacts: number; events: number; messages: number; folders: number; notes: string[] }
 
+export interface PgpKey { id: number; own: boolean; fingerprint: string; userIds: string[]; email: string; created: number; source: string }
+export interface Security { encrypted: boolean; signature: "" | "good" | "bad" | "unknown"; signer: string; error: string }
+
 export const api = {
+  pgpList: () => invoke<PgpKey[]>("pgp_list"),
+  pgpGenerate: (accountId: number) => invoke<PgpKey>("pgp_generate", { accountId }),
+  pgpImport: (text: string) => invoke<number>("pgp_import", { text }),
+  pgpExport: (id: number) => invoke<string>("pgp_export", { id }),
+  pgpDelete: (id: number) => invoke("pgp_delete", { id }),
+  pgpStatus: (from: string, recipients: string[]) => invoke<{ ownKey: boolean; haveKeys: boolean[] }>("pgp_status", { from, recipients }),
   thunderbirdScan: (profile?: string | null) => invoke<TbScan>("thunderbird_scan", { profile: profile ?? null }),
   thunderbirdImport: (profile: string, parts: { accounts: boolean; contacts: boolean; calendar: boolean; localFolders: boolean }) =>
     invoke<TbImported>("thunderbird_import", { profile, ...parts }),

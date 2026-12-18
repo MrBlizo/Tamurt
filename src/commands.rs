@@ -765,3 +765,43 @@ pub async fn thunderbird_import(
     })
     .await
 }
+
+// ---------------------------------------------------------------- OpenPGP
+
+#[tauri::command]
+pub fn pgp_list(state: State<AppState>) -> R<Vec<crate::openpgp::KeyInfo>> {
+    crate::openpgp::list(&*conn!(state))
+}
+
+#[tauri::command]
+pub async fn pgp_generate(state: State<'_, AppState>, account_id: i64) -> R<crate::openpgp::KeyInfo> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let c = db::open(&path)?;
+        let a = db::account(&c, account_id)?;
+        crate::openpgp::generate_for(&c, &a.full_name, &a.email)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn pgp_import(state: State<AppState>, text: String) -> R<usize> {
+    crate::openpgp::import(&*conn!(state), &text)
+}
+
+#[tauri::command]
+pub fn pgp_export(state: State<AppState>, id: i64) -> R<String> {
+    crate::openpgp::export_public(&*conn!(state), id)
+}
+
+#[tauri::command]
+pub fn pgp_delete(state: State<AppState>, id: i64) -> R<()> {
+    crate::openpgp::delete(&*conn!(state), id)
+}
+
+/// For the compose window: does the sender have a key, and which recipients have one.
+#[tauri::command]
+pub fn pgp_status(from: String, recipients: Vec<String>) -> serde_json::Value {
+    let addrs: Vec<String> = recipients.iter().map(|a| crate::util_addr(a)).collect();
+    serde_json::json!({ "ownKey": crate::openpgp::own_key_for(&crate::util_addr(&from)), "haveKeys": crate::openpgp::has_keys(&addrs) })
+}

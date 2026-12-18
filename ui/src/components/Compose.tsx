@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Lock, LockOpen, PenLine } from "lucide-react";
 import {
   Send, ChevronDown, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
   AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette,
@@ -183,6 +184,17 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     update({ accountId: x.r.parentId, fromName: x.r.data.name, fromAddr: x.r.data.email, replyTo: x.r.data.replyTo || data.replyTo });
   };
 
+  // OpenPGP: is there a key for the sender, and for each recipient?
+  const [pgp, setPgp] = useState<{ ownKey: boolean; haveKeys: boolean[] }>({ ownKey: false, haveKeys: [] });
+  const pgpRecipients = [...data.to, ...data.cc, ...data.bcc];
+  useEffect(() => {
+    let alive = true;
+    api.pgpStatus(data.fromAddr, pgpRecipients).then((r) => alive && setPgp(r)).catch(() => {});
+    return () => { alive = false; };
+  }, [data.fromAddr, pgpRecipients.join(",")]);
+  const pgpCount = pgpRecipients.length;
+  const pgpAllKeys = pgp.haveKeys.length > 0 && pgp.haveKeys.every(Boolean);
+
   const collect = (): ComposeData => {
     const d = dataRef.current;
     const html = d.isHtml && editor.current ? editor.current.innerHTML : d.bodyHtml;
@@ -339,6 +351,17 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           ])}><ChevronDown size={13} /></button>
         </div>
         <button className={"tb-btn" + (spell ? " on" : "")} onClick={() => setSpell(!spell)} title="Check spelling as you type"><SpellCheck size={16} /> Spelling</button>
+        {pgp.ownKey && (
+          <>
+            <button className={"tb-btn" + (data.pgpEncrypt ? " on" : "")} onClick={() => update({ pgpEncrypt: !data.pgpEncrypt })}
+              title={data.pgpEncrypt ? "Encrypted: only the recipients can read it" : pgpAllKeys ? "Encrypt this email (every recipient has a key)" : "Encrypt this email (some recipients have no key yet)"}>
+              {data.pgpEncrypt ? <Lock size={16} /> : <LockOpen size={16} />} Encrypt{!data.pgpEncrypt && pgpAllKeys && pgpCount > 0 ? <span className="pgp-ready" title="Every recipient has a key" /> : null}
+            </button>
+            <button className={"tb-btn" + (data.pgpSign ? " on" : "")} onClick={() => update({ pgpSign: !data.pgpSign })} title="Sign: recipients can check it really comes from you">
+              <PenLine size={16} /> Sign
+            </button>
+          </>
+        )}
         <button className="tb-btn" onClick={attach} title="Attach files (Ctrl+Shift+A)"><Paperclip size={16} /> Attach</button>
         <div className="split-btn">
           <button className="tb-btn" onClick={() => saveDraft()} title="Save as draft (Ctrl+S)"><Save size={16} /> Save</button>

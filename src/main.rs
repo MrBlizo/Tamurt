@@ -9,6 +9,7 @@ mod filters;
 mod junk;
 mod net;
 mod secrets;
+mod openpgp;
 mod send;
 mod tbimport;
 #[cfg(test)]
@@ -97,6 +98,9 @@ fn main() {
                 }
                 let _ = db::set_setting(&conn, "app.junkReset", &serde_json::json!(true));
             }
+            if let Err(e) = openpgp::load(&conn) {
+                eprintln!("openpgp keys: {e}");
+            }
             if let Err(e) = category::backfill(&conn) {
                 eprintln!("categories: {e}");
             }
@@ -151,6 +155,12 @@ fn main() {
             commands::bootstrap,
             commands::list_folders,
             commands::thunderbird_scan,
+            commands::pgp_list,
+            commands::pgp_generate,
+            commands::pgp_import,
+            commands::pgp_export,
+            commands::pgp_delete,
+            commands::pgp_status,
             commands::thunderbird_import,
             commands::list_accounts,
             commands::list_messages,
@@ -198,4 +208,13 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tamurt");
+}
+
+/// "Name <a@b>" or "a@b" -> "a@b", lower case.
+pub fn util_addr(s: &str) -> String {
+    let s = s.trim();
+    match (s.rfind('<'), s.rfind('>')) {
+        (Some(a), Some(b)) if b > a => s[a + 1..b].trim().to_lowercase(),
+        _ => s.to_lowercase(),
+    }
 }

@@ -133,6 +133,9 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         )
         .map_err(err)?;
     }
+    if !has("messages", "security")? {
+        conn.execute_batch("ALTER TABLE messages ADD COLUMN security TEXT NOT NULL DEFAULT '';").map_err(err)?;
+    }
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_msg_uid ON messages(folder_id, remote_uid);
          CREATE INDEX IF NOT EXISTS idx_msg_body ON messages(account_id, body_state);",
@@ -388,9 +391,10 @@ pub struct MsgHeader {
     pub tags: Vec<String>,
     pub category: String,
     pub downloaded: bool,
+    pub security: String,
 }
 
-pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state";
+pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state,security";
 
 pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
     let tags: String = r.get(23)?;
@@ -421,6 +425,7 @@ pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
         tags: split_tags(&tags),
         category: r.get(24)?,
         downloaded: r.get::<_, i64>(25)? != 0,
+        security: r.get(26)?,
     })
 }
 
@@ -477,6 +482,8 @@ pub struct NewMessage {
     pub raw: Option<Vec<u8>>,
     pub attachments: Vec<(String, String, Vec<u8>)>,
     pub compose_meta: String,
+    /// OpenPGP result as JSON (encrypted / signature), empty for ordinary mail
+    pub security: String,
 }
 
 pub fn html_to_text(html: &str) -> String {
@@ -535,6 +542,12 @@ pub fn snippet_of(text: &str) -> String {
 }
 
 pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
+    // keys that travel with mail (Autocrypt): learn the sender's key
+    if let Some(raw) = &m.raw {
+        if raw.len() < 2_000_000 && raw.windows(10).take(64 * 1024).any(|w| w.eq_ignore_ascii_case(b"autocrypt:")) {
+            let _ = crate::openpgp::learn_autocrypt(conn, raw, &m.from_addr);
+        }
+    }
     let text = if m.body_text.is_empty() { html_to_text(&m.body_html) } else { m.body_text.clone() };
     let size = (m.body_html.len() + text.len() + m.attachments.iter().map(|a| a.2.len()).sum::<usize>()) as i64
         + m.raw.as_ref().map(|r| r.len() as i64).unwrap_or(0) / 2;
@@ -569,13 +582,14 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
         }
     }
     conn.execute(
-        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
+        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category,security)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
         params![
             m.folder_id, m.account_id, message_id, m.in_reply_to, m.refs, thread_id, m.from_name, m.from_addr, m.to, m.cc, m.bcc,
             m.reply_to, m.subject, m.date, now_ms(), m.body_html, text, snippet_of(&text), m.read as i64, m.starred as i64,
             (!m.attachments.is_empty()) as i64, size.max(200), m.priority, m.tags.join(","), m.remote_uid, m.raw, m.compose_meta,
-            m.raw.as_deref().map(crate::category::classify).unwrap_or("")
+            m.raw.as_deref().map(crate::category::classify).unwrap_or(""),
+            m.security
         ],
     )
     .map_err(err)?;
@@ -605,10 +619,10 @@ pub fn fill_body(conn: &Connection, id: i64, m: &NewMessage) -> R<()> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     tx.execute(
         "UPDATE messages SET body_html=?2, body_text=?3, snippet=?4, has_attachments=?5, raw=?6, body_state=1,
-         category=CASE WHEN category='' THEN ?7 ELSE category END WHERE id=?1",
+         category=CASE WHEN category='' THEN ?7 ELSE category END, security=?8 WHERE id=?1",
         params![
             id, m.body_html, text, snippet_of(&text), (!m.attachments.is_empty()) as i64, m.raw,
-            m.raw.as_deref().map(crate::category::classify).unwrap_or("")
+            m.raw.as_deref().map(crate::category::classify).unwrap_or(""), m.security
         ],
     )
     .map_err(err)?;

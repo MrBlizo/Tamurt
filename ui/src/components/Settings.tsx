@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
-import { api, errText, Tag } from "../api";
+import { api, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
 import { Field, Toggle } from "./Dialog";
 import { Logo } from "./Logo";
@@ -43,7 +43,7 @@ export function SettingsTab({ params }: { params?: any }) {
     ["general", "General", <Gear size={16} />, "theme density font size startup notifications sound alert offline language"],
     ["reading", "Reading & Display", <Mail size={16} />, "mark read open messages tab layout cards table threads"],
     ["composition", "Composition", <PenLine size={16} />, "html font reply quote signature forward attachment reminder spelling autocomplete collect addresses autosave"],
-    ["privacy", "Privacy & Security", <Lock size={16} />, "remote content junk scam passwords oauth sign-in keys"],
+    ["privacy", "Privacy & Security", <Lock size={16} />, "remote content junk scam passwords oauth sign-in keys encryption openpgp pgp gpg sign"],
     ["calendar", "Calendar", <CalendarDays size={16} />, "week start day starts ends reminder alarm length week numbers today"],
     ["tags", "Tags", <TagIcon size={16} />, "tags colors labels"],
     ["shortcuts", "Keyboard Shortcuts", <Keyboard size={16} />, "keys keyboard shortcuts"],
@@ -155,6 +155,7 @@ export function SettingsTab({ params }: { params?: any }) {
             <Toggle checked={s("junk.trustContacts")} onChange={(v) => set("junk.trustContacts", v)} label="Never mark mail from people in my address books as junk" />
             <p className="muted small">Per-account junk settings are in Account Settings &gt; Junk Settings.</p>
             <button className="btn" onClick={() => app.openDialog("confirm", { title: "Reset Training Data", text: "Forget everything the junk filter has learned?", okLabel: "Reset", danger: true, onOk: async () => { await api.resetJunk(); app.toast("Junk training data was reset", "ok"); } })}>Reset Training Data</button>
+            <PgpSettings />
             <h3>Saved passwords</h3>
             <table className="simple-table">
               <thead><tr><th>Account</th><th>Server</th><th>Saved</th><th /></tr></thead>
@@ -167,7 +168,7 @@ export function SettingsTab({ params }: { params?: any }) {
               </tbody>
             </table>
             <h3>Sign-in app keys (OAuth2)</h3>
-            <p className="muted small">Browser sign-in for Google and Microsoft needs an OAuth client ID that you register with them (as a desktop app with a loopback redirect). Tamurt does not ship its own keys.</p>
+            <p className="muted small">Tamurt has its own Google and Microsoft sign-in keys built in. Only set your own here if you want to use an app you registered yourself (a desktop app with a loopback redirect).</p>
             {(["google", "microsoft"] as const).map((p) => (
               <div key={p} className="row2">
                 <Field label={`${p === "google" ? "Google" : "Microsoft"} client ID`}><input value={keys[`${p}Id`] ?? s(`oauth.${p}.clientId`) ?? ""} onChange={(e) => setKeys({ ...keys, [`${p}Id`]: e.target.value })} /></Field>
@@ -230,6 +231,85 @@ export function About() {
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>
       <p className="muted small">Built with Tauri, React, SQLite and the Lucide icon set (ISC licence).</p>
     </section>
+  );
+}
+
+/** OpenPGP: your keys and the keys of people you write to. */
+function PgpSettings() {
+  const app = useApp();
+  const [keys, setKeys] = useState<PgpKey[]>([]);
+  const [paste, setPaste] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.pgpList().then(setKeys).catch(() => {});
+  useEffect(() => { load(); }, []);
+  const own = keys.filter((k) => k.own);
+  const others = keys.filter((k) => !k.own);
+  const mailAccounts = app.accounts.filter((a) => a.kind === "imap" || a.kind === "pop3");
+  const withoutKey = mailAccounts.filter((a) => !own.some((k) => k.email === a.email.toLowerCase()));
+  const fp = (f: string) => f.replace(/(.{4})/g, "$1 ").trim();
+  const copyPublic = async (k: PgpKey) => {
+    const armored = await api.pgpExport(k.id);
+    await navigator.clipboard.writeText(armored);
+    app.toast("Public key copied. Paste it into an email or give it to the person who wants to write to you.", "ok");
+  };
+  const savePublic = async (k: PgpKey) => {
+    const p = await api.writeTextFile(`${k.email || "key"}-public.asc`, await api.pgpExport(k.id));
+    app.toast(`Saved to ${p}`, "ok");
+  };
+  const remove = (k: PgpKey) => app.openDialog("confirm", {
+    title: k.own ? "Delete your key?" : "Remove this key?",
+    text: k.own ? `Without this key you can no longer read emails that were encrypted to ${k.email}. Delete it only if you have a copy elsewhere.` : `Remove ${k.email}'s key? You will no longer be able to send them encrypted email.`,
+    okLabel: k.own ? "Delete key" : "Remove", danger: true,
+    onOk: async () => { await api.pgpDelete(k.id); load(); },
+  });
+  return (
+    <>
+      <h3>Encryption (OpenPGP)</h3>
+      <p className="muted small">With a key, you can encrypt emails so only the recipients can read them, and sign emails so people can check they came from you. It works with Thunderbird, Proton Mail, GnuPG and other OpenPGP apps. Your public key is sent along with your emails automatically (Autocrypt), so others can write back encrypted.</p>
+      <div className="pgp-keys">
+        {own.map((k) => (
+          <div key={k.id} className="pgp-key">
+            <Lock size={16} />
+            <div className="grow"><div><b>{k.userIds[0] || k.email}</b> <span className="muted small">your key</span></div><div className="fp">{fp(k.fingerprint)}</div></div>
+            <button className="btn small" onClick={() => copyPublic(k)}>Copy public key</button>
+            <button className="btn small" onClick={() => savePublic(k)}>Save...</button>
+            <button className="icon-btn tiny" title="Delete" onClick={() => remove(k)}><Trash2 size={13} /></button>
+          </div>
+        ))}
+        {own.length === 0 && <div className="muted small">You have no key yet.</div>}
+      </div>
+      <div className="row-btns">
+        {withoutKey.map((a) => (
+          <button key={a.id} className="btn" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { await api.pgpGenerate(a.id); app.toast(`Key made for ${a.email}`, "ok"); load(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(false); }
+          }}>Make a key for {a.email}</button>
+        ))}
+        <button className="btn" onClick={() => setPaste("")}>Import a key...</button>
+      </div>
+      {paste !== null && (
+        <div className="pgp-import">
+          <textarea rows={6} placeholder="Paste a key here (it starts with -----BEGIN PGP PUBLIC KEY BLOCK----- or -----BEGIN PGP PRIVATE KEY BLOCK-----)" value={paste} onChange={(e) => setPaste(e.target.value)} />
+          <div className="row-btns">
+            <button className="btn primary" disabled={!paste.trim()} onClick={async () => {
+              try { const n = await api.pgpImport(paste); app.toast(n ? `${n} key${n > 1 ? "s" : ""} imported` : "That key is already in Tamurt", "ok"); setPaste(null); load(); } catch (e) { app.toast(errText(e), "error"); }
+            }}>Import</button>
+            <button className="btn" onClick={() => setPaste(null)}>Cancel</button>
+          </div>
+          <p className="muted small">A secret key you import is locked with your Windows account, like your passwords. Tamurt never sends it anywhere.</p>
+        </div>
+      )}
+      <h4 className="small">Other people's keys ({others.length})</h4>
+      <div className="pgp-keys">
+        {others.length === 0 && <div className="muted small">None yet. Keys arrive with emails from people who use OpenPGP, or import one above.</div>}
+        {others.map((k) => (
+          <div key={k.id} className="pgp-key">
+            <div className="grow"><div><b>{k.email}</b> <span className="muted small">{k.source === "autocrypt" ? "came with their email" : "imported"}</span></div><div className="fp">{fp(k.fingerprint)}</div></div>
+            <button className="icon-btn tiny" title="Remove" onClick={() => remove(k)}><Trash2 size={13} /></button>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 

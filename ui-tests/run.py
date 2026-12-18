@@ -133,6 +133,14 @@ def main():
         check(page.locator(".card-row .subject-text", has_text="Outlook mail 1").count() == 1, "Outlook mail is in All Inboxes too")
         shot(page, "6-all-inboxes")
 
+        # OpenPGP: the bar above an encrypted, signed email
+        page.keyboard.press("Escape")
+        page.locator(".card-row .subject-text", has_text="Encrypted hello").first.click()
+        page.wait_for_timeout(500)
+        banner = page.locator(".sec-banner.good")
+        check(banner.count() == 1 and "Encrypted" in banner.inner_text() and "amina@example.org" in banner.inner_text(), "encrypted and signed email shows a green check bar")
+        shot(page, "6b-encrypted")
+
         # start from a template
         page.locator(".mail-toolbar .split-arrow[title='Start from a template']").click()
         page.wait_for_timeout(400)
@@ -142,6 +150,7 @@ def main():
         html = page.content()
         check("{{date}}" not in html and "{{my name}}" not in html, "date and own name are filled in when the template opens")
         check("{{first name}}" in html, "the recipient's name waits until there is a recipient")
+        check(page.locator(".compose-win .tb-btn", has_text="Encrypt").count() == 1 and page.locator(".compose-win .tb-btn", has_text="Sign").count() == 1, "compose shows Encrypt and Sign when you have a key")
         shot(page, "7-template")
 
         check(not errors, f"no script errors ({errors[:3]})")

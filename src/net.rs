@@ -504,6 +504,35 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
         .and_then(|c| c.to_digit(10))
         .map(|d| d as i64)
         .unwrap_or(3);
+    let from_addr = from.and_then(|f| f.address()).unwrap_or("").to_string();
+    // OpenPGP: show the decrypted content, and remember what was checked
+    let (mut html, mut text, mut attachments, mut security) = (html, text, attachments, String::new());
+    if let Some((inner, sec)) = crate::openpgp::open(raw, &from_addr) {
+        if let Some(inner) = inner.as_deref().and_then(|i| mail_parser::MessageParser::default().parse(i).map(|p| (i, p))) {
+            let (_, p) = inner;
+            html = p.body_html(0).map(|s| s.to_string()).unwrap_or_default();
+            text = p.body_text(0).map(|s| s.to_string()).unwrap_or_default();
+            attachments = p
+                .attachments()
+                .map(|att| {
+                    let name = att.attachment_name().unwrap_or("attachment").to_string();
+                    let mime = att
+                        .content_type()
+                        .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
+                        .unwrap_or_else(|| "application/octet-stream".into());
+                    (name, mime, att.contents().to_vec())
+                })
+                .collect();
+        } else if sec.encrypted {
+            html = String::new();
+            text = if sec.error.is_empty() { "This message is encrypted and could not be opened.".into() } else { sec.error.clone() };
+            attachments = vec![];
+        } else {
+            // signed: the signature file is not an attachment the reader needs
+            attachments.retain(|a| a.1 != "application/pgp-signature");
+        }
+        security = sec.to_json();
+    }
     Some(NewMessage {
         folder_id,
         account_id,
@@ -511,7 +540,7 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
         in_reply_to: msg.in_reply_to().as_text().map(|s| format!("<{s}>")).unwrap_or_default(),
         refs,
         from_name: from.and_then(|f| f.name()).unwrap_or("").to_string(),
-        from_addr: from.and_then(|f| f.address()).unwrap_or("").to_string(),
+        from_addr,
         to: addr_list(msg.to()),
         cc: addr_list(msg.cc()),
         bcc: String::new(),
@@ -528,6 +557,7 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
         raw: Some(raw.to_vec()),
         attachments,
         compose_meta: String::new(),
+        security,
     })
 }
 
