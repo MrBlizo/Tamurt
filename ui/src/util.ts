@@ -14,9 +14,15 @@ export function fmtTime(t: number) {
   return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-export function fmtDate(t: number, style: "list" | "full" | "short" = "list") {
+export function fmtDate(t: number, style: "list" | "full" | "short" | "compact" = "list") {
   const d = new Date(t);
   const now = new Date();
+  if (style === "compact") {
+    if (sameDay(d, now)) return fmtTime(t);
+    if (now.getTime() - t < 6 * DAY) return d.toLocaleDateString(undefined, { weekday: "short" }) + " " + fmtTime(t);
+    if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { weekday: "short", month: "numeric", day: "numeric" });
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" });
+  }
   if (style === "full") return d.toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   if (style === "short") return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   if (sameDay(d, now)) return fmtTime(t);

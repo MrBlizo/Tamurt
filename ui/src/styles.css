@@ -207,17 +207,58 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .num { margin-left: auto; color: var(--muted); }
 .empty-list { padding: 40px 20px; text-align: center; color: var(--muted); }
 
-.card-row { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border2); border-left: 3px solid transparent; cursor: default; user-select: none; }
+/* Outlook-style message list */
+.ol-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ol-head { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--border2); min-height: 40px; }
+.ol-head > .sel-box { margin: 0 6px 0 9px; }
+.ol-tabs { display: flex; gap: 14px; }
+.ol-tabs button { background: none; border: 0; padding: 6px 0 4px; color: var(--muted); font-weight: 600; font-size: 13.5px; cursor: pointer; border-bottom: 2px solid transparent; }
+.ol-tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.ol-tabs button:hover { color: var(--text); }
+.ol-spacer { flex: 1; }
+.ol-selcount { color: var(--accent); font-weight: 600; font-size: 12px; }
+.ol-sort { display: flex; align-items: center; gap: 5px; background: none; border: 0; color: var(--text); font-size: 12.5px; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+.ol-sort:hover { background: var(--hover); }
+.ol-group { position: sticky; top: 0; z-index: 1; background: var(--surface2); padding: 7px 16px 6px 22px; font-size: 12px; font-weight: 650; color: var(--text); border-bottom: 1px solid var(--border2); }
+.sel-box { width: 16px; height: 16px; margin: 0; cursor: pointer; flex-shrink: 0; }
+.sel-col { justify-content: center; }
+.cat-tabs { display: flex; border-bottom: 1px solid var(--border2); overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+.cat-tab { display: flex; align-items: center; gap: 7px; background: none; border: 0; border-bottom: 3px solid transparent; padding: 9px 16px 7px; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; min-width: 0; }
+.cat-tab:hover { background: var(--hover); color: var(--text); }
+.cat-tab.on { color: var(--cat, var(--accent)); border-bottom-color: var(--cat, var(--accent)); }
+.cat-tab.cat-primary { --cat: var(--accent); }
+.cat-tab.cat-promotions { --cat: #188038; }
+.cat-tab.cat-social { --cat: #1a73e8; }
+.cat-tab.cat-updates { --cat: #e37400; }
+.cat-tab.cat-forums { --cat: #7b3fc4; }
+.cat-new { background: var(--cat); color: #fff; border-radius: 9px; padding: 0 7px; font-size: 10.5px; font-weight: 700; line-height: 17px; }
+.cat-count { color: var(--cat); font-size: 11.5px; }
+.theme-dark .cat-tab.cat-promotions { --cat: #5bb974; }
+.theme-dark .cat-tab.cat-social { --cat: #8ab4f8; }
+.theme-dark .cat-tab.cat-updates { --cat: #fcad70; }
+.theme-dark .cat-tab.cat-forums { --cat: #c58af9; }
+.card-row { position: relative; display: flex; gap: 12px; padding: 9px 14px 9px 14px; border-bottom: 1px solid var(--border2); cursor: default; user-select: none; }
 .card-row:hover { background: var(--hover); }
 .card-row.selected { background: var(--sel); }
-.card-row.unread .card-sender, .card-row.unread .subject-text { font-weight: 650; }
-.card-row.unread::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-top: 15px; margin-left: -8px; flex-shrink: 0; }
-.card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.card-row.unread { box-shadow: inset 3px 0 0 var(--accent); }
+.card-row.unread .card-sender { font-weight: 700; }
+.card-row.unread .subject-text, .card-row.unread .card-date { font-weight: 650; color: var(--accent); }
+.ol-pick { position: relative; width: 36px; height: 36px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+.ol-pick .sel-box { display: none; width: 18px; height: 18px; }
+.card-row:hover .ol-pick .avatar, .card-row.checking .ol-pick .avatar { display: none; }
+.card-row:hover .ol-pick .sel-box, .card-row.checking .ol-pick .sel-box { display: block; }
+.card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .card-line1, .card-line2 { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.card-sender { flex: 1; }
-.card-date { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
-.card-line2 .subject-text { flex: 1; }
-.card-snippet { color: var(--muted); font-size: 12px; }
+.card-sender { flex: 1; font-size: 14px; }
+.card-line2 .subject-text { flex: 1; font-size: 12.5px; }
+.card-date { color: var(--muted); font-size: 12px; white-space: nowrap; margin-left: 8px; }
+.card-snippet { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 5px; }
+.ol-actions { display: none; gap: 2px; margin-right: -4px; }
+.ol-actions .icon-btn { color: var(--muted); }
+.ol-actions .icon-btn:hover { color: var(--text); background: var(--surface); }
+.ol-actions .icon-btn.starred { color: var(--star); }
+.card-row:hover .ol-actions { display: flex; }
+.card-row:hover .ol-flag { display: none; }
 
 /* avatar & chips */
 .avatar { width: 36px; height: 36px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 650; flex-shrink: 0; font-size: 13px; }

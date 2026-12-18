@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Tamurt - mail, contacts, calendar and tasks. By MrBlizo.
 
+mod category;
 mod commands;
 mod db;
 mod filters;
@@ -79,6 +80,9 @@ fn main() {
                 eprintln!("Tamurt: could not remove sample data: {e}");
             }
             db::ensure_defaults(&conn)?;
+            if let Err(e) = category::backfill(&conn) {
+                eprintln!("categories: {e}");
+            }
             db::local_account_id(&conn)?;
             app.manage(AppState { db: Mutex::new(conn), db_path, screenshot: screenshot.clone(), open_on_start: open_on_start.clone(), ready: Mutex::new(false) });
 

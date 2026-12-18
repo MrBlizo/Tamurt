@@ -762,6 +762,38 @@ fn imap_fetch_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid:
         }
     }
     conn.execute("UPDATE folders SET uid_validity=?2, last_uid=?3 WHERE id=?1", params![fid, validity, max_uid]).map_err(err)?;
+    if path.eq_ignore_ascii_case("INBOX") && is_gmail(acc) {
+        if let Err(e) = gmail_categories(conn, s, fid) {
+            eprintln!("gmail categories: {e}");
+        }
+    }
+    Ok(())
+}
+
+fn is_gmail(acc: &Account) -> bool {
+    let h = acc.in_host.to_ascii_lowercase();
+    h == "imap.gmail.com" || h == "imap.googlemail.com"
+}
+
+/// Uses the tabs Gmail itself picked (Promotions, Social, ...) for the Inbox.
+/// Gmail answers its own search words over IMAP through X-GM-RAW.
+fn gmail_categories(conn: &Connection, s: &mut ImapSession, fid: i64) -> R<()> {
+    let mut found: Vec<(&str, std::collections::HashSet<u32>)> = vec![];
+    for cat in ["promotions", "social", "updates", "forums"] {
+        let uids = s.uid_search(format!("X-GM-RAW \"category:{cat}\"")).map_err(err)?;
+        found.push((cat, uids));
+    }
+    let rows: Vec<(i64, i64)> = {
+        let mut st = conn.prepare("SELECT id, remote_uid FROM messages WHERE folder_id=?1 AND remote_uid>0").map_err(err)?;
+        let it = st.query_map([fid], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        it.filter_map(Result::ok).collect()
+    };
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    for (id, uid) in rows {
+        let cat = found.iter().find(|(_, set)| set.contains(&(uid as u32))).map(|(c, _)| *c).unwrap_or("primary");
+        tx.execute("UPDATE messages SET category=?2 WHERE id=?1 AND category<>?2", params![id, cat]).map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
     Ok(())
 }
 

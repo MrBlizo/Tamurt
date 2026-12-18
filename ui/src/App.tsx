@@ -174,6 +174,14 @@ export default function App() {
     else if (kind === "message" && arg) app.openTab({ kind: "message", title: "Message", params: { id: Number(arg) } });
   }, [app.boot, app.accounts]);
 
+  // one time: move existing installs to the Outlook-style list (list on the left, message on the right)
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot || app.setting<boolean>("view.outlookList")) return;
+    app.setSetting("view.listMode", "cards");
+    app.setSetting("view.layout", "vertical");
+    app.setSetting("view.outlookList", true);
+  }, [app.boot]);
+
   // updates from GitHub releases: shortly after start, then every 6 hours
   const autoUpdate = app.setting<boolean>("app.autoUpdate");
   useEffect(() => {

@@ -106,7 +106,16 @@ CREATE TABLE IF NOT EXISTS junk_tokens (token TEXT PRIMARY KEY, good INTEGER NOT
 CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT NULL, PRIMARY KEY(account_id, uidl));
 "#,
     )
-    .map_err(err)
+    .map_err(err)?;
+    // added in 0.3: inbox category (primary / promotions / social / updates / forums)
+    let has_cat: bool = conn
+        .prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name='category'")
+        .and_then(|mut st| st.exists([]))
+        .map_err(err)?;
+    if !has_cat {
+        conn.execute_batch("ALTER TABLE messages ADD COLUMN category TEXT NOT NULL DEFAULT '';").map_err(err)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- accounts
@@ -351,9 +360,10 @@ pub struct MsgHeader {
     pub size: i64,
     pub priority: i64,
     pub tags: Vec<String>,
+    pub category: String,
 }
 
-pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags";
+pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category";
 
 pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
     let tags: String = r.get(23)?;
@@ -382,6 +392,7 @@ pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
         size: r.get(21)?,
         priority: r.get(22)?,
         tags: split_tags(&tags),
+        category: r.get(24)?,
     })
 }
 
@@ -526,12 +537,13 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
         }
     }
     conn.execute(
-        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)",
+        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
         params![
             m.folder_id, m.account_id, message_id, m.in_reply_to, m.refs, thread_id, m.from_name, m.from_addr, m.to, m.cc, m.bcc,
             m.reply_to, m.subject, m.date, now_ms(), m.body_html, text, snippet_of(&text), m.read as i64, m.starred as i64,
-            (!m.attachments.is_empty()) as i64, size.max(200), m.priority, m.tags.join(","), m.remote_uid, m.raw, m.compose_meta
+            (!m.attachments.is_empty()) as i64, size.max(200), m.priority, m.tags.join(","), m.remote_uid, m.raw, m.compose_meta,
+            m.raw.as_deref().map(crate::category::classify).unwrap_or("")
         ],
     )
     .map_err(err)?;

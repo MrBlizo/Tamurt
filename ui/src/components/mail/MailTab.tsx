@@ -100,9 +100,21 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     else app.updateTab(tabId, { title: folderKeyLabel(key, app.folders) });
   };
 
+  // Inbox tabs like Gmail: Primary, Promotions, Social, Updates, Forums
+  const [category, setCategory] = useState("primary");
+  const tabsOn = role === "inbox" && app.setting<boolean>("view.inboxTabs") !== false;
+  const catOf = (m: MsgHeader) => m.category || "primary";
+  const categories = useMemo(() => {
+    if (!tabsOn) return [];
+    const all = [["primary", "Primary"], ["promotions", "Promotions"], ["social", "Social"], ["updates", "Updates"], ["forums", "Forums"]].map(([key, label]) => ({ key, label, count: 0, unread: 0 }));
+    for (const m of msgs) { const c = all.find((x) => x.key === catOf(m)) || all[0]; c.count++; if (!m.read) c.unread++; }
+    return all.filter((c) => c.key === "primary" || c.count > 0);
+  }, [msgs, tabsOn]);
+  const activeCat = categories.some((c) => c.key === category) ? category : "primary";
   const filtered = useMemo(() => {
     const t = qf.text.toLowerCase();
     return msgs.filter((m) => {
+      if (tabsOn && !t && catOf(m) !== activeCat) return false;
       if (qf.unread && m.read) return false;
       if (qf.starred && !m.starred) return false;
       if (qf.attachment && !m.hasAttachments) return false;
@@ -119,7 +131,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       }
       return true;
     });
-  }, [msgs, qf, contacts]);
+  }, [msgs, qf, contacts, tabsOn, activeCat]);
 
   const rows = useMemo(() => buildRows(filtered, {
     threaded, sortKey, sortDir, collapsed,
@@ -364,6 +376,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Descending", checked: sortDir === "desc", radio: true, onClick: () => app.setSetting("view.sortDir", "desc") },
     ] },
     { separator: true },
+    { label: "Inbox tabs (Primary, Promotions, Social…)", checked: app.setting<boolean>("view.inboxTabs") !== false, onClick: () => app.setSetting("view.inboxTabs", app.setting<boolean>("view.inboxTabs") === false) },
+    { separator: true },
     { label: "Expand All Threads", shortcut: "*", onClick: () => setCollapsed(new Set()) },
     { label: "Collapse All Threads", shortcut: "\\", onClick: () => setCollapsed(new Set(msgs.map((m) => m.threadId))) },
   ];
@@ -399,6 +413,10 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         onRowClick={(r, e) => selectRow(r.m.id, e)} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
+        categories={categories} category={activeCat} onCategory={(c) => { setCategory(c); setSelected(new Set()); }}
+        onCheck={(id) => { selectRow(id, { ctrlKey: true }); }}
+        onSelectAll={(all) => setSelected(all ? new Set(rows.map((r) => r.m.id)) : new Set())}
+        onDelete={(m) => actions.del(selected.has(m.id) ? actHeaders() : [m])}
         emptyText={qf.text || qf.unread || qf.starred || qf.tags.length || qf.attachment || qf.contact ? "No messages match your filters." : "This folder is empty."}
       />
     </div>
