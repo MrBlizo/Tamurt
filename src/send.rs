@@ -711,6 +711,22 @@ pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider
         let t = net::oauth_sign_in(&c, &provider, &email)?;
         if account_id > 0 {
             net::save_tokens(&c, account_id, &t)?;
+            // Prove the sign-in works for this mailbox before calling it done.
+            let acc = db::account(&c, account_id)?;
+            if acc.kind == "imap" {
+                match net::imap_connect(&c, &acc) {
+                    Ok(mut s) => {
+                        let _ = s.logout();
+                    }
+                    Err(e) => {
+                        c.execute("UPDATE accounts SET oauth_access='', oauth_refresh='', oauth_expiry=0 WHERE id=?1", [account_id]).map_err(err)?;
+                        let who = if provider == "google" { "Gmail" } else { "Outlook" };
+                        return Err(format!(
+                            "{who} didn't accept the sign-in for {email}. Try again: choose {email} in the account list and allow Tamurt to read and send your mail. ({e})"
+                        ));
+                    }
+                }
+            }
         }
         Ok(if t.refresh.is_empty() { "Signed in (no long-term token was granted).".into() } else { "Signed in.".into() })
     })

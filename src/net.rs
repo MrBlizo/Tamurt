@@ -198,7 +198,8 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
         "google" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
-            scope: "openid email https://mail.google.com/",
+            // one scope only: with more, Google shows tick boxes that people leave unticked
+            scope: "https://mail.google.com/",
         }),
         "microsoft" => Some(OAuthProvider {
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
@@ -398,6 +399,15 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
     if resp["access_token"].as_str().unwrap_or("").is_empty() {
         let why = resp["error_description"].as_str().or(resp["error"].as_str()).unwrap_or("no access token in the answer");
         return Err(format!("The sign-in service refused Tamurt: {why}"));
+    }
+    // Google lets people untick single permissions; without mail access IMAP refuses the token.
+    let granted = resp["scope"].as_str().unwrap_or("");
+    let mail_scope = if provider == "google" { "https://mail.google.com/" } else { "IMAP.AccessAsUser.All" };
+    if !granted.is_empty() && !granted.contains(mail_scope) {
+        return Err(format!(
+            "Tamurt wasn't given access to your mail. Sign in again and make sure the box for {} is ticked before you click Continue.",
+            if provider == "google" { "\"Read, compose, send and permanently delete all your email from Gmail\"" } else { "reading and sending your mail" }
+        ));
     }
     // The account picked in the browser must be the one being added.
     let chosen = id_token_email(resp["id_token"].as_str().unwrap_or(""));
@@ -609,7 +619,9 @@ pub fn imap_connect(conn: &Connection, acc: &Account) -> R<ImapSession> {
     let user = if acc.username.is_empty() { acc.email.clone() } else { acc.username.clone() };
     if acc.auth == "oauth2" {
         let token = access_token(conn, acc)?;
-        client.authenticate("XOAUTH2", &XOAuth2 { user, token }).map_err(|e| format!("Sign-in refused by server: {}", e.0))
+        client.authenticate("XOAUTH2", &XOAuth2 { user, token }).map_err(|e| {
+            format!("The server refused the sign-in ({}). Open Account Settings for this account and click \"Sign in...\" to sign in again.", e.0)
+        })
     } else {
         client.login(user, &acc.password).map_err(|e| format!("Login failed: {}", e.0))
     }
