@@ -86,6 +86,13 @@ fn main() {
                 }
                 let _ = db::set_setting(&conn, "app.threadsRepaired", &serde_json::json!(true));
             }
+            if db::get_setting(&conn, "app.junkReset").is_none() {
+                match junk::reset_and_restore(&conn) {
+                    Ok(n) => eprintln!("junk filter reset, {n} messages back in the Inbox"),
+                    Err(e) => eprintln!("junk reset: {e}"),
+                }
+                let _ = db::set_setting(&conn, "app.junkReset", &serde_json::json!(true));
+            }
             if let Err(e) = category::backfill(&conn) {
                 eprintln!("categories: {e}");
             }

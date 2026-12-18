@@ -37,6 +37,9 @@ fn counts(conn: &Connection) -> (f64, f64) {
 
 /// Score 0..100: how likely the message is junk.
 pub fn score(conn: &Connection, subject: &str, from: &str, body: &str) -> i64 {
+    if !trained_enough(conn) {
+        return 0;
+    }
     let (ngood, nbad) = counts(conn);
     let mut probs: Vec<f64> = Vec::new();
     for t in tokens(subject, from, body) {
@@ -68,6 +71,47 @@ pub fn score(conn: &Connection, subject: &str, from: &str, body: &str) -> i64 {
     }
     let prob = 1.0 / (1.0 + (b - a).exp());
     (prob * 100.0).round() as i64
+}
+
+/// The filter only judges mail once you have marked enough messages yourself.
+/// Until then Gmail's and Outlook's own spam filters do the job.
+pub const MIN_EXAMPLES: i64 = 10;
+
+pub fn trained_enough(conn: &Connection) -> bool {
+    let n = |v: i64| -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM messages WHERE junk_trained=?1", [v], |r| r.get(0)).unwrap_or(0)
+    };
+    n(2) >= MIN_EXAMPLES && n(1) >= MIN_EXAMPLES
+}
+
+/// One time (0.3.3): forget words learned from the old sample mail, learn again
+/// from messages the user marked, and put mail the filter moved on its own back in the Inbox.
+pub fn reset_and_restore(conn: &Connection) -> R<usize> {
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    tx.execute("DELETE FROM junk_tokens", []).map_err(err)?;
+    tx.execute("DELETE FROM settings WHERE key IN ('junk.baseGood','junk.baseBad')", []).map_err(err)?;
+    let marked: Vec<(String, String, String, i64)> = {
+        let mut st = tx
+            .prepare("SELECT subject, from_name || ' ' || from_addr, body_text, junk_trained FROM messages WHERE junk_trained IN (1,2)")
+            .map_err(err)?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?.flatten().collect();
+        v
+    };
+    for (s, f, b, t) in &marked {
+        train(&tx, s, f, b, *t == 2, 1)?;
+    }
+    let moved = tx
+        .execute(
+            "UPDATE messages SET junk=0, junk_score=0, folder_id=(SELECT i.id FROM folders i WHERE i.account_id=messages.account_id AND i.role='inbox' LIMIT 1) \
+             WHERE junk=1 AND junk_trained=0 AND junk_score>=90 AND folder_id IN (SELECT id FROM folders WHERE role='junk') \
+             AND EXISTS (SELECT 1 FROM folders i WHERE i.account_id=messages.account_id AND i.role='inbox')",
+            [],
+        )
+        .map_err(err)?;
+    tx.execute("UPDATE messages SET junk=0, junk_score=0 WHERE junk=1 AND junk_trained=0 AND folder_id NOT IN (SELECT id FROM folders WHERE role='junk')", [])
+        .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(moved)
 }
 
 /// Adds (or removes) a message's words to the good or bad side.
