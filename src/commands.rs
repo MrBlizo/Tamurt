@@ -204,6 +204,51 @@ fn push_remote(state: &AppState, items: Vec<(i64, String, i64)>, op: &'static st
     });
 }
 
+/// Moves messages on the server to the folder `dest` (best effort, in the background).
+/// Only messages of the folder's own account move; others stay as they are on their server.
+fn push_move(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64) {
+    if items.is_empty() {
+        return;
+    }
+    let path = state.db_path.clone();
+    std::thread::spawn(move || {
+        let Ok(c) = db::open(&path) else { return };
+        let Ok((dest_acc, dest_path)) =
+            c.query_row("SELECT account_id, remote_path FROM folders WHERE id=?1", [dest], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        else {
+            return;
+        };
+        if dest_path.is_empty() {
+            return;
+        }
+        let list: Vec<(String, i64)> = items.into_iter().filter(|(a, _, _)| *a == dest_acc).map(|(_, p, u)| (p, u)).collect();
+        if let Ok(acc) = db::account(&c, dest_acc) {
+            if let Err(e) = net::imap_move(&c, &acc, &list, &dest_path) {
+                eprintln!("move on server: {e}");
+            }
+        }
+    });
+}
+
+/// Moves one message to a local folder. When that folder already has a copy
+/// (Gmail's All Mail holds every message), the moved row is dropped instead of doubled.
+fn local_move(c: &Connection, id: i64, folder: i64) -> R<()> {
+    let twin: Option<i64> = c
+        .query_row(
+            "SELECT t.id FROM messages m JOIN messages t ON t.account_id=m.account_id AND t.message_id=m.message_id AND t.id<>m.id \
+             WHERE m.id=?1 AND m.message_id<>'' AND t.folder_id=?2 LIMIT 1",
+            params![id, folder],
+            |r| r.get(0),
+        )
+        .ok();
+    if twin.is_some() {
+        c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
+    } else {
+        c.execute("UPDATE messages SET folder_id=?2, remote_uid=0 WHERE id=?1", params![id, folder]).map_err(err)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_flag(state: State<AppState>, ids: Vec<i64>, flag: String, value: bool) -> R<()> {
     let c = conn!(state);
@@ -213,6 +258,16 @@ pub fn set_flag(state: State<AppState>, ids: Vec<i64>, flag: String, value: bool
         _ => return Err("unknown flag".into()),
     };
     c.execute(&format!("UPDATE messages SET {col}=?1 WHERE id IN ({})", id_list(&ids)), [value as i64]).map_err(err)?;
+    // the same message in other folders (Gmail's Inbox / All Mail copies) changes too
+    c.execute(
+        &format!(
+            "UPDATE messages SET {col}=?1 WHERE message_id<>'' AND EXISTS (SELECT 1 FROM messages o WHERE o.id IN ({}) \
+             AND o.account_id=messages.account_id AND o.message_id=messages.message_id)",
+            id_list(&ids)
+        ),
+        [value as i64],
+    )
+    .map_err(err)?;
     let op = match (flag.as_str(), value) {
         ("read", true) => "read",
         ("read", false) => "unread",
@@ -239,6 +294,17 @@ pub fn mark_folder_read(state: State<AppState>, folder_ids: Vec<i64>) -> R<()> {
         v
     };
     c.execute(&format!("UPDATE messages SET is_read=1 WHERE folder_id IN ({})", id_list(&folder_ids)), []).map_err(err)?;
+    if !ids.is_empty() {
+        c.execute(
+            &format!(
+                "UPDATE messages SET is_read=1 WHERE message_id<>'' AND EXISTS (SELECT 1 FROM messages o WHERE o.id IN ({}) \
+                 AND o.account_id=messages.account_id AND o.message_id=messages.message_id)",
+                id_list(&ids)
+            ),
+            [],
+        )
+        .map_err(err)?;
+    }
     push_remote(&state, remote_items(&c, &ids), "read");
     Ok(())
 }
@@ -287,15 +353,24 @@ pub fn copy_message_to(c: &Connection, id: i64, folder: i64) -> R<i64> {
 #[tauri::command]
 pub fn move_messages(state: State<AppState>, ids: Vec<i64>, folder_id: i64, copy: bool) -> R<Vec<i64>> {
     let c = conn!(state);
+    let remote = remote_items(&c, &ids);
     let target_acc: i64 = c.query_row("SELECT account_id FROM folders WHERE id=?1", [folder_id], |r| r.get(0)).map_err(err)?;
     let mut out = vec![];
     for id in &ids {
         if copy {
             out.push(copy_message_to(&c, *id, folder_id)?);
         } else {
-            c.execute("UPDATE messages SET folder_id=?2, account_id=?3, remote_uid=0 WHERE id=?1", params![id, folder_id, target_acc]).map_err(err)?;
+            let src_acc: i64 = c.query_row("SELECT account_id FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+            if src_acc == target_acc {
+                local_move(&c, *id, folder_id)?;
+            } else {
+                c.execute("UPDATE messages SET folder_id=?2, account_id=?3, remote_uid=0 WHERE id=?1", params![id, folder_id, target_acc]).map_err(err)?;
+            }
             out.push(*id);
         }
+    }
+    if !copy {
+        push_move(&state, remote, folder_id);
     }
     Ok(out)
 }
@@ -303,29 +378,50 @@ pub fn move_messages(state: State<AppState>, ids: Vec<i64>, folder_id: i64, copy
 #[tauri::command]
 pub fn delete_messages(state: State<AppState>, ids: Vec<i64>, permanent: bool) -> R<()> {
     let c = conn!(state);
-    let remote = remote_items(&c, &ids);
+    // gone for good: permanent deletes, and deletes inside the Trash
+    let mut erase: Vec<i64> = vec![];
+    // to the Trash: grouped by the Trash folder they go to
+    let mut to_trash: std::collections::BTreeMap<i64, Vec<i64>> = Default::default();
     for id in &ids {
         let (acc, role): (i64, String) = c
             .query_row("SELECT m.account_id, f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(err)?;
         if permanent || role == "trash" {
-            c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
+            erase.push(*id);
         } else {
-            let trash = db::ensure_role_folder(&c, acc, "trash")?;
-            c.execute("UPDATE messages SET folder_id=?2, remote_uid=0 WHERE id=?1", params![id, trash]).map_err(err)?;
+            to_trash.entry(db::ensure_role_folder(&c, acc, "trash")?).or_default().push(*id);
         }
     }
-    push_remote(&state, remote, "delete");
+    let remote_erase = remote_items(&c, &erase);
+    for id in &erase {
+        c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
+    }
+    push_remote(&state, remote_erase, "delete");
+    for (trash, list) in to_trash {
+        let remote = remote_items(&c, &list);
+        for id in &list {
+            local_move(&c, *id, trash)?;
+        }
+        push_move(&state, remote, trash);
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn archive_messages(state: State<AppState>, ids: Vec<i64>) -> R<()> {
     let c = conn!(state);
+    let mut by_dest: std::collections::BTreeMap<i64, Vec<i64>> = Default::default();
     for id in &ids {
         let acc: i64 = c.query_row("SELECT account_id FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
-        let arch = db::ensure_role_folder(&c, acc, "archive")?;
-        c.execute("UPDATE messages SET folder_id=?2, is_read=1 WHERE id=?1", params![id, arch]).map_err(err)?;
+        by_dest.entry(db::ensure_role_folder(&c, acc, "archive")?).or_default().push(*id);
+    }
+    for (arch, list) in by_dest {
+        let remote = remote_items(&c, &list);
+        for id in &list {
+            c.execute("UPDATE messages SET is_read=1 WHERE id=?1", [id]).map_err(err)?;
+            local_move(&c, *id, arch)?;
+        }
+        push_move(&state, remote, arch);
     }
     Ok(())
 }
@@ -345,11 +441,15 @@ pub fn mark_junk(state: State<AppState>, ids: Vec<i64>, junk: bool, move_it: boo
             }
             if move_it && a.junk_move && role != "junk" {
                 let j = db::ensure_role_folder(&c, acc, "junk")?;
-                c.execute("UPDATE messages SET folder_id=?2 WHERE id=?1", params![id, j]).map_err(err)?;
+                let remote = remote_items(&c, &[*id]);
+                local_move(&c, *id, j)?;
+                push_move(&state, remote, j);
             }
         } else if move_it && role == "junk" {
             let inbox = db::ensure_role_folder(&c, acc, "inbox")?;
-            c.execute("UPDATE messages SET folder_id=?2 WHERE id=?1", params![id, inbox]).map_err(err)?;
+            let remote = remote_items(&c, &[*id]);
+            local_move(&c, *id, inbox)?;
+            push_move(&state, remote, inbox);
         }
     }
     Ok(())

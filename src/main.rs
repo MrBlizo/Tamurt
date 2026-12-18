@@ -80,6 +80,12 @@ fn main() {
                 eprintln!("Tamurt: could not remove sample data: {e}");
             }
             db::ensure_defaults(&conn)?;
+            if db::get_setting(&conn, "app.threadsRepaired").is_none() {
+                if let Err(e) = db::repair_threads(&conn) {
+                    eprintln!("threads: {e}");
+                }
+                let _ = db::set_setting(&conn, "app.threadsRepaired", &serde_json::json!(true));
+            }
             if let Err(e) = category::backfill(&conn) {
                 eprintln!("categories: {e}");
             }

@@ -83,7 +83,7 @@ function DialogHost() {
     case "event": return <EventDialog event={p.event} onClose={close} />;
     case "task": return <TaskDialog task={p.task} onClose={close} />;
     case "prompt": return <PromptDialog {...p} onClose={close} />;
-    case "confirm": return <ConfirmDialog {...p} onClose={close} />;
+    case "confirm": return <ConfirmDialog {...p} onClose={() => { p.onClose?.(); close(); }} />;
     case "folderProps": return <FolderPropsDialog folder={p.folder} onClose={close} />;
     case "shortcuts": return <ShortcutsDialog onClose={close} />;
     case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;

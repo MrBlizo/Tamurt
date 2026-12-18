@@ -829,6 +829,35 @@ pub fn imap_push(conn: &Connection, acc: &Account, items: &[(String, i64)], op: 
     Ok(())
 }
 
+/// Moves messages to another folder on the IMAP server.
+/// Uses MOVE when the server has it, else COPY then delete from the source.
+pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest: &str) -> R<()> {
+    if items.is_empty() || dest.is_empty() {
+        return Ok(());
+    }
+    let mut s = imap_connect(conn, acc)?;
+    let has_move = s.capabilities().map(|c| c.has_str("MOVE")).unwrap_or(false);
+    let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
+    for (p, u) in items {
+        if !p.is_empty() && *u > 0 && p != dest {
+            by_folder.entry(p.clone()).or_default().push(*u);
+        }
+    }
+    for (path, uids) in by_folder {
+        s.select(&path).map_err(err)?;
+        let set = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        if has_move {
+            s.uid_mv(&set, dest).map_err(err)?;
+        } else {
+            s.uid_copy(&set, dest).map_err(err)?;
+            s.uid_store(&set, "+FLAGS (\\Deleted)").map_err(err)?;
+            s.expunge().map_err(err)?;
+        }
+    }
+    let _ = s.logout();
+    Ok(())
+}
+
 pub fn imap_append(conn: &Connection, acc: &Account, path: &str, raw: &[u8]) -> R<()> {
     let mut s = imap_connect(conn, acc)?;
     s.append_with_flags(path, raw, &[imap::types::Flag::Seen]).map_err(err)?;

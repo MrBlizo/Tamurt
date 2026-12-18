@@ -212,8 +212,8 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     if (!app.setting<boolean>("compose.attachReminder") || data.attachments.length) return null;
     const words = app.setting<string>("compose.attachKeywords").split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
     const body = (data.isHtml ? editor.current?.innerText || "" : data.bodyText).toLowerCase().split(/\n(on .* wrote:|----- forwarded)/)[0];
-    const hay = `${data.subject.toLowerCase()} ${body}`;
-    return words.find((w) => new RegExp(`\\b${w}\\b`).test(hay)) || null;
+    // like Thunderbird: only the text you wrote counts, not the subject or the quoted message
+    return words.find((w) => new RegExp(`\\b${w}\\b`).test(body)) || null;
   };
 
   const checkReminder = () => { if (!reminderOff) setReminder(keywordsFound()); };
@@ -223,9 +223,13 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     if (!c.to.length && !c.cc.length && !c.bcc.length) { app.toast("Please add at least one recipient.", "error"); return; }
     const bad = [...c.to, ...c.cc, ...c.bcc].find((a) => !validEmail(a));
     if (bad) { app.toast(`"${bad}" is not a valid email address.`, "error"); return; }
-    if (!c.subject.trim() && !window.confirm("This message has no subject. Send anyway?")) return;
+    const ask = (title: string, text: string, okLabel: string) => new Promise<boolean>((resolve) => {
+      let answered = false;
+      app.openDialog("confirm", { title, text, okLabel, onOk: () => { answered = true; resolve(true); }, onClose: () => { if (!answered) resolve(false); } });
+    });
+    if (!c.subject.trim() && !(await ask("No subject", "This message has no subject. Send it anyway?", "Send anyway"))) return;
     const kw = keywordsFound();
-    if (kw && !reminderOff && !window.confirm(`You mentioned "${kw}" but there are no attachments. Send anyway?`)) return;
+    if (kw && !reminderOff && !(await ask("Attachment missing?", `You wrote "${kw}" but nothing is attached. Send it anyway?`, "Send anyway"))) return;
     setBusy(true);
     try {
       const r = await api.send(c, later);

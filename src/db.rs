@@ -518,6 +518,10 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
     // threading: join the thread of the message this one replies to, else of any referenced message
     let mut thread_id: i64 = 0;
     let mut candidates: Vec<String> = Vec::new();
+    // another copy of this same message (Gmail keeps one in Inbox, Sent and All Mail) sets the thread
+    if !m.message_id.is_empty() {
+        candidates.push(m.message_id.clone());
+    }
     if !m.in_reply_to.is_empty() {
         candidates.push(m.in_reply_to.clone());
     }
@@ -565,6 +569,51 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
         .map_err(err)?;
     }
     Ok(id)
+}
+
+/// Puts every copy of a message and every reply into one conversation again.
+/// Before 0.3 each Gmail copy (Inbox, Sent, All Mail) started its own conversation.
+pub fn repair_threads(conn: &Connection) -> R<usize> {
+    let rows: Vec<(i64, i64, String, String, String)> = {
+        let mut st = conn
+            .prepare("SELECT id, account_id, message_id, in_reply_to, refs FROM messages ORDER BY id")
+            .map_err(err)?;
+        let it = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(err)?;
+        it.filter_map(Result::ok).collect()
+    };
+    let mut parent: Vec<usize> = (0..rows.len()).collect();
+    fn find(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    let mut first: std::collections::HashMap<(i64, String), usize> = Default::default();
+    for (i, r) in rows.iter().enumerate() {
+        if !r.2.is_empty() {
+            let f = *first.entry((r.1, r.2.clone())).or_insert(i);
+            let (a, b) = (find(&mut parent, i), find(&mut parent, f));
+            parent[a.max(b)] = a.min(b);
+        }
+    }
+    for (i, r) in rows.iter().enumerate() {
+        let links = std::iter::once(r.3.as_str()).chain(r.4.split_whitespace());
+        for l in links.filter(|l| !l.is_empty()) {
+            if let Some(&f) = first.get(&(r.1, l.to_string())) {
+                let (a, b) = (find(&mut parent, i), find(&mut parent, f));
+                parent[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let mut changed = 0;
+    for i in 0..rows.len() {
+        let root = rows[find(&mut parent, i)].0;
+        changed += tx.execute("UPDATE messages SET thread_id=?2 WHERE id=?1 AND thread_id<>?2", params![rows[i].0, root]).map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(changed)
 }
 
 pub fn headers_where(conn: &Connection, clause: &str, p: &[&dyn rusqlite::ToSql]) -> R<Vec<MsgHeader>> {
@@ -743,6 +792,40 @@ pub fn remove_demo_data(conn: &Connection) -> R<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn copies_and_replies_share_one_conversation() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("INSERT INTO accounts(id,name,kind) VALUES(1,'a','imap')", []).unwrap();
+        for (fid, name) in [(1, "Inbox"), (2, "Sent"), (3, "All Mail")] {
+            conn.execute("INSERT INTO folders(id,account_id,name) VALUES(?1,1,?2)", params![fid, name]).unwrap();
+        }
+        let add = |fid: i64, mid: &str, irt: &str| {
+            conn.execute(
+                "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,thread_id) VALUES(?1,1,?2,?3,0)",
+                params![fid, mid, irt],
+            )
+            .unwrap();
+            let id = conn.last_insert_rowid();
+            conn.execute("UPDATE messages SET thread_id=?1 WHERE id=?1", [id]).unwrap();
+        };
+        add(2, "<a@x>", "");
+        add(1, "<a@x>", "");
+        add(3, "<a@x>", "");
+        add(1, "<b@x>", "<a@x>");
+        add(1, "<c@x>", "");
+        repair_threads(&conn).unwrap();
+        let threads: Vec<i64> = conn
+            .prepare("SELECT thread_id FROM messages ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(&threads[..4], &[1, 1, 1, 1]);
+        assert_eq!(threads[4], 5);
+    }
+
     use super::*;
 
     fn mem() -> Connection {

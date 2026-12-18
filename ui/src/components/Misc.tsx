@@ -23,7 +23,19 @@ export function SearchTab({ params, tabId }: { params?: any; tabId: string }) {
   useEffect(() => {
     let alive = true;
     if (!text.trim()) { setResults([]); return; }
-    api.search({ text, fields }).then((r) => alive && setResults(r));
+    // Gmail keeps one message in several folders (Inbox, Sent, All Mail): show it once
+    const rank: Record<string, number> = { inbox: 0, sent: 1, drafts: 2, templates: 3, "": 4, junk: 5, trash: 6, archive: 7 };
+    const roleOf = (fid: number) => app.folders.find((f) => f.id === fid)?.role || "";
+    api.search({ text, fields }).then((r) => {
+      if (!alive) return;
+      const best = new Map<string, MsgHeader>();
+      for (const m of r) {
+        const k = m.messageId ? `${m.accountId} ${m.messageId}` : `id ${m.id}`;
+        const have = best.get(k);
+        if (!have || (rank[roleOf(m.folderId)] ?? 4) < (rank[roleOf(have.folderId)] ?? 4)) best.set(k, m);
+      }
+      setResults(r.filter((m) => best.get(m.messageId ? `${m.accountId} ${m.messageId}` : `id ${m.id}`) === m));
+    });
     api.records("contact").then((c) => alive && setPeople(c.filter((x) => `${x.data.displayName} ${x.data.email}`.toLowerCase().includes(text.toLowerCase())).slice(0, 6)));
     api.records<EventData>("event").then((e) => alive && setEvents(e.filter((x) => `${x.data.title} ${x.data.location}`.toLowerCase().includes(text.toLowerCase())).slice(0, 6)));
     app.updateTab(tabId, { title: `Search: ${text}` });
