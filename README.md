@@ -4,12 +4,12 @@
 
 <p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one Windows app.</p>
 
-Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/tamurt/) · [Privacy policy](https://mrblizo.github.io/tamurt/privacy.html)
+Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/Tamurt/) · [Privacy policy](https://mrblizo.github.io/Tamurt/privacy.html)
 
 ## Features
 
 - Several IMAP and POP3 accounts, with server settings found automatically
-- Sign-in with Google or Microsoft (needs your own app key, see below) or with a password / app password
+- Sign in with Google in your browser, or with a password / app password
 - Three-pane mail view with folders, threads, tags, quick filter and search
 - Writing mail with formatting, attachments, signatures and several identities
 - Drafts, Outbox and working offline
