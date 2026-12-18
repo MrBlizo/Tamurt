@@ -1,0 +1,368 @@
+import React, { useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, Plus, Minus, Trash2, Mail, HardDrive, Server, Filter, ShieldAlert, PenLine, Users, KeyRound, FolderTree } from "lucide-react";
+import { api, Account, errText, Identity, Rec } from "../api";
+import { useApp } from "../store";
+import { Dialog, Field, Toggle } from "./Dialog";
+import { FolderPicker } from "./mail/FolderPane";
+
+const FIELDS: [string, string][] = [
+  ["subject", "Subject"], ["from", "From"], ["to", "To"], ["cc", "Cc"], ["toOrCc", "To or Cc"], ["anyAddress", "From, To, Cc or Bcc"], ["body", "Body"],
+  ["date", "Date"], ["ageDays", "Age in days"], ["priority", "Priority"], ["tag", "Tags"], ["hasAttachment", "Attachment status"], ["status", "Status"], ["size", "Size (KB)"],
+];
+const TEXT_OPS: [string, string][] = [["contains", "contains"], ["notContains", "doesn't contain"], ["is", "is"], ["isNot", "isn't"], ["beginsWith", "begins with"], ["endsWith", "ends with"]];
+const OPS: Record<string, [string, string][]> = {
+  date: [["is", "is"], ["isBefore", "is before"], ["isAfter", "is after"]],
+  ageDays: [["isGreaterThan", "is greater than"], ["isLessThan", "is less than"], ["is", "is"]],
+  priority: [["is", "is"], ["isNot", "isn't"], ["isHigherThan", "is higher than"], ["isLowerThan", "is lower than"]],
+  tag: [["contains", "contains"], ["notContains", "doesn't contain"]],
+  hasAttachment: [["is", "is"], ["isNot", "isn't"]],
+  status: [["is", "is"], ["isNot", "isn't"]],
+  size: [["isGreaterThan", "is greater than"], ["isLessThan", "is less than"]],
+};
+const ACTIONS: [string, string][] = [
+  ["moveTo", "Move Message to"], ["copyTo", "Copy Message to"], ["addTag", "Tag Message"], ["markRead", "Mark As Read"], ["markUnread", "Mark As Unread"],
+  ["star", "Add Star"], ["setPriority", "Set Priority to"], ["markJunk", "Set Junk Status to Junk"], ["markNotJunk", "Set Junk Status to Not Junk"], ["delete", "Delete Message"], ["stop", "Stop Filter Execution"],
+];
+
+export interface FilterData {
+  name: string; enabled: boolean; matchAll: boolean; onNewMail: boolean; manual: boolean; afterSend: boolean;
+  conditions: { field: string; op: string; value: string }[]; actions: { kind: string; value: any }[]; order?: number;
+}
+
+export function FilterEditor({ accountId, filter, recId, onClose, onSaved }: { accountId: number; filter: FilterData; recId?: number; onClose: () => void; onSaved?: () => void }) {
+  const app = useApp();
+  const [f, setF] = useState<FilterData>(filter);
+  const setCond = (i: number, patch: any) => setF({ ...f, conditions: f.conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const setAct = (i: number, patch: any) => setF({ ...f, actions: f.actions.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const save = async () => {
+    if (!f.name.trim()) { app.toast("Please name the filter", "error"); return; }
+    await api.saveRecord({ id: recId || 0, kind: "filter", parentId: accountId, data: { ...f, order: f.order ?? Date.now() } });
+    onSaved?.();
+    onClose();
+    app.toast("Filter saved", "ok");
+  };
+  const valueInput = (c: FilterData["conditions"][number], i: number) => {
+    if (c.field === "tag") return <select value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}><option value="">Choose...</option>{app.tags.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}</select>;
+    if (c.field === "priority") return <select value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}>{[["1", "Highest"], ["2", "High"], ["3", "Normal"], ["4", "Low"], ["5", "Lowest"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
+    if (c.field === "hasAttachment") return <select value={c.value || "yes"} onChange={(e) => setCond(i, { value: e.target.value })}><option value="yes">has attachments</option><option value="no">has no attachments</option></select>;
+    if (c.field === "status") return <select value={c.value || "read"} onChange={(e) => setCond(i, { value: e.target.value })}>{["read", "unread", "starred", "junk"].map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>;
+    if (c.field === "date") return <input type="date" value={c.value} onChange={(e) => setCond(i, { value: e.target.value })} />;
+    return <input value={c.value} onChange={(e) => setCond(i, { value: e.target.value })} type={c.field === "size" || c.field === "ageDays" ? "number" : "text"} />;
+  };
+  return (
+    <Dialog title="Filter Rules" onClose={onClose} width={760}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>OK</button></>}>
+      <Field label="Filter name"><input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+      <fieldset className="box">
+        <legend>Apply filter when</legend>
+        <Toggle checked={f.manual} onChange={(v) => setF({ ...f, manual: v })} label="Manually run" />
+        <Toggle checked={f.onNewMail} onChange={(v) => setF({ ...f, onNewMail: v })} label="Getting new mail" />
+        <Toggle checked={f.afterSend} onChange={(v) => setF({ ...f, afterSend: v })} label="After sending" />
+      </fieldset>
+      <div className="radio-row">
+        <label><input type="radio" checked={f.matchAll} onChange={() => setF({ ...f, matchAll: true })} /> Match all of the following</label>
+        <label><input type="radio" checked={!f.matchAll} onChange={() => setF({ ...f, matchAll: false })} /> Match any of the following</label>
+      </div>
+      <div className="rule-list">
+        {f.conditions.map((c, i) => (
+          <div key={i} className="rule-row">
+            <select value={c.field} onChange={(e) => setCond(i, { field: e.target.value, op: (OPS[e.target.value] || TEXT_OPS)[0][0], value: "" })}>
+              {FIELDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <select value={c.op} onChange={(e) => setCond(i, { op: e.target.value })}>
+              {(OPS[c.field] || TEXT_OPS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            {valueInput(c, i)}
+            <button className="icon-btn" onClick={() => setF({ ...f, conditions: [...f.conditions.slice(0, i + 1), { field: "subject", op: "contains", value: "" }, ...f.conditions.slice(i + 1)] })}><Plus size={14} /></button>
+            <button className="icon-btn" disabled={f.conditions.length < 2} onClick={() => setF({ ...f, conditions: f.conditions.filter((_, j) => j !== i) })}><Minus size={14} /></button>
+          </div>
+        ))}
+      </div>
+      <h4>Perform these actions:</h4>
+      <div className="rule-list">
+        {f.actions.map((a, i) => (
+          <div key={i} className="rule-row">
+            <select value={a.kind} onChange={(e) => setAct(i, { kind: e.target.value, value: "" })}>
+              {ACTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            {(a.kind === "moveTo" || a.kind === "copyTo") && <FolderPicker value={Number(a.value) || null} onChange={(id) => setAct(i, { value: id })} accountId={accountId} allowNone />}
+            {a.kind === "addTag" && <select value={a.value} onChange={(e) => setAct(i, { value: e.target.value })}><option value="">Choose...</option>{app.tags.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}</select>}
+            {a.kind === "setPriority" && <select value={a.value || "2"} onChange={(e) => setAct(i, { value: e.target.value })}>{[["1", "Highest"], ["2", "High"], ["3", "Normal"], ["4", "Low"], ["5", "Lowest"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
+            <div className="grow" />
+            <button className="icon-btn" onClick={() => setF({ ...f, actions: [...f.actions.slice(0, i + 1), { kind: "markRead", value: "" }, ...f.actions.slice(i + 1)] })}><Plus size={14} /></button>
+            <button className="icon-btn" disabled={f.actions.length < 2} onClick={() => setF({ ...f, actions: f.actions.filter((_, j) => j !== i) })}><Minus size={14} /></button>
+          </div>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+export function FiltersDialog({ accountId: initialAcc, onClose }: { accountId?: number; onClose: () => void }) {
+  const app = useApp();
+  const accounts = app.accounts;
+  const [accountId, setAccountId] = useState<number>(initialAcc ?? accounts.find((a) => a.kind !== "local")?.id ?? accounts[0]?.id);
+  const [filters, setFilters] = useState<Rec<FilterData>[]>([]);
+  const [sel, setSel] = useState<number | null>(null);
+  const [editing, setEditing] = useState<{ rec?: Rec<FilterData>; data: FilterData } | null>(null);
+  const [runFolder, setRunFolder] = useState<number | null>(app.folders.find((f) => f.accountId === accountId && f.role === "inbox")?.id ?? null);
+  const [q, setQ] = useState("");
+
+  const load = () => api.records<FilterData>("filter").then((r) => setFilters(r.filter((x) => x.parentId === accountId).sort((a, b) => (a.data.order ?? a.id) - (b.data.order ?? b.id))));
+  useEffect(() => { load(); setRunFolder(app.folders.find((f) => f.accountId === accountId && f.role === "inbox")?.id ?? null); }, [accountId]);
+
+  const move = async (dir: number) => {
+    const i = filters.findIndex((f) => f.id === sel);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= filters.length) return;
+    const list = [...filters];
+    [list[i], list[j]] = [list[j], list[i]];
+    for (let k = 0; k < list.length; k++) await api.saveRecord({ ...list[k], data: { ...list[k].data, order: k } });
+    load();
+  };
+  const toggle = async (r: Rec<FilterData>) => { await api.saveRecord({ ...r, data: { ...r.data, enabled: !r.data.enabled } }); load(); };
+  const blank: FilterData = { name: "", enabled: true, matchAll: true, onNewMail: true, manual: true, afterSend: false, conditions: [{ field: "subject", op: "contains", value: "" }], actions: [{ kind: "moveTo", value: "" }] };
+  const shown = filters.filter((f) => f.data.name.toLowerCase().includes(q.toLowerCase()));
+
+  return (
+    <>
+      <Dialog title="Message Filters" onClose={onClose} width={680} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
+        <div className="filters-top">
+          <Field label="Filters for"><select value={accountId} onChange={(e) => setAccountId(Number(e.target.value))}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+          <input placeholder="Search filters by name..." value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <div className="filters-body">
+          <div className="filter-list">
+            <div className="filter-head"><span>Filter Name</span><span>Enabled</span></div>
+            {shown.length === 0 && <div className="empty-note">No filters yet. Filters sort, tag and clean up mail automatically.</div>}
+            {shown.map((r) => (
+              <div key={r.id} className={"filter-row" + (sel === r.id ? " selected" : "")} onClick={() => setSel(r.id)} onDoubleClick={() => setEditing({ rec: r, data: r.data })}>
+                <span>{r.data.name}</span>
+                <input type="checkbox" checked={r.data.enabled} onChange={() => toggle(r)} onClick={(e) => e.stopPropagation()} />
+              </div>
+            ))}
+          </div>
+          <div className="filter-buttons">
+            <button className="btn" onClick={() => setEditing({ data: blank })}>New...</button>
+            <button className="btn" disabled={!sel} onClick={() => { const r = filters.find((f) => f.id === sel); if (r) setEditing({ rec: r, data: r.data }); }}>Edit...</button>
+            <button className="btn" disabled={!sel} onClick={() => { const r = filters.find((f) => f.id === sel); if (r) setEditing({ data: { ...r.data, name: r.data.name + " (copy)" } }); }}>Copy...</button>
+            <button className="btn danger" disabled={!sel} onClick={async () => { if (sel) { await api.deleteRecord(sel); setSel(null); load(); } }}><Trash2 size={14} /> Delete</button>
+            <div className="sep-h" />
+            <button className="btn" disabled={!sel} onClick={() => move(-1)}><ArrowUp size={14} /> Move Up</button>
+            <button className="btn" disabled={!sel} onClick={() => move(1)}><ArrowDown size={14} /> Move Down</button>
+          </div>
+        </div>
+        <div className="filters-run">
+          <span>Run selected filter(s) on:</span>
+          <FolderPicker value={runFolder} onChange={setRunFolder} accountId={accountId} />
+          <button className="btn" disabled={!runFolder} onClick={async () => {
+            if (!runFolder) return;
+            try { const n = await api.runFilters(runFolder, sel); app.toast(`Filters matched ${n} message${n === 1 ? "" : "s"}`, "ok"); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); }
+          }}>Run Now</button>
+        </div>
+      </Dialog>
+      {editing && <FilterEditor accountId={accountId} filter={editing.data} recId={editing.rec?.id} onClose={() => setEditing(null)} onSaved={load} />}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- account settings tab
+
+type Section = "account" | "server" | "copies" | "composition" | "junk" | "smtp" | "identities";
+
+export function AccountSettingsTab({ params }: { params?: any }) {
+  const app = useApp();
+  const [accId, setAccId] = useState<number>(params?.accountId ?? app.accounts[0]?.id);
+  const [section, setSection] = useState<Section>("account");
+  const acc = app.accounts.find((a) => a.id === accId);
+  const [form, setForm] = useState<Account | null>(acc || null);
+  const [password, setPassword] = useState("");
+  const [idents, setIdents] = useState<Rec<Identity>[]>([]);
+  const [busy, setBusy] = useState("");
+
+  useEffect(() => { if (params?.accountId) setAccId(params.accountId); }, [params?.accountId]);
+  useEffect(() => { setForm(app.accounts.find((a) => a.id === accId) || null); setPassword(""); }, [accId, app.accounts]);
+  useEffect(() => { setIdents(app.identitiesFor(accId)); }, [accId, app.identities]);
+
+  if (!form) return <div className="page"><p>No account selected.</p></div>;
+  const set = (patch: Partial<Account>) => setForm({ ...form, ...patch });
+  const save = async () => {
+    try {
+      await api.saveAccount({ ...form, password: password ? password : null });
+      for (const i of idents) await api.saveRecord(i);
+      await app.refresh();
+      app.toast("Account settings saved", "ok");
+    } catch (e) { app.toast(errText(e), "error"); }
+  };
+  const ident = idents.find((i) => i.data.isDefault) || idents[0];
+  const setIdent = (id: number, patch: Partial<Identity>) => setIdents(idents.map((i) => (i.id === id ? { ...i, data: { ...i.data, ...patch } } : i)));
+  const real = form.kind === "imap" || form.kind === "pop3";
+
+  const nav: [Section, string, React.ReactNode][] = [
+    ["account", "Account", <Mail size={14} />],
+    ["identities", "Identities", <Users size={14} />],
+    ["server", "Server Settings", <Server size={14} />],
+    ["copies", "Copies & Folders", <FolderTree size={14} />],
+    ["composition", "Composition & Addressing", <PenLine size={14} />],
+    ["junk", "Junk Settings", <ShieldAlert size={14} />],
+    ["smtp", "Outgoing Server (SMTP)", <KeyRound size={14} />],
+  ];
+
+  return (
+    <div className="settings-page account-settings">
+      <aside className="settings-nav">
+        {app.accounts.map((a) => (
+          <div key={a.id}>
+            <div className={"nav-account" + (a.id === accId ? " on" : "")} onClick={() => { setAccId(a.id); setSection("account"); }}>
+              {a.kind === "local" ? <HardDrive size={15} /> : <Mail size={15} />} {a.name}
+            </div>
+            {a.id === accId && a.kind !== "local" && nav.map(([k, l, ic]) => (
+              <div key={k} className={"nav-item sub" + (section === k ? " on" : "")} onClick={() => setSection(k)}>{ic} {l}</div>
+            ))}
+          </div>
+        ))}
+        <div className="nav-actions">
+          <button className="btn" onClick={() => app.openDialog("accountWizard")}>Add Mail Account...</button>
+          <button className="btn" onClick={() => app.openDialog("filters", { accountId: accId })}><Filter size={14} /> Message Filters...</button>
+          {form.kind !== "local" && <button className="btn danger" onClick={() => app.openDialog("confirm", {
+            title: "Remove Account", text: `Remove "${form.name}" and all of its local messages from Postwell? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
+            onOk: async () => { await api.deleteAccount(form.id); await app.refresh(); app.invalidate(); setAccId(app.accounts.find((a) => a.id !== form.id)?.id || 0); },
+          })}>Remove Account</button>}
+        </div>
+      </aside>
+      <main className="settings-main">
+        {form.kind === "local" ? (
+          <section>
+            <h2>On This Computer</h2>
+            <p className="muted">These folders hold the Outbox (messages waiting to be sent) and anything you keep only on this computer.</p>
+            <Field label="Account name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+            <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
+          </section>
+        ) : (
+          <>
+            {section === "account" && (
+              <section>
+                <h2>Account Settings - {form.name}</h2>
+                <Field label="Account name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+                <h3>Default identity</h3>
+                <p className="muted small">Each account has an identity, which is the information other people see when they read your messages.</p>
+                {ident && (
+                  <>
+                    <Field label="Your name"><input value={ident.data.name} onChange={(e) => setIdent(ident.id, { name: e.target.value })} /></Field>
+                    <Field label="Email address"><input value={ident.data.email} onChange={(e) => { setIdent(ident.id, { email: e.target.value }); set({ email: e.target.value }); }} /></Field>
+                    <Field label="Reply-to address"><input value={ident.data.replyTo} onChange={(e) => setIdent(ident.id, { replyTo: e.target.value })} placeholder="Recipients will reply to this other address" /></Field>
+                    <Field label="Organization"><input value={ident.data.organization} onChange={(e) => setIdent(ident.id, { organization: e.target.value })} /></Field>
+                    <Field label="Signature text"><textarea rows={5} value={ident.data.signature} onChange={(e) => setIdent(ident.id, { signature: e.target.value })} /></Field>
+                    <Toggle checked={ident.data.signatureHtml} onChange={(v) => setIdent(ident.id, { signatureHtml: v })} label="Use HTML (e.g., <b>bold</b>)" />
+                  </>
+                )}
+                <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
+              </section>
+            )}
+            {section === "identities" && (
+              <section>
+                <h2>Identities</h2>
+                <p className="muted small">Send from different addresses with this account. The default identity is used unless you pick another in the From field.</p>
+                {idents.map((i) => (
+                  <div key={i.id} className="identity-card">
+                    <div className="row2">
+                      <Field label="Name"><input value={i.data.name} onChange={(e) => setIdent(i.id, { name: e.target.value })} /></Field>
+                      <Field label="Email"><input value={i.data.email} onChange={(e) => setIdent(i.id, { email: e.target.value })} /></Field>
+                    </div>
+                    <Field label="Signature"><textarea rows={3} value={i.data.signature} onChange={(e) => setIdent(i.id, { signature: e.target.value })} /></Field>
+                    <div className="row2">
+                      <label className="check"><input type="radio" checked={i.data.isDefault} onChange={() => setIdents(idents.map((x) => ({ ...x, data: { ...x.data, isDefault: x.id === i.id } })))} /> Default</label>
+                      <Toggle checked={i.data.composeHtml} onChange={(v) => setIdent(i.id, { composeHtml: v })} label="Compose in HTML" />
+                      <button className="btn small danger" disabled={idents.length < 2} onClick={async () => { await api.deleteRecord(i.id); await app.refresh(); }}>Delete</button>
+                    </div>
+                  </div>
+                ))}
+                <div className="form-actions">
+                  <button className="btn" onClick={async () => { await api.saveRecord({ id: 0, kind: "identity", parentId: accId, data: { name: ident?.data.name || "", email: "", replyTo: "", organization: "", signature: "", signatureHtml: false, isDefault: false, composeHtml: true } }); await app.refresh(); }}><Plus size={14} /> Add Identity</button>
+                  <button className="btn primary" onClick={save}>Save</button>
+                </div>
+              </section>
+            )}
+            {section === "server" && (
+              <section>
+                <h2>Server Settings</h2>
+                {!real && <div className="notice">This is a sample account. It has no real server: Get Messages delivers sample mail and sending keeps a copy in Sent.</div>}
+                <Field label="Server type"><input disabled value={form.kind === "imap" ? "IMAP Mail Server" : form.kind === "pop3" ? "POP Mail Server" : "Sample (offline)"} /></Field>
+                <div className="row2">
+                  <Field label="Server name"><input value={form.inHost} disabled={!real} onChange={(e) => set({ inHost: e.target.value })} /></Field>
+                  <Field label="Port"><input type="number" value={form.inPort} disabled={!real} onChange={(e) => set({ inPort: Number(e.target.value) })} /></Field>
+                </div>
+                <Field label="User name"><input value={form.username} disabled={!real} onChange={(e) => set({ username: e.target.value })} /></Field>
+                <div className="row2">
+                  <Field label="Connection security"><select value={form.inSecurity} disabled={!real} onChange={(e) => set({ inSecurity: e.target.value })}><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">None</option></select></Field>
+                  <Field label="Authentication method"><select value={form.auth} disabled={!real} onChange={(e) => set({ auth: e.target.value })}><option value="password">Normal password</option><option value="oauth2">OAuth2</option></select></Field>
+                </div>
+                {form.auth === "oauth2" ? (
+                  <div className="row2">
+                    <span className="muted">{form.oauthSignedIn ? "Signed in." : "Not signed in yet."}</span>
+                    <button className="btn" disabled={!!busy} onClick={async () => { setBusy("oauth"); try { await save(); app.toast(await api.oauthSignIn(form.id, form.oauthProvider || (form.inHost.includes("gmail") ? "google" : "microsoft"), form.email), "ok"); await app.refresh(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "oauth" ? "Waiting for browser..." : "Sign in..."}</button>
+                  </div>
+                ) : real && (
+                  <Field label="Password" hint={form.hasPassword ? "A password is saved. Type a new one to replace it." : "No password saved."}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+                )}
+                <h3>Checking for mail</h3>
+                <Toggle checked={form.checkOnStart} onChange={(v) => set({ checkOnStart: v })} label="Check for new messages at startup" />
+                <div className="inline-field">
+                  <Toggle checked={form.checkEvery > 0} onChange={(v) => set({ checkEvery: v ? 10 : 0 })} label="Check for new messages every" />
+                  <input type="number" min={1} className="tiny-input" value={form.checkEvery || 10} disabled={!form.checkEvery} onChange={(e) => set({ checkEvery: Number(e.target.value) })} /> minutes
+                </div>
+                {form.kind === "pop3" && <Toggle checked={form.leaveOnServer} onChange={(v) => set({ leaveOnServer: v })} label="Leave messages on server" />}
+                <div className="form-actions">
+                  {real && <button className="btn" disabled={!!busy} onClick={async () => { setBusy("test"); try { const l = await api.testAccount({ ...form, password: password || null }); app.toast(l.join(" "), "ok"); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "test" ? "Testing..." : "Test Connection"}</button>}
+                  <button className="btn primary" onClick={save}>Save</button>
+                </div>
+              </section>
+            )}
+            {section === "copies" && (
+              <section>
+                <h2>Copies & Folders</h2>
+                <p className="muted small">Where Postwell keeps copies of what you send, your drafts and templates.</p>
+                {["sent", "drafts", "templates", "archive", "junk", "trash"].map((role) => {
+                  const f = app.folders.find((x) => x.accountId === accId && x.role === role);
+                  return <Field key={role} label={{ sent: "Sent copies in", drafts: "Drafts in", templates: "Templates in", archive: "Archives in", junk: "Junk in", trash: "Deleted messages in" }[role]!}><input disabled value={f ? f.name : "(created when first needed)"} /></Field>;
+                })}
+              </section>
+            )}
+            {section === "composition" && ident && (
+              <section>
+                <h2>Composition & Addressing</h2>
+                <Toggle checked={ident.data.composeHtml} onChange={(v) => setIdent(ident.id, { composeHtml: v })} label="Compose messages in HTML format" />
+                <p className="muted small">Reply position, quoting and signature placement are shared settings: see Settings &gt; Composition.</p>
+                <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
+              </section>
+            )}
+            {section === "junk" && (
+              <section>
+                <h2>Junk Settings</h2>
+                <p className="muted small">Postwell learns from what you mark as Junk or Not Junk, then marks similar new mail by itself.</p>
+                <Toggle checked={form.junkEnabled} onChange={(v) => set({ junkEnabled: v })} label="Enable adaptive junk mail controls for this account" />
+                <Toggle checked={form.junkMove} onChange={(v) => set({ junkMove: v })} label='Move new junk messages to the "Junk" folder' />
+                <Toggle checked={form.junkMarkRead} onChange={(v) => set({ junkMarkRead: v })} label="Mark messages determined to be junk as read" />
+                <Toggle checked={app.setting("junk.trustContacts")} onChange={(v) => app.setSetting("junk.trustContacts", v)} label="Don't mark mail as junk if the sender is in my address books" />
+                <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
+              </section>
+            )}
+            {section === "smtp" && (
+              <section>
+                <h2>Outgoing Server (SMTP)</h2>
+                {!real && <div className="notice">Sample accounts don't connect to an outgoing server.</div>}
+                <div className="row2">
+                  <Field label="Server name"><input value={form.outHost} disabled={!real} onChange={(e) => set({ outHost: e.target.value })} /></Field>
+                  <Field label="Port"><input type="number" value={form.outPort} disabled={!real} onChange={(e) => set({ outPort: Number(e.target.value) })} /></Field>
+                </div>
+                <Field label="Connection security"><select value={form.outSecurity} disabled={!real} onChange={(e) => set({ outSecurity: e.target.value })}><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">None</option></select></Field>
+                <Field label="User name"><input value={form.outUsername} disabled={!real} onChange={(e) => set({ outUsername: e.target.value })} placeholder={form.username} /></Field>
+                <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

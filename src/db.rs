@@ -1,0 +1,655 @@
+//! SQLite storage for Postwell: accounts, folders, messages, attachments and
+//! JSON "records" (identities, tags, filters, contacts, lists, calendars, events, tasks).
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub type R<T> = Result<T, String>;
+
+pub fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub fn open(path: &std::path::Path) -> R<Connection> {
+    let conn = Connection::open(path).map_err(err)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
+    )
+    .map_err(err)?;
+    Ok(conn)
+}
+
+pub fn migrate(conn: &Connection) -> R<()> {
+    conn.execute_batch(
+        r#"
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  full_name TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL,              -- demo | local | imap | pop3
+  in_host TEXT NOT NULL DEFAULT '', in_port INTEGER NOT NULL DEFAULT 0, in_security TEXT NOT NULL DEFAULT 'ssl',
+  out_host TEXT NOT NULL DEFAULT '', out_port INTEGER NOT NULL DEFAULT 0, out_security TEXT NOT NULL DEFAULT 'ssl',
+  username TEXT NOT NULL DEFAULT '', out_username TEXT NOT NULL DEFAULT '',
+  password TEXT NOT NULL DEFAULT '',
+  auth TEXT NOT NULL DEFAULT 'password',  -- password | oauth2
+  oauth_provider TEXT NOT NULL DEFAULT '',
+  oauth_access TEXT NOT NULL DEFAULT '', oauth_refresh TEXT NOT NULL DEFAULT '', oauth_expiry INTEGER NOT NULL DEFAULT 0,
+  check_on_start INTEGER NOT NULL DEFAULT 1, check_every INTEGER NOT NULL DEFAULT 10,
+  leave_on_server INTEGER NOT NULL DEFAULT 1,
+  junk_enabled INTEGER NOT NULL DEFAULT 1, junk_move INTEGER NOT NULL DEFAULT 1, junk_mark_read INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL DEFAULT 0,
+  demo_cursor INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS folders (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  parent_id INTEGER,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  remote_path TEXT NOT NULL DEFAULT '',
+  uid_validity INTEGER NOT NULL DEFAULT 0,
+  last_uid INTEGER NOT NULL DEFAULT 0,
+  favorite INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+  account_id INTEGER NOT NULL,
+  message_id TEXT NOT NULL DEFAULT '',
+  in_reply_to TEXT NOT NULL DEFAULT '',
+  refs TEXT NOT NULL DEFAULT '',
+  thread_id INTEGER NOT NULL DEFAULT 0,
+  from_name TEXT NOT NULL DEFAULT '', from_addr TEXT NOT NULL DEFAULT '',
+  to_addrs TEXT NOT NULL DEFAULT '', cc_addrs TEXT NOT NULL DEFAULT '', bcc_addrs TEXT NOT NULL DEFAULT '',
+  reply_to TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  date INTEGER NOT NULL DEFAULT 0,
+  received INTEGER NOT NULL DEFAULT 0,
+  body_html TEXT NOT NULL DEFAULT '', body_text TEXT NOT NULL DEFAULT '',
+  snippet TEXT NOT NULL DEFAULT '',
+  is_read INTEGER NOT NULL DEFAULT 0, starred INTEGER NOT NULL DEFAULT 0,
+  replied INTEGER NOT NULL DEFAULT 0, forwarded INTEGER NOT NULL DEFAULT 0,
+  junk INTEGER NOT NULL DEFAULT 0, junk_score INTEGER NOT NULL DEFAULT 0, junk_trained INTEGER NOT NULL DEFAULT 0,
+  has_attachments INTEGER NOT NULL DEFAULT 0,
+  size INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 3,
+  tags TEXT NOT NULL DEFAULT '',
+  remote_uid INTEGER NOT NULL DEFAULT 0,
+  raw BLOB,
+  compose_meta TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_msg_folder ON messages(folder_id);
+CREATE INDEX IF NOT EXISTS idx_msg_mid ON messages(message_id);
+CREATE INDEX IF NOT EXISTS idx_msg_thread ON messages(thread_id);
+CREATE TABLE IF NOT EXISTS attachments (
+  id INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  filename TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB
+);
+CREATE TABLE IF NOT EXISTS records (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  parent_id INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_records_kind ON records(kind);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS junk_tokens (token TEXT PRIMARY KEY, good INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT NULL, PRIMARY KEY(account_id, uidl));
+"#,
+    )
+    .map_err(err)
+}
+
+// ---------------------------------------------------------------- accounts
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Account {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub full_name: String,
+    pub kind: String,
+    pub in_host: String,
+    pub in_port: i64,
+    pub in_security: String,
+    pub out_host: String,
+    pub out_port: i64,
+    pub out_security: String,
+    pub username: String,
+    pub out_username: String,
+    #[serde(skip_serializing)]
+    pub password: String,
+    pub has_password: bool,
+    pub auth: String,
+    pub oauth_provider: String,
+    pub oauth_signed_in: bool,
+    pub check_on_start: bool,
+    pub check_every: i64,
+    pub leave_on_server: bool,
+    pub junk_enabled: bool,
+    pub junk_move: bool,
+    pub junk_mark_read: bool,
+    pub sort_order: i64,
+}
+
+pub const ACCOUNT_COLS: &str = "id,name,email,full_name,kind,in_host,in_port,in_security,out_host,out_port,out_security,username,out_username,password,auth,oauth_provider,oauth_refresh,check_on_start,check_every,leave_on_server,junk_enabled,junk_move,junk_mark_read,sort_order";
+
+pub fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
+    let password: String = r.get(13)?;
+    let refresh: String = r.get(16)?;
+    Ok(Account {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        email: r.get(2)?,
+        full_name: r.get(3)?,
+        kind: r.get(4)?,
+        in_host: r.get(5)?,
+        in_port: r.get(6)?,
+        in_security: r.get(7)?,
+        out_host: r.get(8)?,
+        out_port: r.get(9)?,
+        out_security: r.get(10)?,
+        username: r.get(11)?,
+        out_username: r.get(12)?,
+        has_password: !password.is_empty(),
+        password: crate::secrets::open(&password),
+        auth: r.get(14)?,
+        oauth_provider: r.get(15)?,
+        oauth_signed_in: !refresh.is_empty(),
+        check_on_start: r.get::<_, i64>(17)? != 0,
+        check_every: r.get(18)?,
+        leave_on_server: r.get::<_, i64>(19)? != 0,
+        junk_enabled: r.get::<_, i64>(20)? != 0,
+        junk_move: r.get::<_, i64>(21)? != 0,
+        junk_mark_read: r.get::<_, i64>(22)? != 0,
+        sort_order: r.get(23)?,
+    })
+}
+
+pub fn accounts(conn: &Connection) -> R<Vec<Account>> {
+    let mut st = conn
+        .prepare(&format!("SELECT {ACCOUNT_COLS} FROM accounts ORDER BY sort_order, id"))
+        .map_err(err)?;
+    let rows = st.query_map([], account_from_row).map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+pub fn account(conn: &Connection, id: i64) -> R<Account> {
+    conn.query_row(
+        &format!("SELECT {ACCOUNT_COLS} FROM accounts WHERE id=?1"),
+        [id],
+        account_from_row,
+    )
+    .map_err(err)
+}
+
+// ---------------------------------------------------------------- folders
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Folder {
+    pub id: i64,
+    pub account_id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub role: String,
+    pub remote_path: String,
+    pub favorite: bool,
+    pub sort_order: i64,
+    pub unread: i64,
+    pub total: i64,
+    pub size: i64,
+}
+
+pub fn folders(conn: &Connection) -> R<Vec<Folder>> {
+    let mut st = conn
+        .prepare(
+            "SELECT f.id,f.account_id,f.parent_id,f.name,f.role,f.remote_path,f.favorite,f.sort_order,
+              (SELECT COUNT(*) FROM messages m WHERE m.folder_id=f.id AND m.is_read=0),
+              (SELECT COUNT(*) FROM messages m WHERE m.folder_id=f.id),
+              (SELECT COALESCE(SUM(size),0) FROM messages m WHERE m.folder_id=f.id)
+             FROM folders f ORDER BY f.account_id, f.sort_order, f.name COLLATE NOCASE",
+        )
+        .map_err(err)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(Folder {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                parent_id: r.get(2)?,
+                name: r.get(3)?,
+                role: r.get(4)?,
+                remote_path: r.get(5)?,
+                favorite: r.get::<_, i64>(6)? != 0,
+                sort_order: r.get(7)?,
+                unread: r.get(8)?,
+                total: r.get(9)?,
+                size: r.get(10)?,
+            })
+        })
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+pub fn role_order(role: &str) -> i64 {
+    match role {
+        "inbox" => 0,
+        "drafts" => 1,
+        "templates" => 2,
+        "sent" => 3,
+        "archive" => 4,
+        "junk" => 5,
+        "trash" => 6,
+        "outbox" => 7,
+        _ => 10,
+    }
+}
+
+pub fn create_folder(
+    conn: &Connection,
+    account_id: i64,
+    parent_id: Option<i64>,
+    name: &str,
+    role: &str,
+    remote_path: &str,
+) -> R<i64> {
+    conn.execute(
+        "INSERT INTO folders(account_id,parent_id,name,role,remote_path,sort_order) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![account_id, parent_id, name, role, remote_path, role_order(role)],
+    )
+    .map_err(err)?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn folder_by_role(conn: &Connection, account_id: i64, role: &str) -> R<Option<i64>> {
+    conn.query_row(
+        "SELECT id FROM folders WHERE account_id=?1 AND role=?2 ORDER BY id LIMIT 1",
+        params![account_id, role],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(err)
+}
+
+/// Finds the folder with a role for an account, creating it when missing.
+pub fn ensure_role_folder(conn: &Connection, account_id: i64, role: &str) -> R<i64> {
+    if let Some(id) = folder_by_role(conn, account_id, role)? {
+        return Ok(id);
+    }
+    let name = match role {
+        "inbox" => "Inbox",
+        "drafts" => "Drafts",
+        "sent" => "Sent",
+        "trash" => "Trash",
+        "junk" => "Junk",
+        "archive" => "Archives",
+        "templates" => "Templates",
+        "outbox" => "Outbox",
+        _ => "Folder",
+    };
+    create_folder(conn, account_id, None, name, role, "")
+}
+
+/// The local-only account that holds the shared Outbox.
+pub fn local_account_id(conn: &Connection) -> R<i64> {
+    let id: Option<i64> = conn
+        .query_row("SELECT id FROM accounts WHERE kind='local' ORDER BY id LIMIT 1", [], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    match id {
+        Some(i) => Ok(i),
+        None => {
+            conn.execute(
+                "INSERT INTO accounts(name,kind,sort_order,created) VALUES('On This Computer','local',1000,?1)",
+                [now_ms()],
+            )
+            .map_err(err)?;
+            let id = conn.last_insert_rowid();
+            ensure_role_folder(conn, id, "trash")?;
+            ensure_role_folder(conn, id, "outbox")?;
+            Ok(id)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- messages
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MsgHeader {
+    pub id: i64,
+    pub folder_id: i64,
+    pub account_id: i64,
+    pub message_id: String,
+    pub in_reply_to: String,
+    pub thread_id: i64,
+    pub from_name: String,
+    pub from_addr: String,
+    pub to: String,
+    pub cc: String,
+    pub subject: String,
+    pub date: i64,
+    pub received: i64,
+    pub snippet: String,
+    pub read: bool,
+    pub starred: bool,
+    pub replied: bool,
+    pub forwarded: bool,
+    pub junk: bool,
+    pub junk_score: i64,
+    pub has_attachments: bool,
+    pub size: i64,
+    pub priority: i64,
+    pub tags: Vec<String>,
+}
+
+pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags";
+
+pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
+    let tags: String = r.get(23)?;
+    Ok(MsgHeader {
+        id: r.get(0)?,
+        folder_id: r.get(1)?,
+        account_id: r.get(2)?,
+        message_id: r.get(3)?,
+        in_reply_to: r.get(4)?,
+        thread_id: r.get(5)?,
+        from_name: r.get(6)?,
+        from_addr: r.get(7)?,
+        to: r.get(8)?,
+        cc: r.get(9)?,
+        subject: r.get(10)?,
+        date: r.get(11)?,
+        received: r.get(12)?,
+        snippet: r.get(13)?,
+        read: r.get::<_, i64>(14)? != 0,
+        starred: r.get::<_, i64>(15)? != 0,
+        replied: r.get::<_, i64>(16)? != 0,
+        forwarded: r.get::<_, i64>(17)? != 0,
+        junk: r.get::<_, i64>(18)? != 0,
+        junk_score: r.get(19)?,
+        has_attachments: r.get::<_, i64>(20)? != 0,
+        size: r.get(21)?,
+        priority: r.get(22)?,
+        tags: split_tags(&tags),
+    })
+}
+
+pub fn split_tags(s: &str) -> Vec<String> {
+    s.split(',').filter(|t| !t.is_empty()).map(|t| t.to_string()).collect()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AttachmentInfo {
+    pub id: i64,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FullMessage {
+    #[serde(flatten)]
+    pub header: MsgHeader,
+    pub bcc: String,
+    pub reply_to: String,
+    pub refs: String,
+    pub body_html: String,
+    pub body_text: String,
+    pub attachments: Vec<AttachmentInfo>,
+    pub compose_meta: String,
+}
+
+/// A message about to be stored.
+#[derive(Clone, Debug, Default)]
+pub struct NewMessage {
+    pub folder_id: i64,
+    pub account_id: i64,
+    pub message_id: String,
+    pub in_reply_to: String,
+    pub refs: String,
+    pub from_name: String,
+    pub from_addr: String,
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub reply_to: String,
+    pub subject: String,
+    pub date: i64,
+    pub body_html: String,
+    pub body_text: String,
+    pub read: bool,
+    pub starred: bool,
+    pub priority: i64,
+    pub tags: Vec<String>,
+    pub remote_uid: i64,
+    pub raw: Option<Vec<u8>>,
+    pub attachments: Vec<(String, String, Vec<u8>)>,
+    pub compose_meta: String,
+}
+
+pub fn html_to_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let mut tag = String::new();
+    let mut skip = false;
+    for ch in html.chars() {
+        if ch == '<' {
+            in_tag = true;
+            tag.clear();
+            continue;
+        }
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                let t = tag.to_ascii_lowercase();
+                let name = t.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_string();
+                if name == "style" || name == "script" || name == "head" {
+                    skip = !t.starts_with('/');
+                }
+                if matches!(name.as_str(), "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "blockquote") {
+                    out.push('\n');
+                }
+            } else {
+                tag.push(ch);
+            }
+            continue;
+        }
+        if !skip {
+            out.push(ch);
+        }
+    }
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    let mut lines: Vec<&str> = out.lines().map(|l| l.trim_end()).collect();
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    lines.join("\n").trim().to_string()
+}
+
+pub fn snippet_of(text: &str) -> String {
+    let s: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('>'))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    s.chars().take(160).collect()
+}
+
+pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
+    let text = if m.body_text.is_empty() { html_to_text(&m.body_html) } else { m.body_text.clone() };
+    let size = (m.body_html.len() + text.len() + m.attachments.iter().map(|a| a.2.len()).sum::<usize>()) as i64
+        + m.raw.as_ref().map(|r| r.len() as i64).unwrap_or(0) / 2;
+    let message_id = if m.message_id.is_empty() {
+        format!("<{}.{}@postwell.local>", now_ms(), rand::random::<u32>())
+    } else {
+        m.message_id.clone()
+    };
+    // threading: join the thread of the message this one replies to, else of any referenced message
+    let mut thread_id: i64 = 0;
+    let mut candidates: Vec<String> = Vec::new();
+    if !m.in_reply_to.is_empty() {
+        candidates.push(m.in_reply_to.clone());
+    }
+    candidates.extend(m.refs.split_whitespace().rev().map(|s| s.to_string()));
+    for c in candidates {
+        if let Some(t) = conn
+            .query_row(
+                "SELECT thread_id FROM messages WHERE message_id=?1 AND account_id=?2 LIMIT 1",
+                params![c, m.account_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(err)?
+        {
+            thread_id = t;
+            break;
+        }
+    }
+    conn.execute(
+        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)",
+        params![
+            m.folder_id, m.account_id, message_id, m.in_reply_to, m.refs, thread_id, m.from_name, m.from_addr, m.to, m.cc, m.bcc,
+            m.reply_to, m.subject, m.date, now_ms(), m.body_html, text, snippet_of(&text), m.read as i64, m.starred as i64,
+            (!m.attachments.is_empty()) as i64, size.max(200), m.priority, m.tags.join(","), m.remote_uid, m.raw, m.compose_meta
+        ],
+    )
+    .map_err(err)?;
+    let id = conn.last_insert_rowid();
+    if thread_id == 0 {
+        conn.execute("UPDATE messages SET thread_id=?1 WHERE id=?1", [id]).map_err(err)?;
+        // adopt earlier-arrived replies that point at this message
+        conn.execute(
+            "UPDATE messages SET thread_id=?1 WHERE account_id=?2 AND in_reply_to=?3 AND id<>?1",
+            params![id, m.account_id, message_id],
+        )
+        .map_err(err)?;
+    }
+    for (name, mime, data) in &m.attachments {
+        conn.execute(
+            "INSERT INTO attachments(message_id,filename,mime,size,data) VALUES(?1,?2,?3,?4,?5)",
+            params![id, name, mime, data.len() as i64, data],
+        )
+        .map_err(err)?;
+    }
+    Ok(id)
+}
+
+pub fn headers_where(conn: &Connection, clause: &str, p: &[&dyn rusqlite::ToSql]) -> R<Vec<MsgHeader>> {
+    let mut st = conn
+        .prepare(&format!("SELECT {HEADER_COLS} FROM messages WHERE {clause}"))
+        .map_err(err)?;
+    let rows = st.query_map(p, header_from_row).map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+pub fn full_message(conn: &Connection, id: i64) -> R<FullMessage> {
+    let header = conn
+        .query_row(&format!("SELECT {HEADER_COLS} FROM messages WHERE id=?1"), [id], header_from_row)
+        .map_err(err)?;
+    let (bcc, reply_to, refs, body_html, body_text, compose_meta) = conn
+        .query_row(
+            "SELECT bcc_addrs,reply_to,refs,body_html,body_text,compose_meta FROM messages WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .map_err(err)?;
+    let mut st = conn
+        .prepare("SELECT id,filename,mime,size FROM attachments WHERE message_id=?1 ORDER BY id")
+        .map_err(err)?;
+    let attachments = st
+        .query_map([id], |r| Ok(AttachmentInfo { id: r.get(0)?, filename: r.get(1)?, mime: r.get(2)?, size: r.get(3)? }))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(FullMessage { header, bcc, reply_to, refs, body_html, body_text, attachments, compose_meta })
+}
+
+// ---------------------------------------------------------------- records & settings
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Record {
+    pub id: i64,
+    pub kind: String,
+    pub parent_id: i64,
+    pub data: Value,
+}
+
+pub fn records(conn: &Connection, kind: &str) -> R<Vec<Record>> {
+    let mut st = conn
+        .prepare("SELECT id,kind,parent_id,data FROM records WHERE kind=?1 ORDER BY id")
+        .map_err(err)?;
+    let rows = st
+        .query_map([kind], |r| {
+            let data: String = r.get(3)?;
+            Ok(Record {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                parent_id: r.get(2)?,
+                data: serde_json::from_str(&data).unwrap_or(Value::Null),
+            })
+        })
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+pub fn save_record(conn: &Connection, rec: &Record) -> R<i64> {
+    let data = serde_json::to_string(&rec.data).map_err(err)?;
+    if rec.id > 0 {
+        conn.execute(
+            "UPDATE records SET parent_id=?2, data=?3 WHERE id=?1",
+            params![rec.id, rec.parent_id, data],
+        )
+        .map_err(err)?;
+        Ok(rec.id)
+    } else {
+        conn.execute(
+            "INSERT INTO records(kind,parent_id,data) VALUES(?1,?2,?3)",
+            params![rec.kind, rec.parent_id, data],
+        )
+        .map_err(err)?;
+        Ok(conn.last_insert_rowid())
+    }
+}
+
+pub fn get_setting(conn: &Connection, key: &str) -> Option<Value> {
+    conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get::<_, String>(0))
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+pub fn set_setting(conn: &Connection, key: &str, value: &Value) -> R<()> {
+    conn.execute(
+        "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![key, serde_json::to_string(value).map_err(err)?],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+pub fn setting_bool(conn: &Connection, key: &str, default: bool) -> bool {
+    get_setting(conn, key).and_then(|v| v.as_bool()).unwrap_or(default)
+}

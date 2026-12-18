@@ -1,0 +1,24 @@
+# Postwell — credits
+
+Postwell is made by MrBlizo. The name, icon, artwork, sample mail, contacts and
+calendar data are original to Postwell.
+
+## Open-source parts
+
+| Part | Used for | Licence |
+|---|---|---|
+| Tauri 2 (tauri, wry, tao) | Desktop window and bridge between Rust and the UI | MIT / Apache-2.0 |
+| webview2-com, windows-rs | Window screenshots on Windows | MIT / Apache-2.0 |
+| React, React DOM | User interface | MIT |
+| Vite, TypeScript | Building the user interface | MIT / Apache-2.0 |
+| Lucide icons (lucide-react) | Toolbar and menu icons | ISC |
+| rusqlite + SQLite | Local mail store | MIT / public domain |
+| imap | IMAP mail retrieval | MIT / Apache-2.0 |
+| lettre | Sending mail over SMTP | MIT |
+| mail-parser | Reading messages | Apache-2.0 / MIT |
+| native-tls | Secure connections | MIT / Apache-2.0 |
+| ureq | Server settings lookup and sign-in | MIT / Apache-2.0 |
+| serde, serde_json, chrono, base64, png, rand, sha2 | Data handling | MIT / Apache-2.0 |
+
+No fonts, sounds or pictures were taken from other products. The interface uses
+the system font (Segoe UI on Windows).

@@ -1,0 +1,44 @@
+# Publishes a GitHub release when a tag like v0.1.0 is pushed. The release holds
+# the Windows installer, its signature and latest.json, which Postwell's
+# built-in updater reads from .../releases/latest/download/latest.json.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   TAURI_SIGNING_PRIVATE_KEY           the contents of postwell.key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the password chosen when making it
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $v = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match version $v in tauri.conf.json. Bump the version in tauri.conf.json, Cargo.toml and package.json, then tag v<version>." }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Postwell ${{ github.ref_name }}
+          releaseBody: Download the Postwell setup file below. If Postwell is already installed, it updates itself.
+          releaseDraft: false
+          prerelease: false

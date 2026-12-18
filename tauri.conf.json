@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Postwell",
+  "version": "0.1.0",
+  "identifier": "com.mrblizo.postwell",
+  "build": {
+    "frontendDist": "dist",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "MrBlizo",
+    "copyright": "Copyright 2026 MrBlizo",
+    "category": "Productivity",
+    "shortDescription": "Postwell mail, contacts, calendar and tasks",
+    "longDescription": "Postwell is a desktop mail client with contacts, calendar and tasks.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3NTdERTZFMDYyOTE0OTgKUldTWUZDa0didDVYNTllY052N01sQjdFeFhoMUgxeXJPU2ZEMGpnNmVGZXN3cVdhc0NjSk5yTlMK",
+      "endpoints": [
+        "https://github.com/MrBlizo/postwell/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

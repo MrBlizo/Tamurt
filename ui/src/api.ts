@@ -1,0 +1,93 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Account {
+  id: number; name: string; email: string; fullName: string; kind: "demo" | "local" | "imap" | "pop3";
+  inHost: string; inPort: number; inSecurity: string; outHost: string; outPort: number; outSecurity: string;
+  username: string; outUsername: string; hasPassword: boolean; auth: string; oauthProvider: string; oauthSignedIn: boolean;
+  checkOnStart: boolean; checkEvery: number; leaveOnServer: boolean; junkEnabled: boolean; junkMove: boolean; junkMarkRead: boolean; sortOrder: number;
+}
+export interface Folder {
+  id: number; accountId: number; parentId: number | null; name: string; role: string; remotePath: string;
+  favorite: boolean; sortOrder: number; unread: number; total: number; size: number;
+}
+export interface MsgHeader {
+  id: number; folderId: number; accountId: number; messageId: string; inReplyTo: string; threadId: number;
+  fromName: string; fromAddr: string; to: string; cc: string; subject: string; date: number; received: number; snippet: string;
+  read: boolean; starred: boolean; replied: boolean; forwarded: boolean; junk: boolean; junkScore: number;
+  hasAttachments: boolean; size: number; priority: number; tags: string[];
+}
+export interface AttachmentInfo { id: number; filename: string; mime: string; size: number }
+export interface FullMessage extends MsgHeader {
+  bcc: string; replyTo: string; refs: string; bodyHtml: string; bodyText: string; attachments: AttachmentInfo[]; composeMeta: string;
+}
+export interface Rec<T = any> { id: number; kind: string; parentId: number; data: T }
+export interface Tag { key: string; name: string; color: string; order?: number }
+export interface Identity { name: string; email: string; replyTo: string; organization: string; signature: string; signatureHtml: boolean; isDefault: boolean; composeHtml: boolean }
+export interface Boot {
+  accounts: Account[]; folders: Folder[]; tags: Rec<Tag>[]; identities: Rec<Identity>[];
+  settings: Record<string, any>; screenshot: boolean; version: string; dataDir: string; openOnStart?: string | null;
+}
+export interface ComposeAttachment { existingId?: number | null; filename: string; mime: string; dataB64?: string | null; size?: number }
+export interface Compose {
+  draftId?: number | null; accountId: number; fromName: string; fromAddr: string; to: string[]; cc: string[]; bcc: string[];
+  replyTo: string; subject: string; bodyHtml: string; bodyText: string; isHtml: boolean; attachments: ComposeAttachment[];
+  inReplyTo: string; references: string; priority: number; receipt: boolean; replyOfId?: number | null; forwardOfId?: number | null;
+}
+export interface ServerCfg { protocol: string; host: string; port: number; security: string; username: string; auth: string }
+export interface DetectResult { source: string; incoming: ServerCfg[]; outgoing: ServerCfg | null; oauthProvider: string; log: string[] }
+export interface NewMailItem { id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean }
+
+export const api = {
+  ready: () => invoke("frontend_ready"),
+  bootstrap: () => invoke<Boot>("bootstrap"),
+  folders: () => invoke<Folder[]>("list_folders"),
+  accounts: () => invoke<Account[]>("list_accounts"),
+  messages: (folderIds: number[]) => invoke<MsgHeader[]>("list_messages", { folderIds }),
+  message: (id: number) => invoke<FullMessage>("get_message", { id }),
+  attachment: (id: number) => invoke<{ filename: string; mime: string; dataB64: string }>("get_attachment", { id }),
+  saveAttachment: (id: number, open: boolean) => invoke<string>("save_attachment", { id, open }),
+  raw: (id: number) => invoke<string>("get_raw", { id }),
+  setFlag: (ids: number[], flag: "read" | "starred", value: boolean) => invoke("set_flag", { ids, flag, value }),
+  setPriority: (ids: number[], priority: number) => invoke("set_priority", { ids, priority }),
+  markFolderRead: (folderIds: number[]) => invoke("mark_folder_read", { folderIds }),
+  setTags: (ids: number[], tag: string | null, mode: "add" | "remove" | "toggle" | "clear") => invoke("set_tags", { ids, tag, mode }),
+  move: (ids: number[], folderId: number, copy = false) => invoke<number[]>("move_messages", { ids, folderId, copy }),
+  del: (ids: number[], permanent = false) => invoke("delete_messages", { ids, permanent }),
+  archive: (ids: number[]) => invoke("archive_messages", { ids }),
+  markJunk: (ids: number[], junk: boolean, moveIt = true) => invoke("mark_junk", { ids, junk, moveIt }),
+  runJunk: (folderId: number) => invoke<number>("run_junk_controls", { folderId }),
+  resetJunk: () => invoke("reset_junk_training"),
+  emptyFolder: (folderId: number) => invoke("empty_folder", { folderId }),
+  compact: () => invoke("compact_folders"),
+  createFolder: (accountId: number, parentId: number | null, name: string) => invoke<number>("create_folder", { accountId, parentId, name }),
+  renameFolder: (id: number, name: string) => invoke("rename_folder", { id, name }),
+  moveFolder: (id: number, parentId: number | null) => invoke("move_folder", { id, parentId }),
+  deleteFolder: (id: number) => invoke("delete_folder", { id }),
+  favoriteFolder: (id: number, favorite: boolean) => invoke("set_folder_favorite", { id, favorite }),
+  runFilters: (folderId: number, filterId: number | null) => invoke<number>("run_filters", { folderId, filterId }),
+  search: (q: { text: string; fields?: string[]; folderIds?: number[]; limit?: number }) => invoke<MsgHeader[]>("search_messages", { q }),
+  records: <T = any>(kind: string) => invoke<Rec<T>[]>("list_records", { kind }),
+  saveRecord: (rec: Rec) => invoke<number>("save_record", { rec }),
+  deleteRecord: (id: number) => invoke("delete_record", { id }),
+  setSetting: (key: string, value: any) => invoke("set_setting", { key, value }),
+  importEml: (folderId: number, dataB64: string) => invoke<number>("import_eml", { folderId, dataB64 }),
+  writeTextFile: (name: string, content: string) => invoke<string>("write_text_file", { name, content }),
+  openExternal: (url: string) => invoke("open_external", { url }),
+  saveDraft: (m: Compose) => invoke<number>("save_draft", { m }),
+  saveTemplate: (m: Compose) => invoke<number>("save_template", { m }),
+  send: (m: Compose, later: boolean) => invoke<{ sentId: number; queued: boolean; deliveredLocally: number; note: string }>("send_message", { m, later }),
+  sendOutbox: () => invoke<{ sent: number; errors: string[] }>("send_outbox"),
+  getNewMail: (accountId: number | null) => invoke<{ newMail: NewMailItem[]; errors: string[]; checked: number[] }>("get_new_mail", { accountId }),
+  saveAccount: (a: any) => invoke<number>("save_account", { a }),
+  deleteAccount: (id: number) => invoke("delete_account", { id }),
+  reorderAccounts: (ids: number[]) => invoke("reorder_accounts", { ids }),
+  autodetect: (email: string) => invoke<DetectResult>("autodetect", { email }),
+  testAccount: (a: any) => invoke<string[]>("test_account", { a }),
+  oauthSignIn: (accountId: number, provider: string, email: string) => invoke<string>("oauth_sign_in", { accountId, provider, email }),
+};
+
+export function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e && typeof e === "object" && "message" in e) return String((e as any).message);
+  return String(e);
+}

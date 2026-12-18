@@ -1,0 +1,501 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info,
+} from "lucide-react";
+import { api, errText, MsgHeader } from "./api";
+import { DEFAULTS, Tab, useApp } from "./store";
+import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
+import { MailTab } from "./components/mail/MailTab";
+import { ComposeHost } from "./components/Compose";
+import { AccountWizard } from "./components/AccountWizard";
+import { AccountSettingsTab, FiltersDialog, FilterEditor } from "./components/AccountTools";
+import { AddressBookTab } from "./components/AddressBook";
+import { CalendarTab, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
+import { SettingsTab, About } from "./components/Settings";
+import { AdvancedSearchDialog, FolderPropsDialog, MessageTab, SearchTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
+import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
+import { Logo } from "./components/Logo";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { checkForUpdate } from "./updater";
+import { current, useMailActions } from "./mailActions";
+import { pickFile, fileToB64 } from "./util";
+
+const TAB_ICON: Record<string, React.ReactNode> = {
+  mail: <Mail size={15} />, message: <MessageSquare size={15} />, search: <Search size={15} />, addressbook: <BookUser size={15} />,
+  calendar: <CalendarDays size={15} />, tasks: <ListTodo size={15} />, settings: <Gear size={15} />, accountSettings: <UserCog size={15} />, source: <FileCode size={15} />,
+};
+
+function useSpaces() {
+  const app = useApp();
+  return (kind: string) => {
+    const titles: Record<string, string> = { mail: "Mail", addressbook: "Address Book", calendar: "Calendar", tasks: "Tasks", settings: "Settings" };
+    if (kind === "mail") app.selectTab("mail");
+    else app.openTab({ id: kind, kind: kind as any, title: titles[kind] });
+  };
+}
+
+function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement> }) {
+  const app = useApp();
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [people, setPeople] = useState<{ name: string; email: string }[]>([]);
+  const [msgs, setMsgs] = useState<MsgHeader[]>([]);
+  useEffect(() => {
+    if (!q.trim()) { setPeople([]); setMsgs([]); return; }
+    const t = setTimeout(() => {
+      api.records("contact").then((c) => setPeople(c.filter((x) => `${x.data.displayName} ${x.data.email}`.toLowerCase().includes(q.toLowerCase())).slice(0, 4).map((x) => ({ name: x.data.displayName, email: x.data.email }))));
+      api.search({ text: q, fields: ["subject", "from"], limit: 5 }).then(setMsgs);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [q]);
+  const go = (text: string) => { if (!text.trim()) return; app.openTab({ kind: "search", title: `Search: ${text}`, params: { text } }); setOpen(false); setQ(""); inputRef.current?.blur(); };
+  return (
+    <div className="global-search">
+      <Search size={14} />
+      <input ref={inputRef} value={q} placeholder="Search... (Ctrl+K)" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => { if (e.key === "Enter") go(q); if (e.key === "Escape") { setQ(""); inputRef.current?.blur(); } }} />
+      {q && <button className="icon-btn tiny" onClick={() => setQ("")}><X size={12} /></button>}
+      {open && q.trim() && (
+        <div className="gs-drop">
+          <div className="gs-item strong" onMouseDown={() => go(q)}><Search size={13} /> Search messages for "{q}"</div>
+          {people.length > 0 && <div className="gs-label">People</div>}
+          {people.map((p) => <div key={p.email} className="gs-item" onMouseDown={() => go(p.email)}><BookUser size={13} /> {p.name} <span className="muted small">{p.email}</span></div>)}
+          {msgs.length > 0 && <div className="gs-label">Messages</div>}
+          {msgs.map((m) => <div key={m.id} className="gs-item" onMouseDown={() => { app.openTab({ kind: "message", title: m.subject, params: { id: m.id } }); setQ(""); }}><Mail size={13} /> <span className="ellipsis">{m.subject}</span> <span className="muted small">{m.fromName}</span></div>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DialogHost() {
+  const app = useApp();
+  const d = app.dialog;
+  if (!d) return null;
+  const close = app.closeDialog;
+  const p = d.props || {};
+  switch (d.kind) {
+    case "accountWizard": return <AccountWizard onClose={close} />;
+    case "filters": return <FiltersDialog accountId={p.accountId} onClose={close} />;
+    case "filterEdit": return <FilterEditor accountId={p.accountId} filter={p.filter} onClose={close} />;
+    case "event": return <EventDialog event={p.event} onClose={close} />;
+    case "task": return <TaskDialog task={p.task} onClose={close} />;
+    case "prompt": return <PromptDialog {...p} onClose={close} />;
+    case "confirm": return <ConfirmDialog {...p} onClose={close} />;
+    case "folderProps": return <FolderPropsDialog folder={p.folder} onClose={close} />;
+    case "shortcuts": return <ShortcutsDialog onClose={close} />;
+    case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;
+    case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
+    case "about": return <Dialog title="About Postwell" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
+    default: return null;
+  }
+}
+
+function Toasts() {
+  const app = useApp();
+  return (
+    <div className="toasts">
+      {app.toasts.map((t) => (
+        <div key={t.id} className={"toast " + (t.kind || "info")}>
+          {t.kind === "error" ? <AlertCircle size={16} /> : t.kind === "ok" ? <CheckCircle2 size={16} /> : <Info size={16} />}
+          <span>{t.text}</span>
+          {t.action && <button className="link-btn" onClick={t.action.run}>{t.action.label}</button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MailAlerts() {
+  const app = useApp();
+  const preview = app.setting<boolean>("notify.showPreview");
+  return (
+    <div className="mail-alerts">
+      {app.alerts.map((a) => (
+        <div key={a.id} className="mail-alert" role="alert">
+          <div className="ma-head"><Logo size={18} /> <b>{a.items.length} new message{a.items.length > 1 ? "s" : ""}</b><button className="icon-btn tiny" onClick={() => app.dismissAlert(a.id)}><X size={12} /></button></div>
+          {preview && a.items.slice(0, 3).map((m) => (
+            <div key={m.id} className="ma-item" onClick={() => { app.focusMessage(m.folderId, m.id); app.dismissAlert(a.id); }}>
+              <div className="ma-from">{m.from}</div>
+              <div className="ma-subject ellipsis">{m.subject}</div>
+              <div className="ma-snippet ellipsis muted">{m.snippet}</div>
+            </div>
+          ))}
+          {a.items.length > 3 && <div className="muted small">and {a.items.length - 3} more</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
+  switch (tab.kind) {
+    case "mail": return <MailTab tabId={tab.id} active={active} params={tab.params} />;
+    case "message": return <MessageTab params={tab.params} tabId={tab.id} />;
+    case "search": return <SearchTab params={tab.params} tabId={tab.id} />;
+    case "addressbook": return <AddressBookTab />;
+    case "calendar": return <CalendarTab />;
+    case "tasks": return <TasksTab />;
+    case "settings": return <SettingsTab params={tab.params} />;
+    case "accountSettings": return <AccountSettingsTab params={tab.params} />;
+    case "source": return <SourceTab params={tab.params} />;
+  }
+}
+
+export default function App() {
+  const app = useApp();
+  const actions = useMailActions();
+  const openSpace = useSpaces();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [altMenu, setAltMenu] = useState(false);
+  const theme = app.setting<string>("app.theme");
+  const resolvedTheme = theme === "system" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
+  const offline = app.setting<boolean>("app.offline");
+  const space = app.space();
+
+  // `--open <screen>` start option
+  const opened = useRef(false);
+  useEffect(() => {
+    const what = app.boot?.openOnStart;
+    if (!what || opened.current || !app.accounts.length) return;
+    opened.current = true;
+    const [kind, arg] = what.split(":");
+    if (["addressbook", "calendar", "tasks", "settings"].includes(kind)) openSpace(kind);
+    else if (kind === "accountSettings") app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" });
+    else if (kind === "compose") actions.newMessage(undefined, arg ? [arg] : []);
+    else if (kind === "reply") { const id = Number(arg); if (id) actions.reply(id, "all"); }
+    else if (kind === "wizard") app.openDialog("accountWizard");
+    else if (kind === "filters") app.openDialog("filters");
+    else if (kind === "shortcuts") app.openDialog("shortcuts");
+    else if (kind === "search") app.openTab({ kind: "search", title: `Search: ${arg || ""}`, params: { text: arg || "" } });
+    else if (kind === "today") app.setSetting("view.todayPane", true);
+    else if (kind === "message" && arg) app.openTab({ kind: "message", title: "Message", params: { id: Number(arg) } });
+  }, [app.boot, app.accounts]);
+
+  // first run with no mail account yet: start at the account setup
+  const welcomed = useRef(false);
+  useEffect(() => {
+    if (welcomed.current || !app.boot || app.boot.openOnStart || !app.accounts.length) return;
+    welcomed.current = true;
+    if (!app.accounts.some((a) => a.kind !== "local")) app.openDialog("accountWizard");
+  }, [app.boot, app.accounts]);
+
+  // updates from GitHub releases: shortly after start, then every 6 hours
+  const autoUpdate = app.setting<boolean>("app.autoUpdate");
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot || !autoUpdate) return;
+    const first = setTimeout(() => checkForUpdate(), 8_000);
+    const every = setInterval(() => checkForUpdate(), 6 * 60 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(every); };
+  }, [app.boot, autoUpdate]);
+
+  // screenshot: tell the backend after the first data has been drawn for ~120 frames
+  useEffect(() => {
+    if (!app.boot) return;
+    let frames = 0;
+    let raf = 0;
+    const tick = () => {
+      frames++;
+      if (frames >= 120) { api.ready().catch(() => {}); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    const t = setTimeout(() => { raf = requestAnimationFrame(tick); }, 300);
+    return () => { clearTimeout(t); cancelAnimationFrame(raf); };
+  }, [app.boot]);
+
+  const importEml = async () => {
+    const files = await pickFile(".eml,message/rfc822", true);
+    const folderId = current.folderIds[0] || app.folders.find((f) => f.role === "inbox")?.id;
+    if (!folderId) return;
+    for (const f of files) {
+      try { await api.importEml(folderId, await fileToB64(f)); } catch (e) { app.toast(errText(e), "error"); }
+    }
+    if (files.length) { app.toast(`Imported ${files.length} message(s) into ${app.folderName(folderId)}`, "ok"); app.invalidate(); }
+  };
+
+  const sendUnsent = async () => {
+    try { const r = await api.sendOutbox(); r.errors.forEach((e) => app.toast(e, "error")); app.toast(r.sent ? `${r.sent} message(s) sent` : "No unsent messages", r.sent ? "ok" : "info"); app.invalidate(); }
+    catch (e) { app.toast(errText(e), "error"); }
+  };
+
+  const sel = () => current.headers;
+  const one = () => (current.headers.length === 1 ? current.headers[0] : null);
+
+  const menus: [string, () => MenuItem[]][] = [
+    ["File", () => [
+      { label: "New", submenu: [
+        { label: "Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
+        { label: "Event", shortcut: "Ctrl+I", onClick: () => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }) },
+        { label: "Task", shortcut: "Ctrl+D", onClick: () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }) },
+        { label: "Address Book Contact", onClick: () => openSpace("addressbook") },
+        { separator: true },
+        { label: "Existing Mail Account...", onClick: () => app.openDialog("accountWizard") },
+        { label: "Folder...", onClick: () => { const acc = current.headers[0]?.accountId ?? app.accounts[0]?.id; app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { await api.createFolder(acc, null, n); app.invalidate(); } }); } },
+      ] },
+      { label: "Open Saved Message...", onClick: importEml },
+      { separator: true },
+      { label: "Get New Messages", submenu: [
+        { label: "All Accounts", shortcut: "Shift+F5", onClick: () => app.getNewMail(null) },
+        { separator: true },
+        ...app.accounts.filter((a) => a.kind !== "local").map((a) => ({ label: a.name, onClick: () => app.getNewMail(a.id) })),
+      ] },
+      { label: "Send Unsent Messages", onClick: sendUnsent },
+      { separator: true },
+      { label: "Save As...", disabled: !one(), shortcut: "Ctrl+S", onClick: () => one() && actions.saveAs(one()!) },
+      { label: "Print...", disabled: !one(), shortcut: "Ctrl+P", onClick: () => one() && actions.print(one()!) },
+      { separator: true },
+      { label: "Offline", submenu: [{ label: "Work Offline", checked: offline, shortcut: "Ctrl+Shift+O", onClick: () => app.setSetting("app.offline", !offline) }] },
+    ]],
+    ["Edit", () => [
+      { label: "Undo", shortcut: "Ctrl+Z", onClick: () => app.undo() },
+      { separator: true },
+      { label: "Cut", shortcut: "Ctrl+X", onClick: () => document.execCommand("cut") },
+      { label: "Copy", shortcut: "Ctrl+C", onClick: () => document.execCommand("copy") },
+      { label: "Paste", shortcut: "Ctrl+V", onClick: () => document.execCommand("paste") },
+      { label: "Delete", shortcut: "Del", disabled: !sel().length, onClick: () => actions.del(sel()) },
+      { separator: true },
+      { label: "Find", submenu: [
+        { label: "Find in This Message...", shortcut: "Ctrl+F", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true })) },
+        { label: "Search Messages...", shortcut: "Ctrl+Shift+F", onClick: () => app.openDialog("advancedSearch") },
+        { label: "Quick Filter", shortcut: "Ctrl+Shift+K", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "K", ctrlKey: true, shiftKey: true })) },
+      ] },
+      { separator: true },
+      { label: "Settings", onClick: () => openSpace("settings") },
+      { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
+    ]],
+    ["View", () => [
+      { label: "Toolbars", submenu: [
+        { label: "Menu Bar", checked: app.setting("view.menuBar"), onClick: () => app.setSetting("view.menuBar", !app.setting("view.menuBar")) },
+        { label: "Spaces Toolbar", checked: app.setting("view.spaces"), onClick: () => app.setSetting("view.spaces", !app.setting("view.spaces")) },
+        { label: "Status Bar", checked: app.setting("view.statusBar"), onClick: () => app.setSetting("view.statusBar", !app.setting("view.statusBar")) },
+      ] },
+      { label: "Layout", submenu: [
+        ...[["classic", "Classic View"], ["wide", "Wide View"], ["vertical", "Vertical View"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.layout") === k, onClick: () => app.setSetting("view.layout", k) })),
+        { separator: true },
+        { label: "Folder Pane", checked: app.setting("view.folderPane"), onClick: () => app.setSetting("view.folderPane", !app.setting("view.folderPane")) },
+        { label: "Message Pane", shortcut: "F8", checked: app.setting("view.messagePane"), onClick: () => app.setSetting("view.messagePane", !app.setting("view.messagePane")) },
+        { label: "Today Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
+      ] },
+      { label: "Folders", submenu: [["all", "All Folders"], ["unified", "Unified Folders"], ["unread", "Unread Folders"], ["favorite", "Favorite Folders"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.folderMode") === k, onClick: () => app.setSetting("view.folderMode", k) })) },
+      { label: "Sort by", submenu: [["date", "Date"], ["received", "Received"], ["subject", "Subject"], ["from", "From"], ["size", "Size"], ["starred", "Star"], ["unread", "Read status"], ["tags", "Tags"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.sortKey") === k, onClick: () => app.setSetting("view.sortKey", k) })) },
+      { label: "Threads", submenu: [
+        { label: "Threaded", radio: true, checked: app.setting("view.threaded"), onClick: () => app.setSetting("view.threaded", true) },
+        { label: "Unthreaded", radio: true, checked: !app.setting("view.threaded"), onClick: () => app.setSetting("view.threaded", false) },
+      ] },
+      { label: "Message List", submenu: [
+        { label: "Table View", radio: true, checked: app.setting("view.listMode") === "table", onClick: () => app.setSetting("view.listMode", "table") },
+        { label: "Cards View", radio: true, checked: app.setting("view.listMode") === "cards", onClick: () => app.setSetting("view.listMode", "cards") },
+      ] },
+      { label: "Headers", submenu: [["normal", "Normal"], ["all", "All"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.headers") === k, onClick: () => app.setSetting("view.headers", k) })) },
+      { label: "Message Body As", submenu: [["html", "Original HTML"], ["simple", "Simple HTML"], ["plain", "Plain Text"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.bodyAs") === k, onClick: () => app.setSetting("view.bodyAs", k) })) },
+      { label: "Zoom", submenu: [
+        { label: "Zoom In", shortcut: "Ctrl++", onClick: () => app.setSetting("view.zoom", Math.min(200, app.setting<number>("view.zoom") + 10)) },
+        { label: "Zoom Out", shortcut: "Ctrl+-", onClick: () => app.setSetting("view.zoom", Math.max(60, app.setting<number>("view.zoom") - 10)) },
+        { label: "Reset", shortcut: "Ctrl+0", onClick: () => app.setSetting("view.zoom", 100) },
+      ] },
+      { label: "Theme", submenu: [["light", "Light"], ["dark", "Dark"], ["system", "System"]].map(([k, l]) => ({ label: l, radio: true, checked: theme === k, onClick: () => app.setSetting("app.theme", k) })) },
+      { separator: true },
+      { label: "Message Source", shortcut: "Ctrl+U", disabled: !one(), onClick: () => one() && actions.viewSource(one()!) },
+    ]],
+    ["Go", () => [
+      { label: "Mail", shortcut: "Ctrl+1", onClick: () => openSpace("mail") },
+      { label: "Address Book", shortcut: "Ctrl+2", onClick: () => openSpace("addressbook") },
+      { label: "Calendar", shortcut: "Ctrl+3", onClick: () => openSpace("calendar") },
+      { label: "Tasks", shortcut: "Ctrl+4", onClick: () => openSpace("tasks") },
+      { label: "Settings", shortcut: "Ctrl+5", onClick: () => openSpace("settings") },
+      { separator: true },
+      { label: "Next Message", shortcut: "F", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "f" })) },
+      { label: "Next Unread Message", shortcut: "N", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" })) },
+      { label: "Previous Message", shortcut: "B", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b" })) },
+      { label: "Previous Unread Message", shortcut: "P", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "p" })) },
+    ]],
+    ["Message", () => [
+      { label: "New Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
+      { label: "Reply", shortcut: "Ctrl+R", disabled: !one(), onClick: () => one() && actions.reply(one()!.id) },
+      { label: "Reply to All", shortcut: "Ctrl+Shift+R", disabled: !one(), onClick: () => one() && actions.reply(one()!.id, "all") },
+      { label: "Forward", shortcut: "Ctrl+L", disabled: !one(), onClick: () => one() && actions.forward(one()!.id) },
+      { label: "Forward As", disabled: !one(), submenu: [{ label: "Inline", onClick: () => one() && actions.forward(one()!.id, "inline") }, { label: "Attachment", onClick: () => one() && actions.forward(one()!.id, "attachment") }] },
+      { label: "Edit As New Message", shortcut: "Ctrl+E", disabled: !one(), onClick: () => one() && actions.editAsNew(one()!.id) },
+      { separator: true },
+      { label: "Open Message in New Tab", disabled: !one(), onClick: () => one() && actions.openInTab(one()!) },
+      { separator: true },
+      { label: "Tag", disabled: !sel().length, submenu: () => [{ label: "Remove All Tags", onClick: () => actions.tag(sel(), null, "clear") }, { separator: true }, ...app.tags.map((t, i) => ({ label: t.name, color: t.color, shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(sel(), t.key) }))] },
+      { label: "Mark", disabled: !sel().length, submenu: [
+        { label: "As Read", onClick: () => actions.read(sel(), true) }, { label: "As Unread", onClick: () => actions.read(sel(), false) },
+        { label: "As Starred", onClick: () => actions.star(sel(), true) }, { label: "As Junk", onClick: () => actions.junk(sel(), true) }, { label: "As Not Junk", onClick: () => actions.junk(sel(), false) },
+      ] },
+      { label: "Archive", shortcut: "A", disabled: !sel().length, onClick: () => actions.archive(sel()) },
+      { label: "Delete Message", shortcut: "Del", disabled: !sel().length, onClick: () => actions.del(sel()) },
+      { separator: true },
+      { label: "Create Filter From Message...", disabled: !one(), onClick: () => one() && actions.createFilterFrom(one()!) },
+    ]],
+    ["Events and Tasks", () => [
+      { label: "New Event...", shortcut: "Ctrl+I", onClick: () => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }) },
+      { label: "New Task...", shortcut: "Ctrl+D", onClick: () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }) },
+      { separator: true },
+      { label: "Calendar", shortcut: "Ctrl+Shift+C", onClick: () => openSpace("calendar") },
+      { label: "Tasks", shortcut: "Ctrl+Shift+D", onClick: () => openSpace("tasks") },
+      { label: "Today Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
+    ]],
+    ["Tools", () => [
+      { label: "Address Book", shortcut: "Ctrl+Shift+B", onClick: () => openSpace("addressbook") },
+      { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: sel()[0]?.accountId }) },
+      { label: "Run Filters on Folder", disabled: !current.folderIds.length, onClick: async () => { let n = 0; for (const f of current.folderIds) n += await api.runFilters(f, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } },
+      { label: "Run Junk Mail Controls on Folder", disabled: !current.folderIds.length, onClick: async () => { let n = 0; for (const f of current.folderIds) n += await api.runJunk(f); app.toast(`${n} junk message(s) found`); app.invalidate(); } },
+      { label: "Delete Mail Marked as Junk in Folder", disabled: !current.folderIds.length, onClick: async () => {
+        const list = (await api.messages(current.folderIds)).filter((m) => m.junk);
+        if (list.length) { await api.del(list.map((m) => m.id)); app.invalidate(); }
+        app.toast(`${list.length} junk message(s) deleted`);
+      } },
+      { separator: true },
+      { label: "Import Messages (.eml)...", onClick: importEml },
+      { separator: true },
+      { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
+      { label: "Settings", onClick: () => openSpace("settings") },
+    ]],
+    ["Help", () => [
+      { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
+      { label: "Troubleshooting Information", onClick: () => app.toast(`Postwell ${app.boot?.version} · data folder: ${app.boot?.dataDir}`) },
+      { separator: true },
+      { label: "About Postwell", onClick: () => app.openDialog("about") },
+    ]],
+  ];
+
+  // global shortcuts
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key;
+      if (key === "Alt" && !e.repeat) { e.preventDefault(); setAltMenu((m) => !m); return; }
+      if (document.querySelector(".modal-backdrop")) return;
+      const inCompose = !!document.querySelector(".compose-win:not(.minimized)");
+      const typing = !!(e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']");
+      const done = () => { e.preventDefault(); e.stopPropagation(); };
+      if (ctrl && !e.shiftKey && key.toLowerCase() === "n") { actions.newMessage(); done(); return; }
+      if (inCompose) return;
+      if (ctrl && key.toLowerCase() === "k" && !e.shiftKey) { searchRef.current?.focus(); done(); return; }
+      if (ctrl && key === "Tab") { const i = app.tabs.findIndex((t) => t.id === app.active); const n = app.tabs[(i + (e.shiftKey ? -1 : 1) + app.tabs.length) % app.tabs.length]; app.selectTab(n.id); done(); return; }
+      if (ctrl && key.toLowerCase() === "w") { app.closeTab(app.active); done(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "o") { app.setSetting("app.offline", !offline); done(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "b") { openSpace("addressbook"); done(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "c") { openSpace("calendar"); done(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "d") { openSpace("tasks"); done(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "f") { app.openDialog("advancedSearch"); done(); return; }
+      if (ctrl && !e.shiftKey && key.toLowerCase() === "i") { app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }); done(); return; }
+      if (ctrl && !e.shiftKey && key.toLowerCase() === "d") { app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }); done(); return; }
+      if (ctrl && /^[1-5]$/.test(key)) { openSpace(["mail", "addressbook", "calendar", "tasks", "settings"][Number(key) - 1]); done(); return; }
+      if (ctrl && (key === "=" || key === "+")) { app.setSetting("view.zoom", Math.min(200, app.setting<number>("view.zoom") + 10)); done(); return; }
+      if (ctrl && key === "-") { app.setSetting("view.zoom", Math.max(60, app.setting<number>("view.zoom") - 10)); done(); return; }
+      if (ctrl && key === "0") { app.setSetting("view.zoom", 100); done(); return; }
+      if (ctrl && key.toLowerCase() === "z" && !typing) { app.undo(); done(); return; }
+      if (key === "F5") { app.getNewMail(null); done(); return; }
+      if (key === "F1") { app.openDialog("shortcuts"); done(); return; }
+      if (key === "F9") { app.setSetting("view.todayPane", !app.setting("view.todayPane")); done(); return; }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+
+  const showMenuBar = app.setting<boolean>("view.menuBar") || altMenu;
+  const fontSize = app.setting<number>("app.fontSize");
+  const totals = app.folders.reduce((s, f) => ({ unread: s.unread + (f.role === "junk" || f.role === "trash" ? 0 : f.unread), total: s.total + f.total }), { unread: 0, total: 0 });
+
+  if (!app.boot) {
+    return <div className="splash"><Logo size={64} /><p>Postwell</p>{app.status && <p className="muted">{app.status}</p>}</div>;
+  }
+
+  const appMenu: MenuItem[] = [
+    { label: "New", submenu: [
+      { label: "Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
+      { label: "Event", onClick: () => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }) },
+      { label: "Task", onClick: () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }) },
+      { label: "Mail Account...", onClick: () => app.openDialog("accountWizard") },
+    ] },
+    { separator: true },
+    ...menus.map(([l, f]) => ({ label: l, submenu: f })),
+    { separator: true },
+    { label: "Settings", onClick: () => openSpace("settings") },
+    { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
+    { label: "Message Filters...", onClick: () => app.openDialog("filters") },
+    { separator: true },
+    { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
+    { label: "About Postwell", onClick: () => app.openDialog("about") },
+  ];
+
+  return (
+    <div className={`app theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }} onContextMenu={(e) => { if (!(e.target as HTMLElement).closest("input,textarea,[contenteditable]")) e.preventDefault(); }}>
+      {showMenuBar && (
+        <div className="menubar" onMouseLeave={() => undefined}>
+          {menus.map(([label, items]) => (
+            <button key={label} className="menubar-item" onClick={(e) => { menuAt(e.currentTarget, items()); if (!app.setting("view.menuBar")) setAltMenu(false); }}>{label}</button>
+          ))}
+        </div>
+      )}
+      <div className="tabbar">
+        <div className="brand" title="Postwell"><Logo size={22} /></div>
+        <div className="tabs" role="tablist">
+          {app.tabs.map((t) => (
+            <div key={t.id} role="tab" aria-selected={t.id === app.active} className={"tab" + (t.id === app.active ? " active" : "")} onClick={() => app.selectTab(t.id)}
+              onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); app.closeTab(t.id); } }}
+              onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
+                { label: "Close Tab", shortcut: "Ctrl+W", disabled: t.id === "mail", onClick: () => app.closeTab(t.id) },
+                { label: "Close Other Tabs", onClick: () => app.tabs.filter((x) => x.id !== t.id).forEach((x) => app.closeTab(x.id)) },
+              ]); }}
+              title={t.title}>
+              {TAB_ICON[t.kind]}
+              <span className="tab-title">{t.title}</span>
+              {t.id !== "mail" && <button className="tab-close" onClick={(e) => { e.stopPropagation(); app.closeTab(t.id); }}><X size={12} /></button>}
+            </div>
+          ))}
+        </div>
+        <GlobalSearch inputRef={searchRef} />
+        <button className="icon-btn app-menu-btn" title="Postwell menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={18} /></button>
+      </div>
+      <div className="main">
+        {app.setting("view.spaces") && (
+          <nav className="spaces">
+            {[["mail", "Mail", <Mail size={20} />], ["addressbook", "Address Book", <BookUser size={20} />], ["calendar", "Calendar", <CalendarDays size={20} />], ["tasks", "Tasks", <ListTodo size={20} />]].map(([k, l, ic]) => (
+              <button key={k as string} className={"space-btn" + (space === k || (k === "mail" && (space === "message" || space === "search" || space === "source")) ? " on" : "")} title={l as string} onClick={() => openSpace(k as string)}>
+                {ic}
+                {k === "mail" && totals.unread > 0 && <span className="space-badge">{totals.unread > 99 ? "99+" : totals.unread}</span>}
+              </button>
+            ))}
+            <div className="grow" />
+            <button className={"space-btn" + (space === "settings" || space === "accountSettings" ? " on" : "")} title="Settings" onClick={() => openSpace("settings")}><Gear size={20} /></button>
+          </nav>
+        )}
+        <div className="content">
+          {app.tabs.map((t) => (
+            <div key={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
+              <TabContent tab={t} active={t.id === app.active} />
+            </div>
+          ))}
+        </div>
+        {app.setting("view.todayPane") && <TodayPane />}
+      </div>
+      {app.setting("view.statusBar") && (
+        <div className="statusbar">
+          <button className={"status-btn" + (offline ? " off" : "")} title={offline ? "Working offline - click to go online" : "Online - click to work offline"} onClick={() => app.setSetting("app.offline", !offline)}>
+            {offline ? <WifiOff size={13} /> : <Wifi size={13} />}
+          </button>
+          {app.checking && <Loader2 size={13} className="spin" />}
+          <span className="status-text">{app.status || "Ready"}</span>
+          <div className="grow" />
+          <span className="muted">Unread: {totals.unread}</span>
+          <span className="muted">Total: {totals.total}</span>
+          <button className={"status-btn" + (app.setting("view.todayPane") ? " on" : "")} title="Today Pane (F9)" onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={13} /> Today Pane</button>
+        </div>
+      )}
+      <ComposeHost />
+      <DialogHost />
+      <ReminderWatcher />
+      <MailAlerts />
+      <Toasts />
+      <UpdateBanner />
+      <MenuHost />
+    </div>
+  );
+}
+
+export { DEFAULTS, Bell };

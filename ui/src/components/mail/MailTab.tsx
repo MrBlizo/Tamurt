@@ -1,0 +1,508 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Archive, ChevronDown, Download, Filter, Flame, Forward, Pencil, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, SlidersHorizontal, RefreshCw,
+} from "lucide-react";
+import { api, MsgHeader } from "../../api";
+import { useApp } from "../../store";
+import { current, useMailActions } from "../../mailActions";
+import { FolderPane, folderIdsForKey, folderKeyLabel } from "./FolderPane";
+import { buildRows, emptyQF, MessageList, QuickFilter, QuickFilterBar, Row } from "./MessageList";
+import { MessageView, MultiSummary } from "./MessageView";
+import { MenuItem, menuAt, showMenu } from "../Menu";
+
+export function folderMenuItems(app: ReturnType<typeof useApp>, pick: (id: number) => void): MenuItem[] {
+  return app.accounts.map((a) => ({
+    label: a.name,
+    submenu: () => {
+      const out: MenuItem[] = [];
+      const walk = (parent: number | null, depth: number) => {
+        app.folders.filter((f) => f.accountId === a.id && (f.parentId ?? null) === parent).forEach((f) => {
+          out.push({ label: `${"   ".repeat(depth)}${f.name}`, onClick: () => pick(f.id) });
+          walk(f.id, depth + 1);
+        });
+      };
+      walk(null, 0);
+      return out;
+    },
+  }));
+}
+
+function isTyping(e: KeyboardEvent) {
+  const t = e.target as HTMLElement;
+  return !!t?.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']");
+}
+
+export function MailTab({ tabId, active, params }: { tabId: string; active: boolean; params?: any }) {
+  const app = useApp();
+  const actions = useMailActions();
+  const firstInbox = app.folders.find((f) => f.role === "inbox");
+  const [folderKey, setFolderKey] = useState<string>(params?.folderKey || app.setting<string>("view.lastFolder") || (firstInbox ? `f:${firstInbox.id}` : ""));
+  const [msgs, setMsgs] = useState<MsgHeader[]>([]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [focusId, setFocusId] = useState<number | null>(null);
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [qf, setQf] = useState<QuickFilter>(emptyQF);
+  const [contacts, setContacts] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(false);
+  const readTimer = useRef<number | null>(null);
+
+  const layout = app.setting<string>("view.layout");
+  const listMode = app.setting<string>("view.listMode");
+  const threaded = app.setting<boolean>("view.threaded");
+  const sortKey = app.setting<string>("view.sortKey");
+  const sortDir = app.setting<string>("view.sortDir");
+  const showFolderPane = app.setting<boolean>("view.folderPane");
+  const showMsgPane = app.setting<boolean>("view.messagePane");
+  const folderW = app.setting<number>("view.folderPaneWidth");
+  const listH = app.setting<number>("view.listHeight");
+  const listW = app.setting<number>("view.listWidth");
+  const threadsView = app.setting<string>("view.threadsFilter") || "all";
+
+  useEffect(() => {
+    if (!folderKey && firstInbox) setFolderKey(`f:${firstInbox.id}`);
+  }, [firstInbox, folderKey]);
+
+  const folderIds = useMemo(() => folderIdsForKey(folderKey, app.folders), [folderKey, app.folders]);
+  const folderIdsKey = folderIds.join(",");
+  const folder = folderKey.startsWith("f:") ? app.folders.find((f) => f.id === Number(folderKey.slice(2))) || null : null;
+  const role = folder?.role || (folderKey.startsWith("u:") ? folderKey.slice(2) : "");
+  const sentLike = role === "sent" || role === "drafts" || role === "outbox" || role === "templates";
+
+  useEffect(() => {
+    let alive = true;
+    if (!folderIds.length) { setMsgs([]); return; }
+    setLoading(true);
+    api.messages(folderIds).then((list) => { if (alive) { setMsgs(list); setLoading(false); } }).catch(() => setLoading(false));
+    return () => { alive = false; };
+  }, [folderIdsKey, app.dataVersion]);
+
+  useEffect(() => {
+    if (!qf.contact) return;
+    api.records("contact").then((r) => setContacts(new Set(r.map((c) => String(c.data.email || "").toLowerCase()).filter(Boolean))));
+  }, [qf.contact]);
+
+  // external "show this message" requests (notifications, search results)
+  useEffect(() => {
+    const r = app.focusRequest;
+    if (!r || tabId !== "mail") return;
+    setFolderKey(`f:${r.folderId}`);
+    setSelected(new Set([r.msgId]));
+    setFocusId(r.msgId);
+  }, [app.focusRequest]);
+
+  const selectFolder = (key: string) => {
+    setFolderKey(key);
+    setSelected(new Set());
+    setFocusId(null);
+    if (!qf.sticky) setQf((q) => ({ ...emptyQF, open: q.open }));
+    if (tabId === "mail") app.setSetting("view.lastFolder", key);
+    else app.updateTab(tabId, { title: folderKeyLabel(key, app.folders) });
+  };
+
+  const filtered = useMemo(() => {
+    const t = qf.text.toLowerCase();
+    return msgs.filter((m) => {
+      if (qf.unread && m.read) return false;
+      if (qf.starred && !m.starred) return false;
+      if (qf.attachment && !m.hasAttachments) return false;
+      if (qf.tags.length && !m.tags.some((x) => qf.tags.includes(x))) return false;
+      if (qf.contact && !contacts.has(m.fromAddr.toLowerCase())) return false;
+      if (t) {
+        const hay = [
+          qf.fields.sender ? `${m.fromName} ${m.fromAddr}` : "",
+          qf.fields.recipients ? `${m.to} ${m.cc}` : "",
+          qf.fields.subject ? m.subject : "",
+          qf.fields.body ? m.snippet : "",
+        ].join(" ").toLowerCase();
+        if (!t.split(/\s+/).every((w) => hay.includes(w))) return false;
+      }
+      return true;
+    });
+  }, [msgs, qf, contacts]);
+
+  const rows = useMemo(() => buildRows(filtered, {
+    threaded, sortKey, sortDir, collapsed,
+    unreadThreadsOnly: threadsView === "unreadThreads",
+    ctx: { sentLike, folderName: app.folderName, accountName: (id) => app.accountOf(id)?.name || "" },
+  }).filter((r) => threadsView !== "unread" || !r.m.read), [filtered, threaded, sortKey, sortDir, collapsed, sentLike, threadsView, app.folderName, app.accountOf]);
+
+  const byId = useMemo(() => new Map(msgs.map((m) => [m.id, m])), [msgs]);
+  const selHeaders = useMemo(() => [...selected].map((id) => byId.get(id)).filter(Boolean) as MsgHeader[], [selected, byId]);
+  // a collapsed thread root acts for its whole thread
+  const actHeaders = useCallback(() => {
+    const out: MsgHeader[] = [];
+    for (const h of selHeaders) {
+      const row = rows.find((r) => r.m.id === h.id);
+      if (row?.root && row.collapsed) out.push(...msgs.filter((m) => m.threadId === h.threadId));
+      else out.push(h);
+    }
+    return out;
+  }, [selHeaders, rows, msgs]);
+
+  const single = selHeaders.length === 1 ? selHeaders[0] : null;
+
+  useEffect(() => {
+    if (!active) return;
+    current.headers = actHeaders();
+    current.folderIds = folderIds;
+  }, [active, actHeaders, folderIdsKey]);
+
+  // mark as read when shown
+  useEffect(() => {
+    if (readTimer.current) window.clearTimeout(readTimer.current);
+    if (!single || single.read || !showMsgPane) return;
+    const mode = app.setting<string>("read.markRead");
+    if (mode === "never") return;
+    const delay = mode === "delay" ? app.setting<number>("read.markReadDelay") * 1000 : 0;
+    readTimer.current = window.setTimeout(() => { api.setFlag([single.id], "read", true).then(() => app.invalidate()); }, delay);
+  }, [single?.id, showMsgPane]);
+
+  const selectRow = (id: number, e?: { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean }) => {
+    if (e?.shiftKey && anchor != null) {
+      const ids = rows.map((r) => r.m.id);
+      const a = ids.indexOf(anchor), b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        setSelected(new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1)));
+        setFocusId(id);
+        return;
+      }
+    }
+    if (e?.ctrlKey || e?.metaKey) {
+      setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    } else setSelected(new Set([id]));
+    setFocusId(id);
+    setAnchor(id);
+  };
+
+  const openRow = (r: Row) => {
+    const f = app.folders.find((x) => x.id === r.m.folderId);
+    if (f?.role === "drafts" || f?.role === "outbox") { actions.openDraft(r.m.id); return; }
+    if (f?.role === "templates") { actions.editAsNew(r.m.id); return; }
+    actions.openInTab(r.m);
+  };
+
+  const toggleThread = (r: Row) => setCollapsed((c) => { const n = new Set(c); if (n.has(r.m.threadId)) n.delete(r.m.threadId); else n.add(r.m.threadId); return n; });
+
+  const ctxMenu = (r: Row, e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!selected.has(r.m.id)) selectRow(r.m.id);
+    const hs = selected.has(r.m.id) ? actHeaders() : [r.m];
+    const m = r.m;
+    showMenu(e.clientX, e.clientY, [
+      { label: "Open in New Tab", onClick: () => actions.openInTab(m) },
+      { separator: true },
+      { label: "Reply", onClick: () => actions.reply(m.id), shortcut: "Ctrl+R" },
+      { label: "Reply All", onClick: () => actions.reply(m.id, "all"), shortcut: "Ctrl+Shift+R" },
+      { label: "Forward", onClick: () => actions.forward(m.id), shortcut: "Ctrl+L" },
+      { label: "Forward As", submenu: [{ label: "Inline", onClick: () => actions.forward(m.id, "inline") }, { label: "Attachment", onClick: () => actions.forward(m.id, "attachment") }] },
+      { label: "Edit As New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
+      { separator: true },
+      { label: "Tag", submenu: () => [
+        { label: "Remove All Tags", onClick: () => actions.tag(hs, null, "clear"), shortcut: "0" },
+        { separator: true },
+        ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: hs.every((h) => h.tags.includes(t.key)), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(hs, t.key) })),
+        { separator: true },
+        { label: "Manage Tags...", onClick: () => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section: "general", anchor: "tags" } }) },
+      ] },
+      { label: "Mark", submenu: [
+        { label: "As Read", onClick: () => actions.read(hs, true), shortcut: "M" },
+        { label: "As Unread", onClick: () => actions.read(hs, false), shortcut: "M" },
+        { label: "Thread As Read", onClick: () => actions.read(msgs.filter((x) => x.threadId === m.threadId), true), shortcut: "R" },
+        { label: "Folder As Read", onClick: async () => { await api.markFolderRead(folderIds); app.invalidate(); }, shortcut: "Shift+C" },
+        { separator: true },
+        { label: "As Starred", checked: m.starred, onClick: () => actions.star(hs), shortcut: "S" },
+        { label: "As Junk", onClick: () => actions.junk(hs, true), shortcut: "J" },
+        { label: "As Not Junk", onClick: () => actions.junk(hs, false), shortcut: "Shift+J" },
+        { separator: true },
+        { label: "Priority: High", onClick: () => actions.priority(hs, 2) },
+        { label: "Priority: Normal", onClick: () => actions.priority(hs, 3) },
+        { label: "Priority: Low", onClick: () => actions.priority(hs, 4) },
+      ] },
+      { separator: true },
+      { label: "Archive", onClick: () => actions.archive(hs), shortcut: "A" },
+      { label: "Move To", submenu: () => folderMenuItems(app, (fid) => actions.move(hs, fid)) },
+      { label: "Copy To", submenu: () => folderMenuItems(app, (fid) => actions.move(hs, fid, true)) },
+      { label: "Delete", onClick: () => actions.del(hs), shortcut: "Del" },
+      { separator: true },
+      { label: "Create Filter From Message...", onClick: () => actions.createFilterFrom(m) },
+      { label: "Save As...", onClick: () => actions.saveAs(m), shortcut: "Ctrl+S" },
+      { label: "Print...", onClick: () => actions.print(m), shortcut: "Ctrl+P" },
+      { label: "View Source", onClick: () => actions.viewSource(m), shortcut: "Ctrl+U" },
+    ]);
+  };
+
+  const move = (delta: number, pred?: (r: Row) => boolean, extend = false) => {
+    if (!rows.length) return;
+    const i = rows.findIndex((r) => r.m.id === focusId);
+    let j = i;
+    for (;;) {
+      j = j < 0 ? (delta > 0 ? 0 : rows.length - 1) : j + delta;
+      if (j < 0 || j >= rows.length) { if (pred) app.setStatus("No more messages"); return; }
+      if (!pred || pred(rows[j])) break;
+    }
+    selectRow(rows[j].m.id, extend ? { shiftKey: true } : undefined);
+  };
+
+  // keyboard shortcuts for the mail view
+  useEffect(() => {
+    if (!active) return;
+    const k = (e: KeyboardEvent) => {
+      if (isTyping(e) || document.querySelector(".modal-backdrop") || document.querySelector(".compose-win:not(.minimized)")) return;
+      const key = e.key;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const hs = actHeaders();
+      const one = single;
+      const handled = () => { e.preventDefault(); e.stopPropagation(); };
+      if (ctrl && e.shiftKey && key.toLowerCase() === "k") { setQf((q) => ({ ...q, open: true })); handled(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "r" && one) { actions.reply(one.id, "all"); handled(); return; }
+      if (ctrl && !e.shiftKey && key.toLowerCase() === "r" && one) { actions.reply(one.id); handled(); return; }
+      if (ctrl && key.toLowerCase() === "l" && one) { actions.forward(one.id); handled(); return; }
+      if (ctrl && key.toLowerCase() === "e" && one) { actions.editAsNew(one.id); handled(); return; }
+      if (ctrl && key.toLowerCase() === "u" && one) { actions.viewSource(one); handled(); return; }
+      if (ctrl && key.toLowerCase() === "p" && one) { actions.print(one); handled(); return; }
+      if (ctrl && key.toLowerCase() === "s" && one) { actions.saveAs(one); handled(); return; }
+      if (ctrl && key.toLowerCase() === "a") { setSelected(new Set(rows.map((r) => r.m.id))); handled(); return; }
+      if (ctrl || e.altKey) return;
+      switch (key) {
+        case "ArrowDown": move(1, undefined, e.shiftKey); break;
+        case "ArrowUp": move(-1, undefined, e.shiftKey); break;
+        case "Home": if (rows[0]) selectRow(rows[0].m.id); break;
+        case "End": if (rows.length) selectRow(rows[rows.length - 1].m.id); break;
+        case "Enter": if (one) { const r = rows.find((x) => x.m.id === one.id); if (r) openRow(r); } break;
+        case "Delete": actions.del(hs, e.shiftKey); break;
+        case "ArrowRight": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && r.collapsed) toggleThread(r); else return; break; }
+        case "ArrowLeft": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && !r.collapsed) toggleThread(r); else return; break; }
+        case "*": setCollapsed(new Set()); break;
+        case "\\": setCollapsed(new Set(msgs.map((m) => m.threadId))); break;
+        case "F8": app.setSetting("view.messagePane", !showMsgPane); break;
+        default: {
+          const lk = key.toLowerCase();
+          if (lk === "a" && !e.shiftKey) actions.archive(hs);
+          else if (lk === "j") actions.junk(hs, !e.shiftKey);
+          else if (lk === "s") actions.star(hs);
+          else if (lk === "m") actions.read(hs);
+          else if (lk === "r" && one) actions.read(msgs.filter((x) => x.threadId === one.threadId), true);
+          else if (lk === "c" && e.shiftKey) { api.markFolderRead(folderIds).then(() => app.invalidate()); }
+          else if (lk === "f") move(1);
+          else if (lk === "b") move(-1);
+          else if (lk === "n") move(1, (r) => !r.m.read || (r.collapsed && r.unreadInThread > 0));
+          else if (lk === "p") move(-1, (r) => !r.m.read);
+          else if (lk === "t") move(1, (r) => r.depth === 0 && r.unreadInThread > 0 && r.m.id !== focusId);
+          else if (/^[0-9]$/.test(key)) {
+            const n = Number(key);
+            if (n === 0) actions.tag(hs, null, "clear");
+            else if (app.tags[n - 1]) actions.tag(hs, app.tags[n - 1].key);
+          } else return;
+        }
+      }
+      handled();
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+
+  // keep selection valid
+  useEffect(() => {
+    setSelected((s) => {
+      const ids = new Set(msgs.map((m) => m.id));
+      const n = new Set([...s].filter((id) => ids.has(id)));
+      return n.size === s.size ? s : n;
+    });
+  }, [msgs]);
+
+  // restore the message that was selected last time (first start: the newest one)
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || tabId !== "mail" || !rows.length) return;
+    restored.current = true;
+    const last = app.setting<number | undefined>("view.lastMessage");
+    const target = rows.find((r) => r.m.id === last) || (last === undefined ? rows[0] : undefined);
+    if (target) { setSelected(new Set([target.m.id])); setFocusId(target.m.id); setAnchor(target.m.id); }
+  }, [rows]);
+  useEffect(() => {
+    if (tabId === "mail" && single && restored.current) app.setSetting("view.lastMessage", single.id);
+  }, [single?.id]);
+
+  const dragSplit = (kind: "folder" | "listH" | "listW", e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+    const move = (ev: MouseEvent) => {
+      if (kind === "folder") app.setSetting("view.folderPaneWidth", Math.min(480, Math.max(170, ev.clientX - container.left)));
+      if (kind === "listH") app.setSetting("view.listHeight", Math.min(80, Math.max(18, ((ev.clientY - container.top) / container.height) * 100)));
+      if (kind === "listW") app.setSetting("view.listWidth", Math.min(75, Math.max(25, ((ev.clientX - container.left) / container.width) * 100)));
+    };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("resizing"); };
+    document.body.classList.add("resizing");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  const title = folderKeyLabel(folderKey, app.folders);
+  const acc = folder ? app.accountOf(folder.accountId) : null;
+  const total = msgs.length;
+  const unread = msgs.filter((m) => !m.read).length;
+  const hs = selHeaders;
+
+  const viewMenu = (): MenuItem[] => [
+    { header: true, label: "Message list" },
+    { label: "Table View", checked: listMode === "table", radio: true, onClick: () => app.setSetting("view.listMode", "table") },
+    { label: "Cards View", checked: listMode === "cards", radio: true, onClick: () => app.setSetting("view.listMode", "cards") },
+    { separator: true },
+    { label: "Threaded", checked: threaded, radio: true, onClick: () => app.setSetting("view.threaded", true) },
+    { label: "Unthreaded", checked: !threaded, radio: true, onClick: () => app.setSetting("view.threaded", false) },
+    { separator: true },
+    { label: "Show", submenu: [
+      { label: "All Messages", checked: threadsView === "all", radio: true, onClick: () => app.setSetting("view.threadsFilter", "all") },
+      { label: "Unread Messages", checked: threadsView === "unread", radio: true, onClick: () => app.setSetting("view.threadsFilter", "unread") },
+      { label: "Threads with Unread", checked: threadsView === "unreadThreads", radio: true, onClick: () => app.setSetting("view.threadsFilter", "unreadThreads") },
+    ] },
+    { label: "Sort by", submenu: [
+      ...[["date", "Date"], ["received", "Received"], ["subject", "Subject"], ["from", "From"], ["correspondent", "Correspondents"], ["size", "Size"], ["starred", "Star"], ["unread", "Read status"], ["tags", "Tags"], ["priority", "Priority"], ["attachment", "Attachments"]].map(([k, l]) => ({ label: l, checked: sortKey === k, radio: true, onClick: () => app.setSetting("view.sortKey", k) })),
+      { separator: true },
+      { label: "Ascending", checked: sortDir === "asc", radio: true, onClick: () => app.setSetting("view.sortDir", "asc") },
+      { label: "Descending", checked: sortDir === "desc", radio: true, onClick: () => app.setSetting("view.sortDir", "desc") },
+    ] },
+    { separator: true },
+    { label: "Expand All Threads", shortcut: "*", onClick: () => setCollapsed(new Set()) },
+    { label: "Collapse All Threads", shortcut: "\\", onClick: () => setCollapsed(new Set(msgs.map((m) => m.threadId))) },
+  ];
+
+  const list = (
+    <div className="thread-pane">
+      <div className="thread-head">
+        <div className="thread-title">
+          <span className="thread-folder">{title}</span>
+          {acc && <span className="muted small">{acc.name}</span>}
+          <span className="thread-count-label">{total} message{total === 1 ? "" : "s"}{unread ? ` · ${unread} unread` : ""}</span>
+        </div>
+        <div className="thread-tools">
+          {loading && <RefreshCw size={14} className="spin muted" />}
+          <button className={"btn small" + (qf.open ? " on" : "")} onClick={() => setQf((q) => ({ ...q, open: !q.open }))} title="Quick Filter (Ctrl+Shift+K)"><Filter size={14} /> Quick Filter</button>
+          <button className="icon-btn" title="Message list display options" onClick={(e) => menuAt(e.currentTarget, viewMenu())}><SlidersHorizontal size={16} /></button>
+        </div>
+      </div>
+      {qf.open && <QuickFilterBar qf={qf} setQf={setQf} count={filtered.length} />}
+      {(role === "trash" || role === "junk") && total > 0 && (
+        <div className="folder-banner">
+          {role === "trash" ? "Messages in the Trash can be restored by moving them to another folder." : "Messages here were marked as junk."}
+          <button className="btn small" onClick={() => app.openDialog("confirm", { title: role === "trash" ? "Empty Trash" : "Empty Junk", text: `Permanently delete ${total} messages?`, okLabel: "Delete All", danger: true, onOk: async () => { for (const id of folderIds) await api.emptyFolder(id); app.invalidate(); } })}>{role === "trash" ? "Empty Trash" : "Delete All Junk"}</button>
+        </div>
+      )}
+      {role === "outbox" && total > 0 && (
+        <div className="folder-banner">{total} unsent message{total === 1 ? "" : "s"} waiting.
+          <button className="btn small" onClick={async () => { const r = await api.sendOutbox(); r.errors.forEach((x) => app.toast(x, "error")); if (r.sent) app.toast(`${r.sent} message(s) sent`, "ok"); app.invalidate(); }}>Send Unsent Messages</button>
+        </div>
+      )}
+      <MessageList
+        rows={rows} selected={selected} focusId={focusId} folder={folder} sentLike={sentLike} mode={listMode}
+        onRowClick={(r, e) => selectRow(r.m.id, e)} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
+        onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
+        dragHeaders={actHeaders}
+        emptyText={qf.text || qf.unread || qf.starred || qf.tags.length || qf.attachment || qf.contact ? "No messages match your filters." : "This folder is empty."}
+      />
+    </div>
+  );
+
+  const reader = !showMsgPane ? null : single ? (
+    <MessageView id={single.id} />
+  ) : hs.length > 1 ? (
+    <MultiSummary headers={hs} onArchive={() => actions.archive(actHeaders())} onDelete={() => actions.del(actHeaders())} />
+  ) : (
+    <div className="msg-pane empty">
+      <div className="empty-reader">
+        <div className="empty-art" />
+        <p>{total ? "Select a message to read it." : "Nothing here yet."}</p>
+        {acc && acc.kind !== "local" && <p className="muted small">{acc.email}</p>}
+      </div>
+    </div>
+  );
+
+  const toolbar = (
+    <div className="mail-toolbar">
+      <div className="split-btn">
+        <button className="tb-btn" onClick={() => app.getNewMail(null)} disabled={app.checking} title="Get new messages for all accounts (F5)"><Download size={16} className={app.checking ? "pulse" : ""} /> Get Messages</button>
+        <button className="tb-btn split-arrow" onClick={(e) => menuAt(e.currentTarget, [
+          { label: "Get All New Messages", onClick: () => app.getNewMail(null), shortcut: "Shift+F5" },
+          { separator: true },
+          ...app.accounts.filter((a) => a.kind !== "local").map((a) => ({ label: a.name, onClick: () => app.getNewMail(a.id) })),
+        ])}><ChevronDown size={13} /></button>
+      </div>
+      <button className="tb-btn" onClick={() => actions.newMessage(folder?.accountId)} title="Write a new message (Ctrl+N)"><Pencil size={16} /> Write</button>
+      <span className="tb-sep" />
+      <button className="tb-btn" disabled={!single} onClick={() => single && actions.reply(single.id)}><Reply size={16} /> Reply</button>
+      <button className="tb-btn" disabled={!single} onClick={() => single && actions.reply(single.id, "all")}><ReplyAll size={16} /> Reply All</button>
+      <button className="tb-btn" disabled={!single} onClick={() => single && actions.forward(single.id)}><Forward size={16} /> Forward</button>
+      <span className="tb-sep" />
+      <button className="tb-btn" disabled={!hs.length} onClick={() => actions.archive(actHeaders())}><Archive size={16} /> Archive</button>
+      <button className="tb-btn" disabled={!hs.length} onClick={() => actions.junk(actHeaders(), !(hs[0]?.junk))}><Flame size={16} /> {hs[0]?.junk ? "Not Junk" : "Junk"}</button>
+      <button className="tb-btn" disabled={!hs.length} onClick={() => actions.del(actHeaders())}><Trash2 size={16} /> Delete</button>
+      <button className="tb-btn" disabled={!hs.length} onClick={(e) => menuAt(e.currentTarget, [
+        { label: "Remove All Tags", onClick: () => actions.tag(actHeaders(), null, "clear"), shortcut: "0" },
+        { separator: true },
+        ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: hs.length > 0 && hs.every((h) => h.tags.includes(t.key)), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(actHeaders(), t.key) })),
+        { separator: true },
+        { label: "New Tag...", onClick: () => app.openDialog("tagEdit", { applyTo: actHeaders() }) },
+      ])}><TagIcon size={16} /> Tag <ChevronDown size={12} /></button>
+      <div className="tb-spacer" />
+      <button className="tb-btn" onClick={(e) => menuAt(e.currentTarget, [
+        { header: true, label: "Layout" },
+        { label: "Classic View", checked: layout === "classic", radio: true, onClick: () => app.setSetting("view.layout", "classic") },
+        { label: "Wide View", checked: layout === "wide", radio: true, onClick: () => app.setSetting("view.layout", "wide") },
+        { label: "Vertical View", checked: layout === "vertical", radio: true, onClick: () => app.setSetting("view.layout", "vertical") },
+        { separator: true },
+        { label: "Folder Pane", checked: showFolderPane, onClick: () => app.setSetting("view.folderPane", !showFolderPane) },
+        { label: "Message Pane", checked: showMsgPane, shortcut: "F8", onClick: () => app.setSetting("view.messagePane", !showMsgPane) },
+        { separator: true },
+        { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: folder?.accountId }) },
+        { label: "Run Filters on Folder", disabled: !folder, onClick: async () => { if (folder) { const n = await api.runFilters(folder.id, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } } },
+      ])} title="View options"><MoreHorizontal size={16} /></button>
+    </div>
+  );
+
+  let content: React.ReactNode;
+  if (layout === "vertical") {
+    content = (
+      <div className="split-h">
+        <div style={{ width: showMsgPane ? `${listW}%` : "100%" }} className="split-cell">{list}</div>
+        {showMsgPane && <div className="splitter v" onMouseDown={(e) => dragSplit("listW", e)} />}
+        {showMsgPane && <div className="split-cell grow">{reader}</div>}
+      </div>
+    );
+  } else {
+    content = (
+      <div className="split-v">
+        <div style={{ height: showMsgPane ? `${listH}%` : "100%" }} className="split-cell">{list}</div>
+        {showMsgPane && <div className="splitter h" onMouseDown={(e) => dragSplit("listH", e)} />}
+        {showMsgPane && <div className="split-cell grow">{reader}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mail-tab">
+      {toolbar}
+      {layout === "wide" ? (
+        <div className="split-v grow">
+          <div className="split-h" style={{ height: showMsgPane ? `${listH}%` : "100%" }}>
+            {showFolderPane && <div style={{ width: folderW }} className="split-cell">
+              <FolderPane current={folderKey} onSelect={selectFolder} />
+            </div>}
+            {showFolderPane && <div className="splitter v" onMouseDown={(e) => dragSplit("folder", e)} />}
+            <div className="split-cell grow">{list}</div>
+          </div>
+          {showMsgPane && <div className="splitter h" onMouseDown={(e) => dragSplit("listH", e)} />}
+          {showMsgPane && <div className="split-cell grow">{reader}</div>}
+        </div>
+      ) : (
+        <div className="split-h grow">
+          {showFolderPane && <div style={{ width: folderW }} className="split-cell">
+            <FolderPane current={folderKey} onSelect={selectFolder} />
+          </div>}
+          {showFolderPane && <div className="splitter v" onMouseDown={(e) => dragSplit("folder", e)} />}
+          <div className="split-cell grow">{content}</div>
+        </div>
+      )}
+    </div>
+  );
+}

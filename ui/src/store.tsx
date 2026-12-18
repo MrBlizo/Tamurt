@@ -1,0 +1,293 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
+
+export const DEFAULTS: Record<string, any> = {
+  "app.theme": "light",
+  "app.density": "normal",
+  "app.fontSize": 13,
+  "app.offline": false,
+  "view.menuBar": false,
+  "view.spaces": true,
+  "view.statusBar": true,
+  "view.todayPane": false,
+  "view.folderPane": true,
+  "view.messagePane": true,
+  "view.layout": "classic",
+  "view.listMode": "table",
+  "view.threaded": true,
+  "view.sortKey": "date",
+  "view.sortDir": "desc",
+  "view.folderMode": "all",
+  "view.columns": ["thread", "star", "attachment", "subject", "unread", "correspondent", "junk", "date"],
+  "view.colWidths": {},
+  "view.bodyAs": "html",
+  "view.headers": "normal",
+  "view.zoom": 100,
+  "view.folderPaneWidth": 260,
+  "view.listHeight": 42,
+  "view.listWidth": 46,
+  "read.markRead": "immediately",
+  "read.markReadDelay": 3,
+  "read.openIn": "tab",
+  "read.closeOnMove": false,
+  "notify.alert": true,
+  "notify.sound": false,
+  "notify.seconds": 6,
+  "notify.showPreview": true,
+  "compose.html": true,
+  "compose.font": "Segoe UI",
+  "compose.fontSize": "medium",
+  "compose.color": "#1d2330",
+  "compose.replyPosition": "above",
+  "compose.sigBelowQuote": false,
+  "compose.forwardAs": "inline",
+  "compose.autocomplete": true,
+  "compose.collectAddresses": true,
+  "compose.spellcheck": true,
+  "compose.attachReminder": true,
+  "compose.attachKeywords": "attached, attachment, enclosed, attaching",
+  "compose.autosaveMinutes": 5,
+  "privacy.remoteContent": false,
+  "privacy.remoteAllowed": [],
+  "privacy.scamDetect": true,
+  "junk.trustContacts": true,
+  "cal.weekStart": 1,
+  "cal.weekNumbers": true,
+  "cal.dayStart": 8,
+  "cal.dayEnd": 19,
+  "cal.defaultLength": 60,
+  "cal.defaultReminder": 15,
+  "cal.alarmPopups": true,
+  "cal.view": "week",
+  "tasks.filter": "notCompleted",
+  "app.checkOnStart": false,
+  "app.autoUpdate": true,
+};
+
+export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source";
+export interface Tab { id: string; kind: TabKind; title: string; params?: any }
+export interface Toast { id: number; text: string; kind?: "info" | "error" | "ok"; action?: { label: string; run: () => void } }
+export interface Dialog { kind: string; props?: any }
+export interface ComposeWin { id: number; init: Partial<Compose> & { quoteHtml?: string; sigAdded?: boolean }; minimized: boolean }
+export interface UndoEntry { label: string; run: () => Promise<void> }
+export interface Alert { id: number; items: NewMailItem[] }
+
+interface Ctx {
+  boot: Boot | null;
+  accounts: Account[];
+  folders: Folder[];
+  tags: Tag[];
+  tagRecs: Rec<Tag>[];
+  identities: Rec<Identity>[];
+  settings: Record<string, any>;
+  dataVersion: number;
+  setting: <T = any>(key: string) => T;
+  setSetting: (key: string, value: any) => void;
+  refresh: () => Promise<void>;
+  invalidate: () => void;
+  tabs: Tab[];
+  active: string;
+  openTab: (t: Omit<Tab, "id"> & { id?: string }, focus?: boolean) => void;
+  closeTab: (id: string) => void;
+  selectTab: (id: string) => void;
+  updateTab: (id: string, patch: Partial<Tab>) => void;
+  toasts: Toast[];
+  toast: (text: string, kind?: Toast["kind"], action?: Toast["action"]) => void;
+  dialog: Dialog | null;
+  openDialog: (kind: string, props?: any) => void;
+  closeDialog: () => void;
+  composes: ComposeWin[];
+  openCompose: (init: ComposeWin["init"]) => void;
+  closeCompose: (id: number) => void;
+  setComposeMin: (id: number, min: boolean) => void;
+  getNewMail: (accountId?: number | null) => Promise<void>;
+  checking: boolean;
+  status: string;
+  setStatus: (s: string) => void;
+  pushUndo: (u: UndoEntry) => void;
+  undo: () => void;
+  alerts: Alert[];
+  dismissAlert: (id: number) => void;
+  focusMessage: (folderId: number, msgId: number) => void;
+  focusRequest: { folderId: number; msgId: number; n: number } | null;
+  folderName: (id: number) => string;
+  accountOf: (id: number) => Account | undefined;
+  identitiesFor: (accountId: number) => Rec<Identity>[];
+  space: () => string;
+}
+
+const C = createContext<Ctx>(null as any);
+export const useApp = () => useContext(C);
+
+let toastSeq = 1;
+let composeSeq = 1;
+
+function beep() {
+  try {
+    const ac = new AudioContext();
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.08, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.35);
+    o.connect(g).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + 0.35);
+  } catch { /* no audio */ }
+}
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [boot, setBoot] = useState<Boot | null>(null);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [tagRecs, setTagRecs] = useState<Rec<Tag>[]>([]);
+  const [identities, setIdentities] = useState<Rec<Identity>[]>([]);
+  const [settings, setSettings] = useState<Record<string, any>>({});
+  const [dataVersion, setDataVersion] = useState(0);
+  const [tabs, setTabs] = useState<Tab[]>([{ id: "mail", kind: "mail", title: "Mail" }]);
+  const [active, setActive] = useState("mail");
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [composes, setComposes] = useState<ComposeWin[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [status, setStatus] = useState("");
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [focusRequest, setFocusRequest] = useState<Ctx["focusRequest"]>(null);
+  const undoStack = useRef<UndoEntry[]>([]);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const refresh = useCallback(async () => {
+    const [a, f, t, i] = await Promise.all([api.accounts(), api.folders(), api.records<Tag>("tag"), api.records<Identity>("identity")]);
+    setAccounts(a);
+    setFolders(f);
+    setTagRecs(t);
+    setIdentities(i);
+  }, []);
+
+  useEffect(() => {
+    api.bootstrap().then((b) => {
+      setBoot(b);
+      setAccounts(b.accounts);
+      setFolders(b.folders);
+      setTagRecs(b.tags);
+      setIdentities(b.identities);
+      setSettings(b.settings);
+    }).catch((e) => setStatus(errText(e)));
+  }, []);
+
+  const setting = useCallback(<T,>(key: string): T => (key in settingsRef.current ? settingsRef.current[key] : DEFAULTS[key]) as T, []);
+  const setSetting = useCallback((key: string, value: any) => {
+    setSettings((s) => ({ ...s, [key]: value }));
+    api.setSetting(key, value).catch(() => {});
+  }, []);
+
+  const invalidate = useCallback(() => {
+    setDataVersion((v) => v + 1);
+    api.folders().then(setFolders).catch(() => {});
+  }, []);
+
+  const toast = useCallback((text: string, kind: Toast["kind"] = "info", action?: Toast["action"]) => {
+    const id = toastSeq++;
+    setToasts((t) => [...t.slice(-3), { id, text, kind, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 9000 : 5000);
+  }, []);
+
+  const openTab = useCallback((t: Omit<Tab, "id"> & { id?: string }, focus = true) => {
+    const id = t.id || `${t.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setTabs((tabs) => {
+      if (tabs.some((x) => x.id === id)) return tabs.map((x) => (x.id === id ? { ...x, ...t, id } : x));
+      return [...tabs, { ...t, id } as Tab];
+    });
+    if (focus) setActive(id);
+  }, []);
+  const closeTab = useCallback((id: string) => {
+    if (id === "mail") return;
+    setTabs((tabs) => {
+      const i = tabs.findIndex((t) => t.id === id);
+      const next = tabs.filter((t) => t.id !== id);
+      setActive((a) => (a === id ? (next[Math.max(0, i - 1)] || next[0]).id : a));
+      return next;
+    });
+  }, []);
+  const updateTab = useCallback((id: string, patch: Partial<Tab>) => setTabs((tabs) => tabs.map((t) => (t.id === id ? { ...t, ...patch } : t))), []);
+
+  const openCompose = useCallback((init: ComposeWin["init"]) => {
+    const id = composeSeq++;
+    setComposes((c) => [...c.map((x) => ({ ...x, minimized: true })), { id, init, minimized: false }]);
+  }, []);
+  const closeCompose = useCallback((id: number) => setComposes((c) => c.filter((x) => x.id !== id)), []);
+  const setComposeMin = useCallback((id: number, min: boolean) => setComposes((c) => c.map((x) => (x.id === id ? { ...x, minimized: min } : min ? x : { ...x, minimized: true }))), []);
+
+  const dismissAlert = useCallback((id: number) => setAlerts((a) => a.filter((x) => x.id !== id)), []);
+
+  const getNewMail = useCallback(async (accountId: number | null = null) => {
+    setChecking(true);
+    setStatus("Checking for new messages...");
+    try {
+      const r = await api.getNewMail(accountId ?? null);
+      r.errors.forEach((e) => toast(e, "error"));
+      const fresh = r.newMail.filter((m) => !m.junk);
+      setStatus(fresh.length ? `${fresh.length} new message${fresh.length > 1 ? "s" : ""} received` : "No new messages");
+      if (fresh.length && settingsRef.current["notify.alert"] !== false) {
+        const id = toastSeq++;
+        setAlerts((a) => [...a, { id, items: fresh }]);
+        const secs = settingsRef.current["notify.seconds"] ?? DEFAULTS["notify.seconds"];
+        setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), secs * 1000);
+      }
+      if (fresh.length && settingsRef.current["notify.sound"]) beep();
+      invalidate();
+    } catch (e) {
+      toast(errText(e), "error");
+      setStatus("");
+    } finally {
+      setChecking(false);
+    }
+  }, [invalidate, toast]);
+
+  const pushUndo = useCallback((u: UndoEntry) => {
+    undoStack.current.push(u);
+    if (undoStack.current.length > 20) undoStack.current.shift();
+  }, []);
+  const undo = useCallback(() => {
+    const u = undoStack.current.pop();
+    if (!u) { toast("Nothing to undo"); return; }
+    u.run().then(() => { invalidate(); toast(`Undone: ${u.label}`); }).catch((e) => toast(errText(e), "error"));
+  }, [invalidate, toast]);
+
+  const focusMessage = useCallback((folderId: number, msgId: number) => {
+    setActive("mail");
+    setFocusRequest((r) => ({ folderId, msgId, n: (r?.n || 0) + 1 }));
+  }, []);
+
+  const tags = useMemo(() => tagRecs.map((r) => r.data).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [tagRecs]);
+  const folderName = useCallback((id: number) => folders.find((f) => f.id === id)?.name || "", [folders]);
+  const accountOf = useCallback((id: number) => accounts.find((a) => a.id === id), [accounts]);
+  const identitiesFor = useCallback((accountId: number) => identities.filter((i) => i.parentId === accountId), [identities]);
+  const space = useCallback(() => tabs.find((t) => t.id === active)?.kind || "mail", [tabs, active]);
+
+  // periodic mail check for real accounts
+  useEffect(() => {
+    if (!boot || boot.screenshot) return;
+    const real = accounts.filter((a) => (a.kind === "imap" || a.kind === "pop3") && a.checkEvery > 0);
+    const timers = real.map((a) => setInterval(() => getNewMail(a.id), a.checkEvery * 60_000));
+    return () => timers.forEach(clearInterval);
+  }, [boot, accounts, getNewMail]);
+
+  // check on start
+  const started = useRef(false);
+  useEffect(() => {
+    if (!boot || started.current || boot.screenshot) return;
+    started.current = true;
+    accounts.filter((a) => a.checkOnStart && a.kind !== "local").forEach((a) => getNewMail(a.id));
+  }, [boot, accounts, getNewMail]);
+
+  const value: Ctx = {
+    boot, accounts, folders, tags, tagRecs, identities, settings, dataVersion, setting, setSetting, refresh, invalidate,
+    tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dialog,
+    openDialog: (kind, props) => setDialog({ kind, props }), closeDialog: () => setDialog(null),
+    composes, openCompose, closeCompose, setComposeMin, getNewMail, checking, status, setStatus, pushUndo, undo,
+    alerts, dismissAlert, focusMessage, focusRequest, folderName, accountOf, identitiesFor, space,
+  };
+  return <C.Provider value={value}>{children}</C.Provider>;
+}

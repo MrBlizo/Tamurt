@@ -1,0 +1,759 @@
+//! Compose, drafts, sending, the Outbox, getting new mail and account management.
+
+use crate::commands::{b64, AppState};
+use crate::conn;
+use crate::db::{self, err, Account, NewMessage, Record, R};
+use crate::{filters, junk, net, seed};
+use base64::Engine;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::State;
+
+fn mailbox(s: &str) -> Option<lettre::message::Mailbox> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    s.parse().ok().or_else(|| {
+        let addr = s.rsplit('<').next()?.trim_end_matches('>').trim();
+        let name = s.split('<').next().map(|n| n.trim().trim_matches('"').to_string());
+        Some(lettre::message::Mailbox::new(name.filter(|n| !n.is_empty() && !n.contains('@')), addr.parse().ok()?))
+    })
+}
+
+pub fn split_addrs(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut q = false;
+    for ch in s.chars() {
+        match ch {
+            '"' => {
+                q = !q;
+                cur.push(ch)
+            }
+            ',' | ';' if !q => {
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_string());
+                }
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+pub fn addr_of(s: &str) -> String {
+    match (s.rfind('<'), s.rfind('>')) {
+        (Some(a), Some(b)) if b > a => s[a + 1..b].trim().to_lowercase(),
+        _ => s.trim().to_lowercase(),
+    }
+}
+
+pub struct Outgoing {
+    pub from: String,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub reply_to: String,
+    pub subject: String,
+    pub html: String,
+    pub text: String,
+    pub is_html: bool,
+    pub message_id: String,
+    pub in_reply_to: String,
+    pub refs: String,
+    pub priority: i64,
+    pub receipt: bool,
+    pub attachments: Vec<(String, String, Vec<u8>)>,
+    pub date: i64,
+}
+
+#[derive(Clone)]
+struct XPriority(String);
+impl lettre::message::header::Header for XPriority {
+    fn name() -> lettre::message::header::HeaderName {
+        lettre::message::header::HeaderName::new_from_ascii_str("X-Priority")
+    }
+    fn parse(s: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self(s.into()))
+    }
+    fn display(&self) -> lettre::message::header::HeaderValue {
+        lettre::message::header::HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
+#[derive(Clone)]
+struct ReceiptTo(String);
+impl lettre::message::header::Header for ReceiptTo {
+    fn name() -> lettre::message::header::HeaderName {
+        lettre::message::header::HeaderName::new_from_ascii_str("Disposition-Notification-To")
+    }
+    fn parse(s: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self(s.into()))
+    }
+    fn display(&self) -> lettre::message::header::HeaderValue {
+        lettre::message::header::HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
+pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
+    use lettre::message::{header, Attachment, MultiPart, SinglePart};
+    let from = mailbox(&o.from).ok_or_else(|| format!("The sender address '{}' is not valid", o.from))?;
+    let mut b = lettre::Message::builder().from(from.clone()).subject(o.subject.clone());
+    let mut any = false;
+    for t in &o.to {
+        b = b.to(mailbox(t).ok_or_else(|| format!("'{t}' is not a valid address"))?);
+        any = true;
+    }
+    for t in &o.cc {
+        b = b.cc(mailbox(t).ok_or_else(|| format!("'{t}' is not a valid address"))?);
+        any = true;
+    }
+    for t in &o.bcc {
+        b = b.bcc(mailbox(t).ok_or_else(|| format!("'{t}' is not a valid address"))?);
+        any = true;
+    }
+    if !any {
+        b = b.to(from.clone());
+    }
+    if let Some(r) = mailbox(&o.reply_to) {
+        b = b.reply_to(r);
+    }
+    if !o.message_id.is_empty() {
+        b = b.message_id(Some(format!("<{}>", o.message_id.trim_matches(|c| c == '<' || c == '>'))));
+    }
+    if !o.in_reply_to.is_empty() {
+        b = b.in_reply_to(o.in_reply_to.clone());
+    }
+    if !o.refs.is_empty() {
+        b = b.references(o.refs.clone());
+    }
+    let date = chrono::DateTime::from_timestamp_millis(o.date).unwrap_or_else(chrono::Utc::now);
+    b = b.date(std::time::SystemTime::from(date));
+    b = b.user_agent("Postwell/1.0".into());
+    if o.priority != 3 && o.priority != 0 {
+        b = b.header(XPriority(o.priority.to_string()));
+    }
+    if o.receipt {
+        b = b.header(ReceiptTo(o.from.clone()));
+    }
+    let text = if o.text.is_empty() { db::html_to_text(&o.html) } else { o.text.clone() };
+    let html_doc = format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>{}</body></html>", o.html);
+    let alt = || {
+        MultiPart::alternative()
+            .singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
+            .singlepart(SinglePart::builder().header(header::ContentType::TEXT_HTML).body(html_doc.clone()))
+    };
+    let msg = if o.attachments.is_empty() {
+        if o.is_html {
+            b.multipart(alt())
+        } else {
+            b.header(header::ContentType::TEXT_PLAIN).body(text.clone())
+        }
+    } else {
+        let mut mixed = if o.is_html {
+            MultiPart::mixed().multipart(alt())
+        } else {
+            MultiPart::mixed().singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
+        };
+        for (name, mime, data) in &o.attachments {
+            let ct = header::ContentType::parse(mime).unwrap_or_else(|_| header::ContentType::parse("application/octet-stream").unwrap());
+            mixed = mixed.singlepart(Attachment::new(name.clone()).body(data.clone(), ct));
+        }
+        b.multipart(mixed)
+    };
+    msg.map_err(err)
+}
+
+pub fn outgoing_from_db(c: &Connection, id: i64) -> R<Outgoing> {
+    let m = db::full_message(c, id)?;
+    let atts: Vec<(String, String, Vec<u8>)> = {
+        let mut st = c.prepare("SELECT filename,mime,data FROM attachments WHERE message_id=?1").map_err(err)?;
+        let v = st
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?
+            .flatten()
+            .collect();
+        v
+    };
+    let from = if m.header.from_name.is_empty() { m.header.from_addr.clone() } else { format!("{} <{}>", m.header.from_name, m.header.from_addr) };
+    Ok(Outgoing {
+        from,
+        to: split_addrs(&m.header.to),
+        cc: split_addrs(&m.header.cc),
+        bcc: split_addrs(&m.bcc),
+        reply_to: m.reply_to.clone(),
+        subject: m.header.subject.clone(),
+        html: m.body_html.clone(),
+        text: m.body_text.clone(),
+        is_html: !m.body_html.is_empty(),
+        message_id: m.header.message_id.clone(),
+        in_reply_to: m.header.in_reply_to.clone(),
+        refs: m.refs.clone(),
+        priority: m.header.priority,
+        receipt: false,
+        attachments: atts,
+        date: m.header.date,
+    })
+}
+
+// ---------------------------------------------------------------- compose model
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ComposeAttachment {
+    pub existing_id: Option<i64>,
+    pub filename: String,
+    pub mime: String,
+    pub data_b64: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Compose {
+    pub draft_id: Option<i64>,
+    pub account_id: i64,
+    pub from_name: String,
+    pub from_addr: String,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub reply_to: String,
+    pub subject: String,
+    pub body_html: String,
+    pub body_text: String,
+    pub is_html: bool,
+    pub attachments: Vec<ComposeAttachment>,
+    pub in_reply_to: String,
+    pub references: String,
+    pub priority: i64,
+    pub receipt: bool,
+    pub reply_of_id: Option<i64>,
+    pub forward_of_id: Option<i64>,
+}
+
+fn load_attachments(c: &Connection, atts: &[ComposeAttachment]) -> R<Vec<(String, String, Vec<u8>)>> {
+    let mut out = vec![];
+    for a in atts {
+        if let Some(d) = &a.data_b64 {
+            out.push((a.filename.clone(), a.mime.clone(), b64().decode(d).map_err(err)?));
+        } else if let Some(id) = a.existing_id {
+            let data: Vec<u8> = c.query_row("SELECT data FROM attachments WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+            out.push((a.filename.clone(), a.mime.clone(), data));
+        }
+    }
+    Ok(out)
+}
+
+fn compose_to_new(c: &Connection, m: &Compose, folder_id: i64, account_id: i64) -> R<NewMessage> {
+    let text = if m.is_html { db::html_to_text(&m.body_html) } else { m.body_text.clone() };
+    let mut meta = serde_json::to_value(m).map_err(err)?;
+    if let Some(arr) = meta["attachments"].as_array_mut() {
+        for a in arr.iter_mut() {
+            a["dataB64"] = Value::Null;
+        }
+    }
+    Ok(NewMessage {
+        folder_id,
+        account_id,
+        in_reply_to: m.in_reply_to.clone(),
+        refs: m.references.clone(),
+        from_name: m.from_name.clone(),
+        from_addr: m.from_addr.clone(),
+        to: m.to.join(", "),
+        cc: m.cc.join(", "),
+        bcc: m.bcc.join(", "),
+        reply_to: m.reply_to.clone(),
+        subject: m.subject.clone(),
+        date: db::now_ms(),
+        body_html: if m.is_html { m.body_html.clone() } else { String::new() },
+        body_text: text,
+        read: true,
+        priority: if m.priority == 0 { 3 } else { m.priority },
+        attachments: load_attachments(c, &m.attachments)?,
+        compose_meta: meta.to_string(),
+        ..Default::default()
+    })
+}
+
+#[tauri::command]
+pub fn save_draft(state: State<AppState>, m: Compose) -> R<i64> {
+    let c = conn!(state);
+    let drafts = db::ensure_role_folder(&c, m.account_id, "drafts")?;
+    let nm = compose_to_new(&c, &m, drafts, m.account_id)?;
+    let id = db::insert_message(&c, &nm)?;
+    if let Some(old) = m.draft_id {
+        c.execute("DELETE FROM messages WHERE id=?1 AND id<>?2", params![old, id]).map_err(err)?;
+    }
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn save_template(state: State<AppState>, m: Compose) -> R<i64> {
+    let c = conn!(state);
+    let f = db::ensure_role_folder(&c, m.account_id, "templates")?;
+    let nm = compose_to_new(&c, &m, f, m.account_id)?;
+    db::insert_message(&c, &nm)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendResult {
+    sent_id: i64,
+    queued: bool,
+    delivered_locally: i64,
+    note: String,
+}
+
+fn collect_addresses(c: &Connection, m: &Compose) -> R<()> {
+    if !db::setting_bool(c, "compose.collectAddresses", true) {
+        return Ok(());
+    }
+    let books = db::records(c, "book")?;
+    let Some(collected) = books.iter().find(|b| b.data["kind"] == "collected") else { return Ok(()) };
+    let contacts = db::records(c, "contact")?;
+    for a in m.to.iter().chain(m.cc.iter()).chain(m.bcc.iter()) {
+        let addr = addr_of(a);
+        if addr.is_empty() || contacts.iter().any(|ct| ct.data["email"].as_str().map(|e| e.to_lowercase()) == Some(addr.clone())) {
+            continue;
+        }
+        let name = a.split('<').next().unwrap_or("").trim().trim_matches('"').to_string();
+        db::save_record(c, &Record { id: 0, kind: "contact".into(), parent_id: collected.id, data: json!({
+            "firstName": "", "lastName": "", "displayName": if name.is_empty() || name.contains('@') { addr.clone() } else { name }, "email": addr, "favorite": false
+        })})?;
+    }
+    Ok(())
+}
+
+/// Delivers a composed message: SMTP for real accounts, local delivery for sample ones.
+fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
+    let acc = db::account(c, m.account_id)?;
+    let sent = db::ensure_role_folder(c, acc.id, "sent")?;
+    let mut nm = compose_to_new(c, m, sent, acc.id)?;
+    nm.message_id = format!("<{}.{}@{}>", db::now_ms(), rand::random::<u32>(), m.from_addr.split('@').nth(1).unwrap_or("postwell.local"));
+    let from = if m.from_name.is_empty() { m.from_addr.clone() } else { format!("{} <{}>", m.from_name, m.from_addr) };
+    let out = Outgoing {
+        from,
+        to: m.to.clone(),
+        cc: m.cc.clone(),
+        bcc: m.bcc.clone(),
+        reply_to: m.reply_to.clone(),
+        subject: m.subject.clone(),
+        html: m.body_html.clone(),
+        text: nm.body_text.clone(),
+        is_html: m.is_html,
+        message_id: nm.message_id.clone(),
+        in_reply_to: m.in_reply_to.clone(),
+        refs: m.references.clone(),
+        priority: nm.priority,
+        receipt: m.receipt,
+        attachments: nm.attachments.clone(),
+        date: nm.date,
+    };
+    let email = build_lettre(&out)?;
+    let raw = email.formatted();
+    let mut delivered_locally = 0;
+    let note = match acc.kind.as_str() {
+        "imap" | "pop3" => {
+            net::smtp_send(c, &acc, &email)?;
+            "Message sent.".to_string()
+        }
+        _ => {
+            let all: Vec<String> = m.to.iter().chain(m.cc.iter()).chain(m.bcc.iter()).map(|a| addr_of(a)).collect();
+            for a in db::accounts(c)? {
+                if a.kind == "demo" && all.contains(&a.email.to_lowercase()) {
+                    let inbox = db::ensure_role_folder(c, a.id, "inbox")?;
+                    if let Some(mut copy) = net::parse_raw(&raw, inbox, a.id) {
+                        copy.read = false;
+                        copy.raw = Some(raw.clone());
+                        db::insert_message(c, &copy)?;
+                        delivered_locally += 1;
+                    }
+                }
+            }
+            "Sample account: the message was stored in Sent (sample accounts have no real server).".to_string()
+        }
+    };
+    nm.raw = Some(raw.clone());
+    let sent_id = db::insert_message(c, &nm)?;
+    if let Some(r) = m.reply_of_id {
+        c.execute("UPDATE messages SET replied=1 WHERE id=?1", [r]).map_err(err)?;
+    }
+    if let Some(f) = m.forward_of_id {
+        c.execute("UPDATE messages SET forwarded=1 WHERE id=?1", [f]).map_err(err)?;
+    }
+    collect_addresses(c, m)?;
+    filters::run_for_message(c, acc.id, sent_id, "afterSend")?;
+    if acc.kind == "imap" {
+        let sent_path: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [sent], |r| r.get(0)).unwrap_or_default();
+        // Gmail stores sent mail itself
+        if !sent_path.is_empty() && !acc.in_host.contains("gmail") {
+            let _ = net::imap_append(c, &acc, &sent_path, &raw);
+        }
+    }
+    Ok(SendResult { sent_id, queued: false, delivered_locally, note })
+}
+
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
+}
+
+#[tauri::command]
+pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -> R<SendResult> {
+    if m.to.is_empty() && m.cc.is_empty() && m.bcc.is_empty() {
+        return Err("Please add at least one recipient.".into());
+    }
+    for a in m.to.iter().chain(m.cc.iter()).chain(m.bcc.iter()) {
+        if !addr_of(a).contains('@') {
+            return Err(format!("'{a}' is not a valid email address."));
+        }
+    }
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let offline = db::setting_bool(&c, "app.offline", false);
+        if later || offline {
+            let local = db::local_account_id(&c)?;
+            let outbox = db::ensure_role_folder(&c, local, "outbox")?;
+            let nm = compose_to_new(&c, &m, outbox, local)?;
+            let id = db::insert_message(&c, &nm)?;
+            if let Some(d) = m.draft_id {
+                c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
+            }
+            return Ok(SendResult { sent_id: id, queued: true, delivered_locally: 0, note: "Saved to the Outbox. It will be sent when you choose Send Unsent Messages.".into() });
+        }
+        let r = deliver(&c, &m)?;
+        if let Some(d) = m.draft_id {
+            c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
+        }
+        Ok(r)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn send_outbox(state: State<'_, AppState>) -> R<Value> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let local = db::local_account_id(&c)?;
+        let outbox = db::ensure_role_folder(&c, local, "outbox")?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = c.prepare("SELECT id, compose_meta FROM messages WHERE folder_id=?1 ORDER BY id").map_err(err)?;
+            let v = st.query_map([outbox], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
+            v
+        };
+        let mut sent = 0;
+        let mut errors = vec![];
+        for (id, meta) in rows {
+            let Ok(mut m) = serde_json::from_str::<Compose>(&meta) else { continue };
+            let atts: Vec<(i64, String, String)> = {
+                let mut st = c.prepare("SELECT id, filename, mime FROM attachments WHERE message_id=?1").map_err(err)?;
+                let v = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.flatten().collect();
+                v
+            };
+            m.attachments = atts.into_iter().map(|(aid, f, mi)| ComposeAttachment { existing_id: Some(aid), filename: f, mime: mi, data_b64: None }).collect();
+            m.draft_id = None;
+            match deliver(&c, &m) {
+                Ok(_) => {
+                    c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
+                    sent += 1;
+                }
+                Err(e) => errors.push(format!("{}: {e}", m.subject)),
+            }
+        }
+        Ok(json!({"sent": sent, "errors": errors}))
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- receive
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NewMailItem {
+    id: i64,
+    account_id: i64,
+    folder_id: i64,
+    from: String,
+    subject: String,
+    snippet: String,
+    junk: bool,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GetMailResult {
+    new_mail: Vec<NewMailItem>,
+    errors: Vec<String>,
+    checked: Vec<i64>,
+}
+
+fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem> {
+    let (subject, from_addr, from_name, body): (String, String, String, String) = c
+        .query_row("SELECT subject, from_addr, from_name, body_text FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(err)?;
+    let from = format!("{from_name} {from_addr}");
+    let mut is_junk = false;
+    let trusted = db::setting_bool(c, "junk.trustContacts", true)
+        && db::records(c, "contact")?.iter().any(|r| r.data["email"].as_str().map(|e| e.eq_ignore_ascii_case(&from_addr)).unwrap_or(false));
+    if acc.junk_enabled && !trusted {
+        let score = junk::score(c, &subject, &from, &body);
+        is_junk = score >= junk::JUNK_THRESHOLD;
+        c.execute("UPDATE messages SET junk_score=?2, junk=?3 WHERE id=?1", params![id, score, is_junk as i64]).map_err(err)?;
+        if is_junk {
+            if acc.junk_mark_read {
+                c.execute("UPDATE messages SET is_read=1 WHERE id=?1", [id]).map_err(err)?;
+            }
+            if acc.junk_move {
+                let j = db::ensure_role_folder(c, acc.id, "junk")?;
+                c.execute("UPDATE messages SET folder_id=?2 WHERE id=?1", params![id, j]).map_err(err)?;
+            }
+        }
+    }
+    if !is_junk {
+        filters::run_for_message(c, acc.id, id, "newMail")?;
+    }
+    let (folder_id, snippet): (i64, String) = c
+        .query_row("SELECT folder_id, snippet FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?;
+    Ok(NewMailItem {
+        id,
+        account_id: acc.id,
+        folder_id,
+        from: if from_name.is_empty() { from_addr } else { from_name },
+        subject,
+        snippet,
+        junk: is_junk,
+    })
+}
+
+#[tauri::command]
+pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -> R<GetMailResult> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let mut res = GetMailResult::default();
+        if db::setting_bool(&c, "app.offline", false) {
+            res.errors.push("Postwell is working offline. Go online to get messages.".into());
+            return Ok(res);
+        }
+        let all = db::accounts(&c)?;
+        let demo_ids: Vec<i64> = all.iter().filter(|a| a.kind == "demo").map(|a| a.id).collect();
+        let pool = seed::demo_pool();
+        for acc in all.into_iter().filter(|a| account_id.map(|x| x == a.id).unwrap_or(true)) {
+            res.checked.push(acc.id);
+            let ids: Vec<i64> = match acc.kind.as_str() {
+                "demo" => {
+                    let cursor: i64 = c.query_row("SELECT demo_cursor FROM accounts WHERE id=?1", [acc.id], |r| r.get(0)).map_err(err)?;
+                    let my_index = demo_ids.iter().position(|i| *i == acc.id).unwrap_or(0);
+                    let mine: Vec<&seed::DemoMail> = pool.iter().filter(|d| d.acc_index == my_index).collect();
+                    let mut out = vec![];
+                    if let Some(d) = mine.get(cursor as usize) {
+                        let inbox = db::ensure_role_folder(&c, acc.id, "inbox")?;
+                        let nm = NewMessage {
+                            folder_id: inbox,
+                            account_id: acc.id,
+                            from_name: d.from.0.into(),
+                            from_addr: d.from.1.into(),
+                            to: format!("{} <{}>", acc.full_name, acc.email),
+                            subject: d.subject.into(),
+                            date: db::now_ms(),
+                            body_html: d.body.clone(),
+                            priority: 3,
+                            attachments: d.attachments.clone(),
+                            ..Default::default()
+                        };
+                        out.push(db::insert_message(&c, &nm)?);
+                        c.execute("UPDATE accounts SET demo_cursor=demo_cursor+1 WHERE id=?1", [acc.id]).map_err(err)?;
+                    }
+                    out
+                }
+                "imap" => match net::imap_sync(&c, &acc) {
+                    Ok(inc) => {
+                        res.errors.extend(inc.errors.into_iter().map(|e| format!("{}: {e}", acc.name)));
+                        inc.ids
+                    }
+                    Err(e) => {
+                        res.errors.push(format!("{}: {e}", acc.name));
+                        vec![]
+                    }
+                },
+                "pop3" => match net::pop_sync(&c, &acc) {
+                    Ok(inc) => inc.ids,
+                    Err(e) => {
+                        res.errors.push(format!("{}: {e}", acc.name));
+                        vec![]
+                    }
+                },
+                _ => vec![],
+            };
+            for id in ids {
+                let role: String = c
+                    .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
+                    .unwrap_or_default();
+                if role == "inbox" {
+                    res.new_mail.push(process_incoming(&c, &acc, id)?);
+                }
+            }
+        }
+        Ok(res)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------- accounts
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountInput {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub full_name: String,
+    pub kind: String,
+    pub in_host: String,
+    pub in_port: i64,
+    pub in_security: String,
+    pub out_host: String,
+    pub out_port: i64,
+    pub out_security: String,
+    pub username: String,
+    pub out_username: String,
+    pub password: Option<String>,
+    pub auth: String,
+    pub oauth_provider: String,
+    pub check_on_start: bool,
+    pub check_every: i64,
+    pub leave_on_server: bool,
+    pub junk_enabled: bool,
+    pub junk_move: bool,
+    pub junk_mark_read: bool,
+}
+
+fn input_to_account(a: &AccountInput, password: String) -> Account {
+    Account {
+        id: a.id,
+        name: a.name.clone(),
+        email: a.email.clone(),
+        full_name: a.full_name.clone(),
+        kind: a.kind.clone(),
+        in_host: a.in_host.trim().into(),
+        in_port: a.in_port,
+        in_security: a.in_security.clone(),
+        out_host: a.out_host.trim().into(),
+        out_port: a.out_port,
+        out_security: a.out_security.clone(),
+        username: a.username.trim().into(),
+        out_username: a.out_username.trim().into(),
+        has_password: !password.is_empty(),
+        password,
+        auth: if a.auth.is_empty() { "password".into() } else { a.auth.clone() },
+        oauth_provider: a.oauth_provider.clone(),
+        ..Default::default()
+    }
+}
+
+#[tauri::command]
+pub fn save_account(state: State<AppState>, a: AccountInput) -> R<i64> {
+    let c = conn!(state);
+    let auth = if a.auth.is_empty() { "password".to_string() } else { a.auth.clone() };
+    if a.id > 0 {
+        c.execute(
+            "UPDATE accounts SET name=?2,email=?3,full_name=?4,in_host=?5,in_port=?6,in_security=?7,out_host=?8,out_port=?9,out_security=?10,username=?11,out_username=?12,auth=?13,oauth_provider=?14,check_on_start=?15,check_every=?16,leave_on_server=?17,junk_enabled=?18,junk_move=?19,junk_mark_read=?20 WHERE id=?1",
+            params![a.id, a.name, a.email, a.full_name, a.in_host.trim(), a.in_port, a.in_security, a.out_host.trim(), a.out_port, a.out_security, a.username.trim(), a.out_username.trim(), auth, a.oauth_provider, a.check_on_start as i64, a.check_every, a.leave_on_server as i64, a.junk_enabled as i64, a.junk_move as i64, a.junk_mark_read as i64],
+        )
+        .map_err(err)?;
+        if let Some(p) = &a.password {
+            c.execute("UPDATE accounts SET password=?2 WHERE id=?1", params![a.id, crate::secrets::seal(p)?]).map_err(err)?;
+        }
+        return Ok(a.id);
+    }
+    let order: i64 = c.query_row("SELECT COALESCE(MAX(sort_order),0)+1 FROM accounts WHERE kind<>'local'", [], |r| r.get(0)).map_err(err)?;
+    c.execute(
+        "INSERT INTO accounts(name,email,full_name,kind,in_host,in_port,in_security,out_host,out_port,out_security,username,out_username,password,auth,oauth_provider,check_on_start,check_every,leave_on_server,junk_enabled,junk_move,junk_mark_read,sort_order,created)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,1,10,1,1,1,0,?16,?17)",
+        params![
+            if a.name.is_empty() { a.email.clone() } else { a.name.clone() }, a.email, a.full_name, a.kind, a.in_host.trim(), a.in_port, a.in_security, a.out_host.trim(), a.out_port, a.out_security,
+            a.username.trim(), a.out_username.trim(), crate::secrets::seal(a.password.as_deref().unwrap_or_default())?, auth, a.oauth_provider, order, db::now_ms()
+        ],
+    )
+    .map_err(err)?;
+    let id = c.last_insert_rowid();
+    for role in ["inbox", "drafts", "sent", "archive", "junk", "trash"] {
+        db::ensure_role_folder(&c, id, role)?;
+    }
+    if a.kind == "pop3" {
+        db::ensure_role_folder(&c, id, "templates")?;
+    }
+    db::save_record(&c, &Record { id: 0, kind: "identity".into(), parent_id: id, data: json!({
+        "name": a.full_name, "email": a.email, "replyTo": "", "organization": "", "signature": "", "signatureHtml": false, "isDefault": true, "composeHtml": true
+    })})?;
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn delete_account(state: State<AppState>, id: i64) -> R<()> {
+    let c = conn!(state);
+    let kind: String = c.query_row("SELECT kind FROM accounts WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+    if kind == "local" {
+        return Err("The local folders can't be removed.".into());
+    }
+    c.execute("DELETE FROM messages WHERE account_id=?1", [id]).map_err(err)?;
+    c.execute("DELETE FROM folders WHERE account_id=?1", [id]).map_err(err)?;
+    c.execute("DELETE FROM records WHERE kind IN ('identity','filter') AND parent_id=?1", [id]).map_err(err)?;
+    c.execute("DELETE FROM pop_seen WHERE account_id=?1", [id]).map_err(err)?;
+    c.execute("DELETE FROM accounts WHERE id=?1", [id]).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reorder_accounts(state: State<AppState>, ids: Vec<i64>) -> R<()> {
+    let c = conn!(state);
+    for (i, id) in ids.iter().enumerate() {
+        c.execute("UPDATE accounts SET sort_order=?2 WHERE id=?1 AND kind<>'local'", params![id, i as i64]).map_err(err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn autodetect(email: String) -> R<net::DetectResult> {
+    blocking(move || net::autodetect(email.trim())).await
+}
+
+#[tauri::command]
+pub async fn test_account(state: State<'_, AppState>, a: AccountInput) -> R<Vec<String>> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let mut pw = a.password.clone().unwrap_or_default();
+        if pw.is_empty() && a.id > 0 {
+            pw = db::account(&c, a.id)?.password;
+        }
+        let acc = input_to_account(&a, pw);
+        if acc.auth == "oauth2" && a.id == 0 {
+            return Ok(vec!["Sign-in accounts are checked after you sign in.".into()]);
+        }
+        net::test_account(&c, &acc)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider: String, email: String) -> R<String> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let t = net::oauth_sign_in(&c, &provider, &email)?;
+        if account_id > 0 {
+            net::save_tokens(&c, account_id, &t)?;
+        }
+        Ok(if t.refresh.is_empty() { "Signed in (no long-term token was granted).".into() } else { "Signed in.".into() })
+    })
+    .await
+}
