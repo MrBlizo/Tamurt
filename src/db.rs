@@ -1,4 +1,4 @@
-//! SQLite storage for Postwell: accounts, folders, messages, attachments and
+//! SQLite storage for Tamurt: accounts, folders, messages, attachments and
 //! JSON "records" (identities, tags, filters, contacts, lists, calendars, events, tasks).
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -500,7 +500,7 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
     let size = (m.body_html.len() + text.len() + m.attachments.iter().map(|a| a.2.len()).sum::<usize>()) as i64
         + m.raw.as_ref().map(|r| r.len() as i64).unwrap_or(0) / 2;
     let message_id = if m.message_id.is_empty() {
-        format!("<{}.{}@postwell.local>", now_ms(), rand::random::<u32>())
+        format!("<{}.{}@tamurt.local>", now_ms(), rand::random::<u32>())
     } else {
         m.message_id.clone()
     };
@@ -652,4 +652,131 @@ pub fn set_setting(conn: &Connection, key: &str, value: &Value) -> R<()> {
 
 pub fn setting_bool(conn: &Connection, key: &str, default: bool) -> bool {
     get_setting(conn, key).and_then(|v| v.as_bool()).unwrap_or(default)
+}
+
+/// Creates the tags, address books and calendar a new user starts with, when missing.
+pub fn ensure_defaults(conn: &Connection) -> R<()> {
+    let count = |kind: &str, extra: &str| -> R<i64> {
+        conn.query_row(&format!("SELECT COUNT(*) FROM records WHERE kind=?1 {extra}"), [kind], |r| r.get(0)).map_err(err)
+    };
+    if count("tag", "")? == 0 {
+        for (i, (key, name, color)) in [
+            ("important", "Important", "#d93838"),
+            ("work", "Work", "#e07b00"),
+            ("personal", "Personal", "#2e9e4f"),
+            ("todo", "To Do", "#13695e"),
+            ("later", "Later", "#8a4fd1"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            save_record(conn, &Record { id: 0, kind: "tag".into(), parent_id: 0, data: serde_json::json!({"key": key, "name": name, "color": color, "order": i}) })?;
+        }
+    }
+    if count("book", "AND json_extract(data,'$.kind')='personal'")? == 0 {
+        save_record(conn, &Record { id: 0, kind: "book".into(), parent_id: 0, data: serde_json::json!({"name": "Personal Contacts", "kind": "personal"}) })?;
+    }
+    if count("book", "AND json_extract(data,'$.kind')='collected'")? == 0 {
+        save_record(conn, &Record { id: 0, kind: "book".into(), parent_id: 0, data: serde_json::json!({"name": "Collected Addresses", "kind": "collected"}) })?;
+    }
+    if count("calendar", "")? == 0 {
+        save_record(conn, &Record { id: 0, kind: "calendar".into(), parent_id: 0, data: serde_json::json!({"name": "My Calendar", "color": "#1f5bff", "visible": true, "readOnly": false}) })?;
+    }
+    Ok(())
+}
+
+/// Removes the sample accounts, contacts, events and tasks that early test builds
+/// added to real databases. Runs once; everything the user made is left alone.
+pub fn remove_demo_data(conn: &Connection) -> R<()> {
+    if get_setting(conn, "app.demoRemoved").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let demo: Vec<i64> = {
+        let mut st = tx.prepare("SELECT id FROM accounts WHERE kind='demo'").map_err(err)?;
+        let ids = st.query_map([], |r| r.get(0)).map_err(err)?.filter_map(Result::ok).collect();
+        ids
+    };
+    for id in &demo {
+        tx.execute("DELETE FROM attachments WHERE message_id IN (SELECT id FROM messages WHERE account_id=?1)", [id]).map_err(err)?;
+        tx.execute("DELETE FROM messages WHERE account_id=?1", [id]).map_err(err)?;
+        tx.execute("DELETE FROM folders WHERE account_id=?1", [id]).map_err(err)?;
+        tx.execute("DELETE FROM records WHERE kind IN ('identity','filter') AND parent_id=?1", [id]).map_err(err)?;
+        tx.execute("DELETE FROM pop_seen WHERE account_id=?1", [id]).map_err(err)?;
+        tx.execute("DELETE FROM accounts WHERE id=?1", [id]).map_err(err)?;
+    }
+    if !demo.is_empty() {
+        // sample people all use reserved .example addresses
+        tx.execute("DELETE FROM records WHERE kind='contact' AND json_extract(data,'$.email') LIKE '%.example'", []).map_err(err)?;
+        tx.execute("DELETE FROM records WHERE kind='list' AND json_extract(data,'$.name')='Northwind team'", []).map_err(err)?;
+        const EVENTS: [&str; 9] = ["Team stand-up", "Design review", "Sprint planning", "Client call - Harbor Council", "Dentist", "Dinner with Jordan", "Climbing", "Mum's birthday", "Weekend trip"];
+        const TASKS: [&str; 6] = ["Send updated budget to Ravi", "Book printer for wayfinding signs", "Review typeface licence", "Pick up bike", "Buy flowers for Mum", "Renew library books"];
+        for t in EVENTS {
+            tx.execute("DELETE FROM records WHERE kind='event' AND json_extract(data,'$.title')=?1", [t]).map_err(err)?;
+        }
+        for t in TASKS {
+            tx.execute("DELETE FROM records WHERE kind='task' AND json_extract(data,'$.title')=?1", [t]).map_err(err)?;
+        }
+        // the sample "Work" calendar goes too, once nothing of the user's is in it
+        tx.execute(
+            "DELETE FROM records WHERE kind='calendar' AND json_extract(data,'$.name')='Work' AND json_extract(data,'$.color')='#e07b00'
+             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.kind IN ('event','task') AND r.parent_id=records.id)",
+            [],
+        )
+        .map_err(err)?;
+    }
+    tx.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('app.demoRemoved','true')", []).map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c
+    }
+
+    #[test]
+    fn fresh_database_gets_defaults_once() {
+        let c = mem();
+        ensure_defaults(&c).unwrap();
+        ensure_defaults(&c).unwrap();
+        assert_eq!(records(&c, "tag").unwrap().len(), 5);
+        assert_eq!(records(&c, "book").unwrap().len(), 2);
+        assert_eq!(records(&c, "calendar").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sample_data_is_removed_and_user_data_kept() {
+        let c = mem();
+        c.execute("INSERT INTO accounts(name,email,full_name,kind,in_host,in_port,out_host,out_port,username,check_on_start,sort_order,created) VALUES('Sam','sam@tamurt.example','Sam','demo','h',993,'h',465,'u',0,0,0)", []).unwrap();
+        let demo = c.last_insert_rowid();
+        c.execute("INSERT INTO accounts(name,email,full_name,kind,in_host,in_port,out_host,out_port,username,check_on_start,sort_order,created) VALUES('Me','me@gmail.com','Me','imap','imap.gmail.com',993,'smtp.gmail.com',465,'me',0,1,0)", []).unwrap();
+        let real = c.last_insert_rowid();
+        let f = create_folder(&c, demo, None, "Inbox", "inbox", "").unwrap();
+        c.execute("INSERT INTO messages(folder_id,account_id) VALUES(?1,?2)", params![f, demo]).ok();
+        let work = save_record(&c, &Record { id: 0, kind: "calendar".into(), parent_id: 0, data: serde_json::json!({"name": "Work", "color": "#e07b00"}) }).unwrap();
+        save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: work, data: serde_json::json!({"title": "Dentist"}) }).unwrap();
+        save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: 0, data: serde_json::json!({"title": "My own meeting"}) }).unwrap();
+        save_record(&c, &Record { id: 0, kind: "contact".into(), parent_id: 0, data: serde_json::json!({"email": "priya@northwind-studio.example"}) }).unwrap();
+        save_record(&c, &Record { id: 0, kind: "contact".into(), parent_id: 0, data: serde_json::json!({"email": "friend@gmail.com"}) }).unwrap();
+
+        remove_demo_data(&c).unwrap();
+
+        let kinds: Vec<String> = accounts(&c).unwrap().into_iter().map(|a| a.kind).collect();
+        assert!(!kinds.contains(&"demo".to_string()));
+        assert!(accounts(&c).unwrap().iter().any(|a| a.id == real));
+        let n = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(n("SELECT COUNT(*) FROM folders WHERE account_id NOT IN (SELECT id FROM accounts)"), 0);
+        assert_eq!(n("SELECT COUNT(*) FROM records WHERE kind='contact'"), 1);
+        assert_eq!(n("SELECT COUNT(*) FROM records WHERE kind='event'"), 1);
+        assert_eq!(n("SELECT COUNT(*) FROM records WHERE kind='calendar'"), 0);
+        // runs only once
+        save_record(&c, &Record { id: 0, kind: "contact".into(), parent_id: 0, data: serde_json::json!({"email": "test@site.example"}) }).unwrap();
+        remove_demo_data(&c).unwrap();
+        assert_eq!(n("SELECT COUNT(*) FROM records WHERE kind='contact'"), 2);
+    }
 }

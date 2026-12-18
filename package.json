@@ -1,17 +1,18 @@
 {
-  "name": "postwell",
+  "name": "tamurt",
   "private": true,
-  "version": "0.1.0",
-  "description": "Postwell - mail, contacts, calendar and tasks (by MrBlizo)",
+  "version": "0.2.0",
+  "description": "Tamurt - mail, contacts, calendar and tasks (by MrBlizo)",
   "author": "MrBlizo",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit -p tsconfig.json && vite build",
-    "icons": "echo Icons come from brand/postwell-logo.svg - see brand/README.md",
+    "icons": "echo Icons come from brand/tamurt-logo.svg - see brand/README.md",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-autostart": "^2.7.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide-react": "^0.460.0",

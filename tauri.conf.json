@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Postwell",
-  "version": "0.1.0",
-  "identifier": "com.mrblizo.postwell",
+  "productName": "Tamurt",
+  "version": "0.2.0",
+  "identifier": "com.mrblizo.tamurt",
   "build": {
     "frontendDist": "dist",
     "beforeBuildCommand": "npm run build"
@@ -22,8 +22,8 @@
     "publisher": "MrBlizo",
     "copyright": "Copyright 2026 MrBlizo",
     "category": "Productivity",
-    "shortDescription": "Postwell mail, contacts, calendar and tasks",
-    "longDescription": "Postwell is a desktop mail client with contacts, calendar and tasks.",
+    "shortDescription": "Tamurt mail, contacts, calendar and tasks",
+    "longDescription": "Tamurt is a desktop mail client with contacts, calendar and tasks.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,7 +41,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3NTdERTZFMDYyOTE0OTgKUldTWUZDa0didDVYNTllY052N01sQjdFeFhoMUgxeXJPU2ZEMGpnNmVGZXN3cVdhc0NjSk5yTlMK",
       "endpoints": [
-        "https://github.com/MrBlizo/postwell/releases/latest/download/latest.json"
+        "https://github.com/MrBlizo/tamurt/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

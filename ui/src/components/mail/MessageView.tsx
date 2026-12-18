@@ -292,13 +292,13 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
         )}
       </div>
       {m.junk && (
-        <div className="notice junk"><Flame size={16} /> Postwell thinks this message is junk mail.
+        <div className="notice junk"><Flame size={16} /> Tamurt thinks this message is junk mail.
           <button className="btn small" onClick={() => actions.junk([m], false)}>Not Junk</button>
         </div>
       )}
       {scam && <div className="notice warn"><AlertTriangle size={16} /> This message may be a scam: a link's text doesn't match where it goes.</div>}
       {hasRemote && !remoteOk && (
-        <div className="notice"><ShieldAlert size={16} /> To protect your privacy, Postwell blocked remote content in this message.
+        <div className="notice"><ShieldAlert size={16} /> To protect your privacy, Tamurt blocked remote content in this message.
           <button className="btn small" onClick={(e) => menuAt(e.currentTarget, [
             { label: "Show remote content this time", onClick: () => setAllowOnce(true) },
             { label: `Always show for ${m.fromAddr}`, onClick: () => app.setSetting("privacy.remoteAllowed", [...allowedSenders, m.fromAddr.toLowerCase()]) },

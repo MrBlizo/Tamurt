@@ -238,7 +238,7 @@ export function MessageList(props: {
 
   const onDragStart = (e: React.DragEvent, r: Row) => {
     const hs = props.selected.has(r.m.id) ? props.dragHeaders() : [r.m];
-    e.dataTransfer.setData("application/x-postwell-msgs", JSON.stringify(hs));
+    e.dataTransfer.setData("application/x-tamurt-msgs", JSON.stringify(hs));
     e.dataTransfer.effectAllowed = "copyMove";
   };
 

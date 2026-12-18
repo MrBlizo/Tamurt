@@ -50,8 +50,8 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
   const onDrop = async (e: React.DragEvent, folder: Folder) => {
     e.preventDefault();
     setDropOn(null);
-    const ids = e.dataTransfer.getData("application/x-postwell-msgs");
-    const fid = e.dataTransfer.getData("application/x-postwell-folder");
+    const ids = e.dataTransfer.getData("application/x-tamurt-msgs");
+    const fid = e.dataTransfer.getData("application/x-tamurt-folder");
     if (ids) {
       const headers = JSON.parse(ids);
       await actions.move(headers, folder.id, e.ctrlKey);
@@ -113,7 +113,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           onDragLeave={() => setDropOn((d) => (d === key ? null : d))}
           onDrop={(e) => onDrop(e, f)}
           draggable={!f.role}
-          onDragStart={(e) => e.dataTransfer.setData("application/x-postwell-folder", String(f.id))}
+          onDragStart={(e) => e.dataTransfer.setData("application/x-tamurt-folder", String(f.id))}
           title={f.name}
         >
           <span className="twisty" onClick={(e) => { e.stopPropagation(); if (kids.length) toggle(key); }}>

@@ -1,4 +1,4 @@
-// Draws the original Postwell icon (rounded tile, envelope, seal) and writes PNG + ICO files.
+// Draws the original Tamurt icon (rounded tile, envelope, seal) and writes PNG + ICO files.
 // Usage: node tools/make-icon.mjs <outDir>
 import { writeFileSync, mkdirSync } from "node:fs";
 import { deflateSync } from "node:zlib";

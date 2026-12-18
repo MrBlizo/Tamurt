@@ -9,7 +9,7 @@ export function UpdateBanner() {
   return (
     <div className="update-banner" role="status">
       <Download size={16} />
-      <span>{u.phase === "installing" ? `Installing Postwell ${u.version}…` : `Postwell ${u.version} is ready to install.`}</span>
+      <span>{u.phase === "installing" ? `Installing Tamurt ${u.version}…` : `Tamurt ${u.version} is ready to install.`}</span>
       {u.phase === "ready" && (
         <>
           <button className="btn primary small" onClick={() => installAndRestart()}>Restart now</button>

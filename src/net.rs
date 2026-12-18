@@ -63,7 +63,7 @@ fn known_provider(domain: &str, email: &str) -> Option<DetectResult> {
         incoming,
         outgoing: Some(cfg("smtp", smtp.0, smtp.1, smtp.2, email, auth)),
         oauth_provider: oauth.into(),
-        log: vec![format!("Found settings for {d} in Postwell's built-in provider list.")],
+        log: vec![format!("Found settings for {d} in Tamurt's built-in provider list.")],
     })
 }
 
@@ -306,9 +306,9 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
                     }
                 }
                 let body = if code.is_empty() {
-                    "<h2>Postwell sign-in was not completed.</h2><p>You can close this tab.</p>"
+                    "<h2>Tamurt sign-in was not completed.</h2><p>You can close this tab.</p>"
                 } else {
-                    "<h2>You're signed in to Postwell.</h2><p>You can close this tab and go back to Postwell.</p>"
+                    "<h2>You're signed in to Tamurt.</h2><p>You can close this tab and go back to Tamurt.</p>"
                 };
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
                 if !error.is_empty() {

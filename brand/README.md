@@ -1,8 +1,15 @@
-# Postwell brand
+# Tamurt brand
 
-- `postwell-logo.svg` — the mark: a "P" whose bowl is an envelope, flap cut out, no background. Used for the app icon and inside the app (`ui/src/components/Logo.tsx`).
-- `postwell-logo-tile.svg` — the same idea on a rounded blue-to-teal tile, for places that need a filled square (store listings, social previews).
+- `tamurt-logo.svg` — the mark: an envelope whose top edge is a snowy mountain ridge, with desert dunes across the front. No background. Used for the app icon and inside the app (`ui/src/components/Logo.tsx`).
 
-Colours: blue `#2B5BF0` → teal `#0B9E9A` (gradient, top-left to bottom-right).
+Colours:
 
-The files in `icons/` are rendered from `postwell-logo.svg` (32, 128, 256 and 512 px PNGs, and `icon.ico` with 16–256 px). `tools/make-icon.mjs` draws the old placeholder icon and is no longer used.
+| Name | Hex |
+|---|---|
+| Atlas green (mountains, app accent) | `#0F3D38`, lighter face `#17534A` |
+| Dune orange | `#F4A043` → `#E06E1E`, shadow `#CC5A1C` → `#963512` |
+| Sand / snow | `#F7EDDA` → `#EAD2AA` |
+
+Tagline: *Your digital home.*
+
+The files in `icons/` are rendered from `tamurt-logo.svg` (32, 128, 256 and 512 px PNGs, and `icon.ico` with 16–256 px). `tools/make-icon.mjs` draws an old placeholder icon and is not used.

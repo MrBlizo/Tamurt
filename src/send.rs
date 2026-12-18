@@ -3,7 +3,7 @@
 use crate::commands::{b64, AppState};
 use crate::conn;
 use crate::db::{self, err, Account, NewMessage, Record, R};
-use crate::{filters, junk, net, seed};
+use crate::{filters, junk, net};
 use base64::Engine;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -135,7 +135,7 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
     }
     let date = chrono::DateTime::from_timestamp_millis(o.date).unwrap_or_else(chrono::Utc::now);
     b = b.date(std::time::SystemTime::from(date));
-    b = b.user_agent("Postwell/1.0".into());
+    b = b.user_agent("Tamurt/1.0".into());
     if o.priority != 3 && o.priority != 0 {
         b = b.header(XPriority(o.priority.to_string()));
     }
@@ -335,7 +335,7 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
     let acc = db::account(c, m.account_id)?;
     let sent = db::ensure_role_folder(c, acc.id, "sent")?;
     let mut nm = compose_to_new(c, m, sent, acc.id)?;
-    nm.message_id = format!("<{}.{}@{}>", db::now_ms(), rand::random::<u32>(), m.from_addr.split('@').nth(1).unwrap_or("postwell.local"));
+    nm.message_id = format!("<{}.{}@{}>", db::now_ms(), rand::random::<u32>(), m.from_addr.split('@').nth(1).unwrap_or("tamurt.local"));
     let from = if m.from_name.is_empty() { m.from_addr.clone() } else { format!("{} <{}>", m.from_name, m.from_addr) };
     let out = Outgoing {
         from,
@@ -357,27 +357,13 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
     };
     let email = build_lettre(&out)?;
     let raw = email.formatted();
-    let mut delivered_locally = 0;
+    let delivered_locally = 0;
     let note = match acc.kind.as_str() {
         "imap" | "pop3" => {
             net::smtp_send(c, &acc, &email)?;
             "Message sent.".to_string()
         }
-        _ => {
-            let all: Vec<String> = m.to.iter().chain(m.cc.iter()).chain(m.bcc.iter()).map(|a| addr_of(a)).collect();
-            for a in db::accounts(c)? {
-                if a.kind == "demo" && all.contains(&a.email.to_lowercase()) {
-                    let inbox = db::ensure_role_folder(c, a.id, "inbox")?;
-                    if let Some(mut copy) = net::parse_raw(&raw, inbox, a.id) {
-                        copy.read = false;
-                        copy.raw = Some(raw.clone());
-                        db::insert_message(c, &copy)?;
-                        delivered_locally += 1;
-                    }
-                }
-            }
-            "Sample account: the message was stored in Sent (sample accounts have no real server).".to_string()
-        }
+        _ => "This account has no mail server, so the message was only saved in Sent.".to_string(),
     };
     nm.raw = Some(raw.clone());
     let sent_id = db::insert_message(c, &nm)?;
@@ -540,40 +526,13 @@ pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -
         let c = db::open(&path)?;
         let mut res = GetMailResult::default();
         if db::setting_bool(&c, "app.offline", false) {
-            res.errors.push("Postwell is working offline. Go online to get messages.".into());
+            res.errors.push("Tamurt is working offline. Go online to get messages.".into());
             return Ok(res);
         }
         let all = db::accounts(&c)?;
-        let demo_ids: Vec<i64> = all.iter().filter(|a| a.kind == "demo").map(|a| a.id).collect();
-        let pool = seed::demo_pool();
         for acc in all.into_iter().filter(|a| account_id.map(|x| x == a.id).unwrap_or(true)) {
             res.checked.push(acc.id);
             let ids: Vec<i64> = match acc.kind.as_str() {
-                "demo" => {
-                    let cursor: i64 = c.query_row("SELECT demo_cursor FROM accounts WHERE id=?1", [acc.id], |r| r.get(0)).map_err(err)?;
-                    let my_index = demo_ids.iter().position(|i| *i == acc.id).unwrap_or(0);
-                    let mine: Vec<&seed::DemoMail> = pool.iter().filter(|d| d.acc_index == my_index).collect();
-                    let mut out = vec![];
-                    if let Some(d) = mine.get(cursor as usize) {
-                        let inbox = db::ensure_role_folder(&c, acc.id, "inbox")?;
-                        let nm = NewMessage {
-                            folder_id: inbox,
-                            account_id: acc.id,
-                            from_name: d.from.0.into(),
-                            from_addr: d.from.1.into(),
-                            to: format!("{} <{}>", acc.full_name, acc.email),
-                            subject: d.subject.into(),
-                            date: db::now_ms(),
-                            body_html: d.body.clone(),
-                            priority: 3,
-                            attachments: d.attachments.clone(),
-                            ..Default::default()
-                        };
-                        out.push(db::insert_message(&c, &nm)?);
-                        c.execute("UPDATE accounts SET demo_cursor=demo_cursor+1 WHERE id=?1", [acc.id]).map_err(err)?;
-                    }
-                    out
-                }
                 "imap" => match net::imap_sync(&c, &acc) {
                     Ok(inc) => {
                         res.errors.extend(inc.errors.into_iter().map(|e| format!("{}: {e}", acc.name)));

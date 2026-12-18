@@ -312,7 +312,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       onDragLeave={() => setDragOver(false)}
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragOver(false); addFiles(Array.from(e.dataTransfer.files)); } }}>
       <div className="compose-titlebar" onDoubleClick={() => setMaximized((m) => !m)}>
-        <span className="ellipsis">Write: {data.subject || "(no subject)"} - Postwell</span>
+        <span className="ellipsis">Write: {data.subject || "(no subject)"} - Tamurt</span>
         <div className="win-btns">
           <button className="icon-btn tiny" title="Minimize" onClick={() => app.setComposeMin(win.id, true)}><Minimize2 size={13} /></button>
           <button className="icon-btn tiny" title={maximized ? "Restore" : "Maximize"} onClick={() => setMaximized((m) => !m)}>{maximized ? <Square size={12} /> : <Maximize2 size={13} />}</button>

@@ -1,7 +1,7 @@
-# Postwell — credits
+# Tamurt — credits
 
-Postwell is made by MrBlizo. The name, icon, artwork, sample mail, contacts and
-calendar data are original to Postwell.
+Tamurt is made by MrBlizo. The name, icon, artwork, sample mail, contacts and
+calendar data are original to Tamurt.
 
 ## Open-source parts
 

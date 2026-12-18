@@ -1,4 +1,4 @@
-/* Postwell - original styling by MrBlizo */
+/* Tamurt - original styling by MrBlizo */
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; overflow: hidden; }
@@ -6,8 +6,8 @@ body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
 
 .app {
   --bg: #f4f5f8; --surface: #ffffff; --surface2: #f8f9fb; --sunken: #eceef3; --border: #dfe2e9; --border2: #e9ebf0;
-  --text: #1d2330; --muted: #687286; --faint: #9aa3b2; --accent: #2b5bf0; --accent2: #1f47c4; --accent-soft: #dfe7fd; --accent-text: #ffffff;
-  --sel: #d9e3fc; --sel-strong: #2b5bf0; --hover: #eef1f5; --danger: #c43c3c; --warn: #b7791f; --ok: #2e8b57; --star: #e0a100; --junk: #d9622b;
+  --text: #1d2330; --muted: #687286; --faint: #9aa3b2; --accent: #13695e; --accent2: #0f3d38; --accent-soft: #dcefeb; --accent-text: #ffffff;
+  --sel: #d4ebe6; --sel-strong: #13695e; --hover: #eef1f5; --danger: #c43c3c; --warn: #b7791f; --ok: #2e8b57; --star: #e0a100; --junk: #d9622b;
   --shadow: 0 8px 28px rgba(20, 30, 50, .16), 0 1px 3px rgba(20, 30, 50, .1);
   --row: 26px; --radius: 7px;
   height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font-size: 13px;
@@ -15,8 +15,8 @@ body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
 .app.theme-dark {
   color-scheme: dark;
   --bg: #15181e; --surface: #1c2028; --surface2: #20252e; --sunken: #12151a; --border: #2c323d; --border2: #262b35;
-  --text: #e3e6ec; --muted: #98a1b0; --faint: #6c7482; --accent: #6b91ff; --accent2: #93afff; --accent-soft: #1e2a4a; --accent-text: #0b1020;
-  --sel: #22305a; --hover: #232833; --shadow: 0 8px 28px rgba(0, 0, 0, .5);
+  --text: #e3e6ec; --muted: #98a1b0; --faint: #6c7482; --accent: #4fbfae; --accent2: #7ed6c8; --accent-soft: #183a36; --accent-text: #06201c;
+  --sel: #1d3f3b; --hover: #232833; --shadow: 0 8px 28px rgba(0, 0, 0, .5);
 }
 .app.density-compact { --row: 22px; }
 .app.density-relaxed { --row: 31px; }
@@ -641,3 +641,37 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .update-panel .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
 .update-notes { max-width: 520px; max-height: 180px; overflow: auto; white-space: pre-wrap; text-align: left; background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--radius); padding: 8px 10px; font: 12px/1.45 "Segoe UI", sans-serif; }
 .danger-text { color: var(--danger); }
+
+/* first-run welcome */
+.welcome { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: radial-gradient(1200px 600px at 20% 0%, rgba(244,160,67,.18), transparent 60%), linear-gradient(160deg, #0f3d38, #0b2c29); animation: rise .25s ease-out; }
+.welcome-card { width: min(640px, 92vw); min-height: 470px; display: flex; flex-direction: column; background: var(--surface); color: var(--text); border-radius: 18px; box-shadow: 0 30px 80px rgba(0,0,0,.35); padding: 36px 40px 22px; }
+.welcome-step { flex: 1; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+.welcome-step h1 { margin: 8px 0 0; font-size: 26px; font-weight: 650; letter-spacing: -.01em; }
+.welcome-step .lead { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+.welcome-points { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 14px; text-align: left; width: 100%; max-width: 480px; }
+.welcome-points li { display: flex; gap: 14px; align-items: flex-start; }
+.welcome-points li > svg { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
+.welcome-points b { display: block; font-size: 14px; }
+.welcome-points span { color: var(--muted); font-size: 13px; }
+.welcome-themes { display: flex; gap: 12px; margin: 4px 0 18px; }
+.theme-card { display: flex; flex-direction: column; gap: 8px; align-items: stretch; padding: 8px; width: 150px; border: 2px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); cursor: pointer; }
+.theme-card.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.theme-preview { height: 70px; border-radius: 8px; display: grid; grid-template-columns: 26% 1fr; grid-template-rows: 22% 1fr; gap: 4px; padding: 6px; }
+.theme-preview i:nth-child(1) { grid-row: 1 / 3; border-radius: 4px; }
+.theme-preview i { border-radius: 4px; }
+.theme-card.light .theme-preview { background: #eef1f4; } .theme-card.light .theme-preview i { background: #ffffff; } .theme-card.light .theme-preview i:nth-child(2) { background: #13695e; }
+.theme-card.dark .theme-preview { background: #14181f; } .theme-card.dark .theme-preview i { background: #232833; } .theme-card.dark .theme-preview i:nth-child(2) { background: #4fbfae; }
+.theme-card.system .theme-preview { background: linear-gradient(90deg, #eef1f4 50%, #14181f 50%); } .theme-card.system .theme-preview i { background: rgba(128,128,128,.35); } .theme-card.system .theme-preview i:nth-child(2) { background: #13695e; }
+.theme-label { display: flex; gap: 6px; align-items: center; justify-content: center; font-size: 13px; }
+.welcome-options { display: flex; flex-direction: column; gap: 8px; text-align: left; width: 100%; max-width: 460px; }
+.welcome-step .btn.big { font-size: 15px; padding: 10px 22px; margin-top: 6px; display: inline-flex; gap: 8px; align-items: center; }
+.welcome-tip { margin-top: auto; text-align: left; font-size: 12.5px; color: var(--muted); background: var(--surface2); border: 1px solid var(--border2); border-radius: 10px; padding: 10px 12px; max-width: 480px; }
+.welcome-tip .link-btn { display: block; margin-top: 4px; }
+.welcome-nav { display: flex; align-items: center; gap: 8px; margin-top: 22px; }
+.welcome-nav .spacer { flex: 1; }
+.welcome-nav .btn { display: inline-flex; gap: 6px; align-items: center; }
+.welcome-nav .dots { display: flex; gap: 6px; }
+.welcome-nav .dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
+.welcome-nav .dots span.on { background: var(--accent); width: 22px; border-radius: 4px; }
+.wizard-tip { margin: 10px 0 4px; font-size: 12.5px; background: var(--accent-soft); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; }
+.wizard-tip .link-btn { display: block; margin: 4px 0 6px; }

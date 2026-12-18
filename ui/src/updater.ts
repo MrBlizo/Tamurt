@@ -1,5 +1,5 @@
-// Updates from GitHub releases (MrBlizo/postwell). Each release carries a signed
-// installer and latest.json; Postwell only installs files signed with its own key.
+// Updates from GitHub releases (MrBlizo/tamurt). Each release carries a signed
+// installer and latest.json; Tamurt only installs files signed with its own key.
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useSyncExternalStore } from "react";
@@ -72,7 +72,7 @@ export async function checkForUpdate(manual = false) {
   }
 }
 
-/** Runs the downloaded installer; Postwell closes, updates and starts again. */
+/** Runs the downloaded installer; Tamurt closes, updates and starts again. */
 export async function installAndRestart() {
   if (!pending || state.phase !== "ready") return;
   const version = state.version;
@@ -88,6 +88,6 @@ export async function installAndRestart() {
 function describe(e: unknown): string {
   const text = String((e as any)?.message ?? e);
   if (/network|connect|dns|timed? ?out|offline/i.test(text)) return "Couldn't reach GitHub. Check your internet connection and try again.";
-  if (/signature/i.test(text)) return "The update was rejected because its signature didn't match. Postwell will try again with the next release.";
+  if (/signature/i.test(text)) return "The update was rejected because its signature didn't match. Tamurt will try again with the next release.";
   return `Update failed: ${text}`;
 }

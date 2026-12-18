@@ -17,6 +17,7 @@ import { AdvancedSearchDialog, FolderPropsDialog, MessageTab, SearchTab, Shortcu
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64 } from "./util";
@@ -87,7 +88,7 @@ function DialogHost() {
     case "shortcuts": return <ShortcutsDialog onClose={close} />;
     case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
-    case "about": return <Dialog title="About Postwell" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
+    case "about": return <Dialog title="About Tamurt" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
     default: return null;
   }
 }
@@ -171,14 +172,6 @@ export default function App() {
     else if (kind === "search") app.openTab({ kind: "search", title: `Search: ${arg || ""}`, params: { text: arg || "" } });
     else if (kind === "today") app.setSetting("view.todayPane", true);
     else if (kind === "message" && arg) app.openTab({ kind: "message", title: "Message", params: { id: Number(arg) } });
-  }, [app.boot, app.accounts]);
-
-  // first run with no mail account yet: start at the account setup
-  const welcomed = useRef(false);
-  useEffect(() => {
-    if (welcomed.current || !app.boot || app.boot.openOnStart || !app.accounts.length) return;
-    welcomed.current = true;
-    if (!app.accounts.some((a) => a.kind !== "local")) app.openDialog("accountWizard");
   }, [app.boot, app.accounts]);
 
   // updates from GitHub releases: shortly after start, then every 6 hours
@@ -356,9 +349,9 @@ export default function App() {
     ]],
     ["Help", () => [
       { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
-      { label: "Troubleshooting Information", onClick: () => app.toast(`Postwell ${app.boot?.version} · data folder: ${app.boot?.dataDir}`) },
+      { label: "Troubleshooting Information", onClick: () => app.toast(`Tamurt ${app.boot?.version} · data folder: ${app.boot?.dataDir}`) },
       { separator: true },
-      { label: "About Postwell", onClick: () => app.openDialog("about") },
+      { label: "About Tamurt", onClick: () => app.openDialog("about") },
     ]],
   ];
 
@@ -402,7 +395,7 @@ export default function App() {
   const totals = app.folders.reduce((s, f) => ({ unread: s.unread + (f.role === "junk" || f.role === "trash" ? 0 : f.unread), total: s.total + f.total }), { unread: 0, total: 0 });
 
   if (!app.boot) {
-    return <div className="splash"><Logo size={64} /><p>Postwell</p>{app.status && <p className="muted">{app.status}</p>}</div>;
+    return <div className="splash"><Logo size={64} /><p>Tamurt</p>{app.status && <p className="muted">{app.status}</p>}</div>;
   }
 
   const appMenu: MenuItem[] = [
@@ -420,7 +413,7 @@ export default function App() {
     { label: "Message Filters...", onClick: () => app.openDialog("filters") },
     { separator: true },
     { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
-    { label: "About Postwell", onClick: () => app.openDialog("about") },
+    { label: "About Tamurt", onClick: () => app.openDialog("about") },
   ];
 
   return (
@@ -433,7 +426,7 @@ export default function App() {
         </div>
       )}
       <div className="tabbar">
-        <div className="brand" title="Postwell"><Logo size={22} /></div>
+        <div className="brand" title="Tamurt"><Logo size={22} /></div>
         <div className="tabs" role="tablist">
           {app.tabs.map((t) => (
             <div key={t.id} role="tab" aria-selected={t.id === app.active} className={"tab" + (t.id === app.active ? " active" : "")} onClick={() => app.selectTab(t.id)}
@@ -450,7 +443,7 @@ export default function App() {
           ))}
         </div>
         <GlobalSearch inputRef={searchRef} />
-        <button className="icon-btn app-menu-btn" title="Postwell menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={18} /></button>
+        <button className="icon-btn app-menu-btn" title="Tamurt menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={18} /></button>
       </div>
       <div className="main">
         {app.setting("view.spaces") && (
@@ -493,6 +486,7 @@ export default function App() {
       <MailAlerts />
       <Toasts />
       <UpdateBanner />
+      {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}
       <MenuHost />
     </div>
   );

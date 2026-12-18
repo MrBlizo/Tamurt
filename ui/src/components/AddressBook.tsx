@@ -141,7 +141,7 @@ export function AddressBookTab() {
   };
   const exportVcf = async () => {
     const text = shown.map((c) => toVcard(c.data)).join("\r\n");
-    try { const p = await api.writeTextFile("postwell-contacts.vcf", text); app.toast(`Exported ${shown.length} contacts to ${p}`, "ok"); } catch { downloadText("postwell-contacts.vcf", text, "text/vcard"); }
+    try { const p = await api.writeTextFile("tamurt-contacts.vcf", text); app.toast(`Exported ${shown.length} contacts to ${p}`, "ok"); } catch { downloadText("tamurt-contacts.vcf", text, "text/vcard"); }
   };
 
   const bookItem = (key: string, label: string, icon: React.ReactNode, count?: number, onCtx?: (e: React.MouseEvent) => void) => (

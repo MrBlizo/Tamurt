@@ -225,7 +225,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
           <button className="btn" onClick={() => app.openDialog("accountWizard")}>Add Mail Account...</button>
           <button className="btn" onClick={() => app.openDialog("filters", { accountId: accId })}><Filter size={14} /> Message Filters...</button>
           {form.kind !== "local" && <button className="btn danger" onClick={() => app.openDialog("confirm", {
-            title: "Remove Account", text: `Remove "${form.name}" and all of its local messages from Postwell? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
+            title: "Remove Account", text: `Remove "${form.name}" and all of its local messages from Tamurt? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
             onOk: async () => { await api.deleteAccount(form.id); await app.refresh(); app.invalidate(); setAccId(app.accounts.find((a) => a.id !== form.id)?.id || 0); },
           })}>Remove Account</button>}
         </div>
@@ -321,7 +321,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             {section === "copies" && (
               <section>
                 <h2>Copies & Folders</h2>
-                <p className="muted small">Where Postwell keeps copies of what you send, your drafts and templates.</p>
+                <p className="muted small">Where Tamurt keeps copies of what you send, your drafts and templates.</p>
                 {["sent", "drafts", "templates", "archive", "junk", "trash"].map((role) => {
                   const f = app.folders.find((x) => x.accountId === accId && x.role === role);
                   return <Field key={role} label={{ sent: "Sent copies in", drafts: "Drafts in", templates: "Templates in", archive: "Archives in", junk: "Junk in", trash: "Deleted messages in" }[role]!}><input disabled value={f ? f.name : "(created when first needed)"} /></Field>;
@@ -339,7 +339,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             {section === "junk" && (
               <section>
                 <h2>Junk Settings</h2>
-                <p className="muted small">Postwell learns from what you mark as Junk or Not Junk, then marks similar new mail by itself.</p>
+                <p className="muted small">Tamurt learns from what you mark as Junk or Not Junk, then marks similar new mail by itself.</p>
                 <Toggle checked={form.junkEnabled} onChange={(v) => set({ junkEnabled: v })} label="Enable adaptive junk mail controls for this account" />
                 <Toggle checked={form.junkMove} onChange={(v) => set({ junkMove: v })} label='Move new junk messages to the "Junk" folder' />
                 <Toggle checked={form.junkMarkRead} onChange={(v) => set({ junkMarkRead: v })} label="Mark messages determined to be junk as read" />

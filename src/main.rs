@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Postwell - mail, contacts, calendar and tasks. By MrBlizo.
+//! Tamurt - mail, contacts, calendar and tasks. By MrBlizo.
 
 mod commands;
 mod db;
@@ -7,7 +7,6 @@ mod filters;
 mod junk;
 mod net;
 mod secrets;
-mod seed;
 mod send;
 mod shot;
 
@@ -24,6 +23,28 @@ fn frontend_ready(state: tauri::State<AppState>) {
     }
 }
 
+/// Tamurt was first released as Postwell (0.1.0). On the first start after the rename,
+/// copy that database across so accounts and mail carry over. The old copy is left in place.
+fn bring_over_postwell_data(dir: &std::path::Path, db_path: &std::path::Path) {
+    if db_path.exists() {
+        return;
+    }
+    let Some(old_dir) = dir.parent().map(|p| p.join("com.mrblizo.postwell")) else { return };
+    let old = old_dir.join("postwell.sqlite");
+    if !old.exists() {
+        return;
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let from = old_dir.join(format!("postwell.sqlite{suffix}"));
+        if from.exists() {
+            let to = dir.join(format!("tamurt.sqlite{suffix}"));
+            if let Err(e) = std::fs::copy(&from, &to) {
+                eprintln!("Tamurt: could not copy {} from Postwell: {e}", from.display());
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let screenshot: Option<PathBuf> = args
@@ -35,32 +56,34 @@ fn main() {
             if p.is_absolute() { p } else { std::env::current_dir().unwrap_or_default().join(p) }
         });
 
-    // Sample accounts and mail live in their own database, so trying the demo
-    // (or taking a check screenshot) never touches real mail.
-    let demo = screenshot.is_some() || args.iter().any(|a| a == "--demo");
+    // started by Windows at sign-in: open minimised
+    let minimized = args.iter().any(|a| a == "--minimized");
 
     let open_on_start: Option<String> = args.iter().position(|a| a == "--open").and_then(|i| args.get(i + 1)).cloned();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .setup(move |app| {
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let db_path = dir.join(if demo { "postwell-demo.sqlite" } else { "postwell.sqlite" });
+            let db_path = dir.join("tamurt.sqlite");
+            bring_over_postwell_data(&dir, &db_path);
             let conn = db::open(&db_path)?;
             db::migrate(&conn)?;
             if let Err(e) = secrets::migrate_plaintext(&conn) {
-                eprintln!("Postwell: could not encrypt saved passwords yet: {e}");
+                eprintln!("Tamurt: could not encrypt saved passwords yet: {e}");
             }
-            if demo {
-                seed::seed(&conn)?;
+            if let Err(e) = db::remove_demo_data(&conn) {
+                eprintln!("Tamurt: could not remove sample data: {e}");
             }
+            db::ensure_defaults(&conn)?;
             db::local_account_id(&conn)?;
             app.manage(AppState { db: Mutex::new(conn), db_path, screenshot: screenshot.clone(), open_on_start: open_on_start.clone(), ready: Mutex::new(false) });
 
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Postwell")
+                .title("Tamurt")
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(900.0, 600.0)
                 .additional_browser_args(
@@ -74,6 +97,9 @@ fn main() {
                 }
             }
             let window = builder.build()?;
+            if minimized {
+                let _ = window.minimize();
+            }
 
             if let Some(out) = screenshot.clone() {
                 let handle = app.handle().clone();
@@ -145,5 +171,5 @@ fn main() {
             send::oauth_sign_in,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Postwell");
+        .expect("error while running Tamurt");
 }

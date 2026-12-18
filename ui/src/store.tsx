@@ -62,6 +62,7 @@ export const DEFAULTS: Record<string, any> = {
   "tasks.filter": "notCompleted",
   "app.checkOnStart": false,
   "app.autoUpdate": true,
+  "app.onboarded": false,
 };
 
 export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source";

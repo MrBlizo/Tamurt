@@ -1,4 +1,4 @@
-//! Tauri commands called by the Postwell interface: mail actions.
+//! Tauri commands called by the Tamurt interface: mail actions.
 
 use crate::db::{self, err, Account, FullMessage, MsgHeader, Record, R};
 use crate::{junk, net};

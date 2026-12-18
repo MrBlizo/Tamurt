@@ -1,8 +1,8 @@
-<p align="center"><img src="brand/postwell-logo.svg" width="96" alt="Postwell logo"></p>
+<p align="center"><img src="brand/tamurt-logo.svg" width="96" alt="Tamurt logo"></p>
 
-<h1 align="center">Postwell</h1>
+<h1 align="center">Tamurt</h1>
 
-<p align="center">Mail, contacts, calendar and tasks in one Windows app.</p>
+<p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one Windows app.</p>
 
 ## Features
 
@@ -20,7 +20,7 @@ Passwords and sign-in tokens are encrypted with Windows' per-user encryption (DP
 
 ## Install
 
-Download the latest `Postwell_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/postwell/releases/latest). No administrator rights are needed. Postwell checks for new versions on its own; you can also use **Settings > About Postwell > Check for updates**.
+Download the latest `Tamurt_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/tamurt/releases/latest). No administrator rights are needed. Tamurt checks for new versions on its own; you can also use **Settings > About Tamurt > Check for updates**.
 
 ## Build from source
 
@@ -30,8 +30,6 @@ Requires Node.js 22 and Rust (stable), on Windows 10 or 11.
 npm ci
 npx tauri build --config tauri.ci.conf.json   # installer in target/release/bundle/nsis
 ```
-
-`--demo` starts Postwell with sample accounts and mail in a separate database, so your real mail is never touched.
 
 ## Google and Microsoft sign-in
 

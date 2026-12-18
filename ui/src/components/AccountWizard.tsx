@@ -38,16 +38,23 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       setLog(r.log);
       if (r.incoming.length) {
         const imap = r.incoming.find((i) => i.protocol === "imap");
-        const first = imap || r.incoming[0];
+        let first = imap || r.incoming[0];
+        let out = r.outgoing;
+        // Browser sign-in needs an app key; without one, Gmail and others take an app password.
+        const hasKey = !!r.oauthProvider && !!String(app.setting(`oauth.${r.oauthProvider}.clientId`) || "").trim();
+        if (first.auth === "oauth2" && !hasKey) {
+          first = { ...first, auth: "password" };
+          if (out) out = { ...out, auth: "password" };
+        }
         setProtocol(first.protocol as any);
         setIncoming(first);
-        if (r.outgoing) setOutgoing(r.outgoing);
+        if (out) setOutgoing(out);
         setStep("found");
       } else {
         const domain = email.split("@")[1] || "";
         setIncoming({ protocol: "imap", host: `imap.${domain}`, port: 993, security: "ssl", username: email.trim(), auth: "password" });
         setOutgoing({ protocol: "smtp", host: `smtp.${domain}`, port: 465, security: "ssl", username: email.trim(), auth: "password" });
-        setError("Postwell couldn't find settings for this address. Please enter them below.");
+        setError("Tamurt couldn't find settings for this address. Please enter them below.");
         setStep("manual");
       }
     } catch (e) {
@@ -171,7 +178,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         <Logo size={40} />
         <div>
           <h2>Set up your existing email address</h2>
-          <p className="muted">Postwell finds your server settings automatically. Your password stays on this computer.</p>
+          <p className="muted">Tamurt finds your server settings automatically. Your password stays on this computer.</p>
         </div>
       </div>
       {error && <div className="notice error"><AlertCircle size={16} /> {error}</div>}
@@ -195,7 +202,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       )}
       {step === "found" && detect && (
         <div className="wizard-found">
-          <div className="notice ok"><CheckCircle2 size={16} /> {detect.source === "provider" ? "Configuration found in Postwell's provider list" : detect.source === "autoconfig" ? "Configuration found at your email provider" : "Configuration found by trying common server names"}</div>
+          <div className="notice ok"><CheckCircle2 size={16} /> {detect.source === "provider" ? "Configuration found in Tamurt's provider list" : detect.source === "autoconfig" ? "Configuration found at your email provider" : "Configuration found by trying common server names"}</div>
           <div className="proto-choice">
             {detect.incoming.some((i) => i.protocol === "imap") && (
               <label className={"proto-card" + (protocol === "imap" ? " on" : "")}>
@@ -218,6 +225,18 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
               <tr><th><ShieldCheck size={14} /> Sign-in</th><td colSpan={3}>{incoming.auth === "oauth2" ? `Browser sign-in with ${detect.oauthProvider === "google" ? "Google" : "Microsoft"} (OAuth2)` : "Password"}</td></tr>
             </tbody>
           </table>
+          {incoming.auth !== "oauth2" && detect.oauthProvider === "google" && (
+            <div className="wizard-tip">
+              <b>Gmail needs an app password.</b> Your normal Google password won't work here. In your Google Account turn on 2-Step Verification, create an app password, and paste it below.
+              <button className="link-btn" onClick={() => api.openExternal("https://myaccount.google.com/apppasswords")}>Open Google app passwords</button>
+              <Field label="App password"><input type="password" value={password} placeholder="16 letters, spaces are fine" onChange={(e) => setPassword(e.target.value.replace(/\s+/g, ""))} /></Field>
+            </div>
+          )}
+          {incoming.auth !== "oauth2" && detect.oauthProvider === "microsoft" && (
+            <div className="wizard-tip">
+              <b>Outlook.com and Hotmail only allow browser sign-in.</b> Add a Microsoft app key in Settings &gt; Privacy &amp; Security &gt; Sign-in app keys first; a password will be refused.
+            </div>
+          )}
           {incoming.auth === "oauth2" && (
             <p className="muted small">When you click Done, your browser opens the provider's sign-in page. This needs an OAuth app key in Settings &gt; Privacy &amp; Security. Without one, choose Configure manually and use an app password.</p>
           )}
@@ -242,7 +261,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         <div className="wizard-done">
           <CheckCircle2 size={40} className="ok-icon" />
           <h3>Account successfully created</h3>
-          <p className="muted">{email} is ready. Postwell is downloading your messages.</p>
+          <p className="muted">{email} is ready. Tamurt is downloading your messages.</p>
           {error && <p className="muted small">{error}</p>}
         </div>
       )}

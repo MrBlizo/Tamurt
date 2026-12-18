@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
+import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { api, errText, Tag } from "../api";
 import { useApp } from "../store";
 import { Field, Toggle } from "./Dialog";
@@ -46,7 +47,7 @@ export function SettingsTab({ params }: { params?: any }) {
     ["calendar", "Calendar", <CalendarDays size={16} />, "week start day starts ends reminder alarm length week numbers today"],
     ["tags", "Tags", <TagIcon size={16} />, "tags colors labels"],
     ["shortcuts", "Keyboard Shortcuts", <Keyboard size={16} />, "keys keyboard shortcuts"],
-    ["about", "About Postwell", <Info size={16} />, "version about data folder"],
+    ["about", "About Tamurt", <Info size={16} />, "version about data folder"],
   ];
   const matches = q ? nav.filter(([, l, , kw]) => `${l} ${kw}`.toLowerCase().includes(q.toLowerCase())) : nav;
 
@@ -71,6 +72,8 @@ export function SettingsTab({ params }: { params?: any }) {
               <div className="seg">{[["compact", "Compact"], ["normal", "Normal"], ["relaxed", "Relaxed"]].map(([v, l]) => <button key={v} className={s("app.density") === v ? "on" : ""} onClick={() => set("app.density", v)}>{l}</button>)}</div>
             </Field>
             <Field label="Font size"><input type="range" min={11} max={17} value={s("app.fontSize")} onChange={(e) => set("app.fontSize", Number(e.target.value))} /> <span className="muted">{s("app.fontSize")} px</span></Field>
+            <h3>Startup</h3>
+            <AutostartToggle />
             <h3>Layout</h3>
             <Toggle checked={s("view.menuBar")} onChange={(v) => set("view.menuBar", v)} label="Always show the menu bar (Alt shows it temporarily)" />
             <Toggle checked={s("view.spaces")} onChange={(v) => set("view.spaces", v)} label="Show the spaces toolbar" />
@@ -164,7 +167,7 @@ export function SettingsTab({ params }: { params?: any }) {
               </tbody>
             </table>
             <h3>Sign-in app keys (OAuth2)</h3>
-            <p className="muted small">Browser sign-in for Google and Microsoft needs an OAuth client ID that you register with them (as a desktop app with a loopback redirect). Postwell does not ship its own keys.</p>
+            <p className="muted small">Browser sign-in for Google and Microsoft needs an OAuth client ID that you register with them (as a desktop app with a loopback redirect). Tamurt does not ship its own keys.</p>
             {(["google", "microsoft"] as const).map((p) => (
               <div key={p} className="row2">
                 <Field label={`${p === "google" ? "Google" : "Microsoft"} client ID`}><input value={keys[`${p}Id`] ?? s(`oauth.${p}.clientId`) ?? ""} onChange={(e) => setKeys({ ...keys, [`${p}Id`]: e.target.value })} /></Field>
@@ -220,7 +223,7 @@ export function About() {
   return (
     <section className="about">
       <Logo size={72} />
-      <h2>Postwell</h2>
+      <h2>Tamurt</h2>
       <p>Version {app.boot?.version} · Published by MrBlizo</p>
       <p className="muted">Mail, contacts, calendar and tasks in one window.</p>
       <UpdatePanel />
@@ -230,15 +233,26 @@ export function About() {
   );
 }
 
+function AutostartToggle() {
+  const app = useApp();
+  const [on, setOn] = useState(false);
+  useEffect(() => { autostartIsOn().then(setOn).catch(() => {}); }, []);
+  const change = async (v: boolean) => {
+    try { await (v ? autostartOn() : autostartOff()); setOn(v); }
+    catch (e) { app.toast(`Couldn't change the Windows startup setting: ${e}`, "error"); }
+  };
+  return <Toggle checked={on} onChange={change} label="Start Tamurt when I sign in to Windows (minimised)" />;
+}
+
 function UpdatePanel() {
   const app = useApp();
   const u = useUpdate();
   const busy = u.phase === "checking" || u.phase === "downloading" || u.phase === "installing";
   const status =
     u.phase === "checking" ? "Checking GitHub for a new version…"
-    : u.phase === "downloading" ? `Downloading Postwell ${u.version}… ${u.percent}%`
-    : u.phase === "ready" ? `Postwell ${u.version} is downloaded and ready to install.`
-    : u.phase === "installing" ? `Installing Postwell ${u.version}…`
+    : u.phase === "downloading" ? `Downloading Tamurt ${u.version}… ${u.percent}%`
+    : u.phase === "ready" ? `Tamurt ${u.version} is downloaded and ready to install.`
+    : u.phase === "installing" ? `Installing Tamurt ${u.version}…`
     : u.phase === "upToDate" ? "You have the latest version."
     : u.phase === "error" ? u.message
     : "";

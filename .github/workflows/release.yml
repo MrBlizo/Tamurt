@@ -1,10 +1,10 @@
 # Publishes a GitHub release: run it from the Actions tab ("Run workflow"), or
 # push a tag like v0.1.0. The release is tagged v<version from tauri.conf.json>. The release holds
-# the Windows installer, its signature and latest.json, which Postwell's
+# the Windows installer, its signature and latest.json, which Tamurt's
 # built-in updater reads from .../releases/latest/download/latest.json.
 #
 # Needs two repository secrets (Settings > Secrets and variables > Actions):
-#   TAURI_SIGNING_PRIVATE_KEY           the contents of postwell.key
+#   TAURI_SIGNING_PRIVATE_KEY           the contents of tamurt.key
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the password chosen when making it
 name: Release
 
@@ -41,7 +41,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
-          releaseName: Postwell v__VERSION__
-          releaseBody: Download the Postwell setup file below. If Postwell is already installed, it updates itself.
+          releaseName: Tamurt v__VERSION__
+          releaseBody: Download the Tamurt setup file below. If Tamurt is already installed, it updates itself.
           releaseDraft: false
           prerelease: false

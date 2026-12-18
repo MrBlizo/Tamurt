@@ -95,8 +95,9 @@ mod dpapi {
         fn LocalFree(mem: *mut c_void) -> *mut c_void;
     }
 
-    /// Extra input mixed into the encryption so other programs can't decrypt Postwell's
-    /// secrets with a plain DPAPI call.
+    /// Extra input mixed into the encryption so other programs can't decrypt Tamurt's
+    /// secrets with a plain DPAPI call. It keeps the app's first name (Postwell) so
+    /// passwords saved before the rename still open.
     const ENTROPY: &[u8] = b"Postwell account secret v1";
 
     fn blob(data: &[u8]) -> Blob {

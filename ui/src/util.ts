@@ -212,9 +212,9 @@ export function parseIcs(text: string): Partial<EventData> | null {
 
 export function toIcs(events: { data: EventData }[]) {
   const f = (t: number) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MrBlizo//Postwell//EN"];
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MrBlizo//Tamurt//EN"];
   events.forEach((e, i) => {
-    lines.push("BEGIN:VEVENT", `UID:${e.data.start}-${i}@postwell`, `DTSTART:${f(e.data.start)}`, `DTEND:${f(e.data.end)}`, `SUMMARY:${e.data.title}`);
+    lines.push("BEGIN:VEVENT", `UID:${e.data.start}-${i}@tamurt`, `DTSTART:${f(e.data.start)}`, `DTEND:${f(e.data.end)}`, `SUMMARY:${e.data.title}`);
     if (e.data.location) lines.push(`LOCATION:${e.data.location}`);
     if (e.data.description) lines.push(`DESCRIPTION:${e.data.description.replace(/\n/g, "\\n")}`);
     const rr: Record<string, string> = { daily: "FREQ=DAILY", weekdays: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "FREQ=WEEKLY", monthly: "FREQ=MONTHLY", yearly: "FREQ=YEARLY" };
