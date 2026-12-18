@@ -41,6 +41,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [focusId, setFocusId] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<number | null>(null);
+  // ids of conversations the user opened or closed against the default
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [qf, setQf] = useState<QuickFilter>(emptyQF);
   const [contacts, setContacts] = useState<Set<string>>(new Set());
@@ -49,6 +50,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   const layout = app.setting<string>("view.layout");
   const listMode = app.setting<string>("view.listMode");
+  const collapsedByDefault = listMode === "cards" && app.setting<boolean>("view.collapseThreads") !== false;
+  const expandAll = () => setCollapsed(collapsedByDefault ? new Set(msgs.map((m) => m.threadId)) : new Set());
+  const collapseAll = () => setCollapsed(collapsedByDefault ? new Set() : new Set(msgs.map((m) => m.threadId)));
   const threaded = app.setting<boolean>("view.threaded");
   const sortKey = app.setting<string>("view.sortKey");
   const sortDir = app.setting<string>("view.sortDir");
@@ -134,10 +138,10 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   }, [msgs, qf, contacts, tabsOn, activeCat]);
 
   const rows = useMemo(() => buildRows(filtered, {
-    threaded, sortKey, sortDir, collapsed,
+    threaded, sortKey, sortDir, collapsed, collapsedByDefault,
     unreadThreadsOnly: threadsView === "unreadThreads",
     ctx: { sentLike, folderName: app.folderName, accountName: (id) => app.accountOf(id)?.name || "" },
-  }).filter((r) => threadsView !== "unread" || !r.m.read), [filtered, threaded, sortKey, sortDir, collapsed, sentLike, threadsView, app.folderName, app.accountOf]);
+  }).filter((r) => threadsView !== "unread" || !r.m.read), [filtered, threaded, sortKey, sortDir, collapsed, collapsedByDefault, sentLike, threadsView, app.folderName, app.accountOf]);
 
   const byId = useMemo(() => new Map(msgs.map((m) => [m.id, m])), [msgs]);
   const selHeaders = useMemo(() => [...selected].map((id) => byId.get(id)).filter(Boolean) as MsgHeader[], [selected, byId]);
@@ -285,8 +289,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         case "Delete": actions.del(hs, e.shiftKey); break;
         case "ArrowRight": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && r.collapsed) toggleThread(r); else return; break; }
         case "ArrowLeft": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && !r.collapsed) toggleThread(r); else return; break; }
-        case "*": setCollapsed(new Set()); break;
-        case "\\": setCollapsed(new Set(msgs.map((m) => m.threadId))); break;
+        case "*": expandAll(); break;
+        case "\\": collapseAll(); break;
         case "F8": app.setSetting("view.messagePane", !showMsgPane); break;
         default: {
           const lk = key.toLowerCase();
@@ -378,8 +382,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     { separator: true },
     { label: "Inbox tabs (Primary, Promotions, Social…)", checked: app.setting<boolean>("view.inboxTabs") !== false, onClick: () => app.setSetting("view.inboxTabs", app.setting<boolean>("view.inboxTabs") === false) },
     { separator: true },
-    { label: "Expand All Threads", shortcut: "*", onClick: () => setCollapsed(new Set()) },
-    { label: "Collapse All Threads", shortcut: "\\", onClick: () => setCollapsed(new Set(msgs.map((m) => m.threadId))) },
+    { label: "Expand All Threads", shortcut: "*", onClick: expandAll },
+    { label: "Collapse All Threads", shortcut: "\\", onClick: collapseAll },
   ];
 
   const list = (

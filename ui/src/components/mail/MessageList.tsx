@@ -55,7 +55,7 @@ export function sortValue(m: MsgHeader, key: string, ctx: { sentLike: boolean; f
   }
 }
 
-export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey: string; sortDir: string; collapsed: Set<number>; ctx: Parameters<typeof sortValue>[2]; unreadThreadsOnly?: boolean }): Row[] {
+export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey: string; sortDir: string; collapsed: Set<number>; ctx: Parameters<typeof sortValue>[2]; unreadThreadsOnly?: boolean; collapsedByDefault?: boolean }): Row[] {
   const dir = opts.sortDir === "asc" ? 1 : -1;
   const cmp = (a: MsgHeader, b: MsgHeader) => {
     const va = sortValue(a, opts.sortKey, opts.ctx), vb = sortValue(b, opts.sortKey, opts.ctx);
@@ -99,9 +99,12 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
     const root = ordered[0];
     const unread = list.filter((m) => !m.read).length;
     if (opts.unreadThreadsOnly && !unread) continue;
-    const isCollapsed = list.length > 1 && opts.collapsed.has(root.threadId) ? true : false;
+    const flipped = opts.collapsed.has(root.threadId);
+    const isCollapsed = list.length > 1 && (opts.collapsedByDefault ? !flipped : flipped);
     const latest = list.reduce((a, b) => Math.max(a, b.date), 0);
-    rows.push({ m: root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest });
+    // a closed conversation shows (and opens) its newest message, like Outlook and Gmail
+    const newest = list.reduce((a, b) => (b.date >= a.date ? b : a));
+    rows.push({ m: isCollapsed && opts.collapsedByDefault ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest });
     if (!isCollapsed) for (const m of ordered.slice(1)) rows.push({ m, depth: depth.get(m.id) || 1, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest });
   }
   return rows;
@@ -300,11 +303,17 @@ export function MessageList(props: {
       <div className="ol-list">
         <div className="ol-head">
           {selectAllBox}
-          <div className="ol-tabs" role="tablist">
-            <button role="tab" className={filter === "all" ? "on" : ""} onClick={() => app.setSetting("view.threadsFilter", "all")}>All</button>
-            <button role="tab" className={filter === "unread" ? "on" : ""} onClick={() => app.setSetting("view.threadsFilter", "unread")}>Unread</button>
-          </div>
-          <span className="ol-spacer" />
+          {catTabs ? <span className="ol-spacer" /> : (
+            <div className="ol-tabs" role="tablist">
+              <button role="tab" className={filter === "all" ? "on" : ""} onClick={() => app.setSetting("view.threadsFilter", "all")}>All</button>
+              <button role="tab" className={filter === "unread" ? "on" : ""} onClick={() => app.setSetting("view.threadsFilter", "unread")}>Unread</button>
+            </div>
+          )}
+          {!catTabs && <span className="ol-spacer" />}
+          {catTabs && (
+            <button className={"ol-chip" + (filter === "unread" ? " on" : "")} title="Show only unread messages"
+              onClick={() => app.setSetting("view.threadsFilter", filter === "unread" ? "all" : "unread")}><Mail size={13} /> Unread</button>
+          )}
           {checking && <span className="ol-selcount">{props.selected.size} selected</span>}
           <button className="ol-sort" title="Sort" onClick={(e) => menuAt(e.currentTarget, sortMenu())}>
             {sortDir === "asc" ? <ArrowUp size={14} /> : <ArrowDown size={14} />} By {sortLabel}
