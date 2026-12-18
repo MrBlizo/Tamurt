@@ -4,6 +4,8 @@
 
 <p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one Windows app.</p>
 
+Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/tamurt/) · [Privacy policy](https://mrblizo.github.io/tamurt/privacy.html)
+
 ## Features
 
 - Several IMAP and POP3 accounts, with server settings found automatically
@@ -33,7 +35,7 @@ npx tauri build --config tauri.ci.conf.json   # installer in target/release/bund
 
 ## Google and Microsoft sign-in
 
-Sign-in with Google or Microsoft needs an OAuth client ID. Add your own in **Settings > Privacy & Security > Sign-in app keys**. Password and app-password sign-in work without one.
+Official builds include Tamurt's own Google sign-in key, so Gmail users click **Sign in with Google** and approve Tamurt in their browser. The key is added at build time from the repository secrets `TAMURT_GOOGLE_CLIENT_ID` and `TAMURT_GOOGLE_CLIENT_SECRET` (and `TAMURT_MS_CLIENT_ID` for Microsoft). If you build Tamurt yourself without them, add your own key in **Settings > Privacy & Security > Sign-in app keys**, or use an app password.
 
 ## Credits
 
