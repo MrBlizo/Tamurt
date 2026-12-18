@@ -3,9 +3,11 @@
 # the Windows installer, its signature and latest.json, which Tamurt's
 # built-in updater reads from .../releases/latest/download/latest.json.
 #
-# Needs two repository secrets (Settings > Secrets and variables > Actions):
-#   TAURI_SIGNING_PRIVATE_KEY           the contents of tamurt.key
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the password chosen when making it
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   TAURI_SIGNING_PRIVATE_KEY     the update-signing key, postwell.key (required)
+#   TAMURT_GOOGLE_CLIENT_ID       Tamurt's Google sign-in key (optional; without it Gmail uses app passwords)
+#   TAMURT_GOOGLE_CLIENT_SECRET   the secret that goes with it
+#   TAMURT_MS_CLIENT_ID           Tamurt's Microsoft sign-in key (optional)
 name: Release
 
 on:
@@ -39,6 +41,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAMURT_GOOGLE_CLIENT_ID: ${{ secrets.TAMURT_GOOGLE_CLIENT_ID }}
+          TAMURT_GOOGLE_CLIENT_SECRET: ${{ secrets.TAMURT_GOOGLE_CLIENT_SECRET }}
+          TAMURT_MS_CLIENT_ID: ${{ secrets.TAMURT_MS_CLIENT_ID }}
         with:
           tagName: v__VERSION__
           releaseName: Tamurt v__VERSION__

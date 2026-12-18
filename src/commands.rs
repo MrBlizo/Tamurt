@@ -55,6 +55,7 @@ pub struct Boot {
     open_on_start: Option<String>,
     version: String,
     data_dir: String,
+    oauth_built_in: serde_json::Value,
 }
 
 #[tauri::command]
@@ -81,6 +82,10 @@ pub fn bootstrap(state: State<AppState>) -> R<Boot> {
         open_on_start: state.open_on_start.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         data_dir: state.db_path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        oauth_built_in: serde_json::json!({
+            "google": net::built_in_keys("google").is_some(),
+            "microsoft": net::built_in_keys("microsoft").is_some(),
+        }),
     })
 }
 

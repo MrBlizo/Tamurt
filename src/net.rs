@@ -246,9 +246,30 @@ pub struct Tokens {
     pub expires_in: i64,
 }
 
+/// Tamurt's own sign-in keys, put in at build time from GitHub secrets so they are not in
+/// the source. Desktop apps can't keep these truly secret; Google and Microsoft treat
+/// installed-app keys as public and rely on the browser sign-in and PKCE instead.
+pub fn built_in_keys(provider: &str) -> Option<(&'static str, &'static str)> {
+    let (id, secret) = match provider {
+        "google" => (option_env!("TAMURT_GOOGLE_CLIENT_ID"), option_env!("TAMURT_GOOGLE_CLIENT_SECRET")),
+        "microsoft" => (option_env!("TAMURT_MS_CLIENT_ID"), Some("")),
+        _ => (None, None),
+    };
+    match id {
+        Some(id) if !id.trim().is_empty() => Some((id.trim(), secret.unwrap_or("").trim())),
+        _ => None,
+    }
+}
+
 fn client_keys(conn: &Connection, provider: &str) -> R<(String, String)> {
-    let id = db::get_setting(conn, &format!("oauth.{provider}.clientId")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
-    let secret = db::get_setting(conn, &format!("oauth.{provider}.clientSecret")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
+    let mut id = db::get_setting(conn, &format!("oauth.{provider}.clientId")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
+    let mut secret = db::get_setting(conn, &format!("oauth.{provider}.clientSecret")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
+    if id.trim().is_empty() {
+        if let Some((bid, bsecret)) = built_in_keys(provider) {
+            id = bid.to_string();
+            secret = bsecret.to_string();
+        }
+    }
     if id.trim().is_empty() {
         return Err(format!(
             "Sign-in with {} needs an app key. Add your own OAuth client ID in Settings > Privacy & Security > Sign-in app keys, or use a password / app password instead.",

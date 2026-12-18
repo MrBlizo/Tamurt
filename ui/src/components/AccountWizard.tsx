@@ -41,7 +41,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         let first = imap || r.incoming[0];
         let out = r.outgoing;
         // Browser sign-in needs an app key; without one, Gmail and others take an app password.
-        const hasKey = !!r.oauthProvider && !!String(app.setting(`oauth.${r.oauthProvider}.clientId`) || "").trim();
+        const hasKey = !!r.oauthProvider && (!!app.boot?.oauthBuiltIn?.[r.oauthProvider] || !!String(app.setting(`oauth.${r.oauthProvider}.clientId`) || "").trim());
         if (first.auth === "oauth2" && !hasKey) {
           first = { ...first, auth: "password" };
           if (out) out = { ...out, auth: "password" };
@@ -88,6 +88,8 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
     } catch (e) { setError(errText(e)); } finally { setTesting(false); }
   };
 
+  const providerName = detect?.oauthProvider === "microsoft" ? "Microsoft" : "Google";
+
   const finish = async () => {
     setError("");
     if (incoming.auth !== "oauth2" && !password) { setError("Please enter your password (or an app password from your provider)."); return; }
@@ -103,7 +105,12 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         try {
           await api.oauthSignIn(id, input.oauthProvider, input.email);
         } catch (e) {
-          setError(`The account was added, but sign-in didn't finish: ${errText(e)}`);
+          // don't keep an account that can't sign in
+          await api.deleteAccount(id).catch(() => {});
+          await app.refresh();
+          setError(`Sign-in didn't finish: ${errText(e)} You can try again, or use an app password instead.`);
+          setStep("found");
+          return;
         }
       }
       await app.refresh();
@@ -156,7 +163,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
           <button className="btn" onClick={() => setStep("manual")}>Configure manually</button>
           <div className="grow" />
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={finish}>Done</button>
+          <button className="btn primary" onClick={finish}>{incoming.auth === "oauth2" ? `Sign in with ${providerName}` : "Done"}</button>
         </>;
       case "manual":
         return <>
@@ -229,6 +236,9 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
             <div className="wizard-tip">
               <b>Gmail needs an app password.</b> Your normal Google password won't work here. In your Google Account turn on 2-Step Verification, create an app password, and paste it below.
               <button className="link-btn" onClick={() => api.openExternal("https://myaccount.google.com/apppasswords")}>Open Google app passwords</button>
+              {(!!app.boot?.oauthBuiltIn?.google || !!String(app.setting("oauth.google.clientId") || "").trim()) && (
+                <button className="link-btn" onClick={() => { setIncoming({ ...incoming, auth: "oauth2" }); setOutgoing({ ...outgoing, auth: "oauth2" }); }}>Sign in with Google instead</button>
+              )}
               <Field label="App password"><input type="password" value={password} placeholder="16 letters, spaces are fine" onChange={(e) => setPassword(e.target.value.replace(/\s+/g, ""))} /></Field>
             </div>
           )}
@@ -238,7 +248,10 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
             </div>
           )}
           {incoming.auth === "oauth2" && (
-            <p className="muted small">When you click Done, your browser opens the provider's sign-in page. This needs an OAuth app key in Settings &gt; Privacy &amp; Security. Without one, choose Configure manually and use an app password.</p>
+            <div className="wizard-tip">
+              <b>Sign in with {providerName}.</b> Your browser opens {providerName}'s own sign-in page. Choose your account and allow Tamurt to read and send your mail, then come back here. Tamurt never sees your {providerName} password.
+              <button className="link-btn" onClick={() => { setIncoming({ ...incoming, auth: "password" }); setOutgoing({ ...outgoing, auth: "password" }); }}>Use an app password instead</button>
+            </div>
           )}
           {log.length > 0 && <details className="log"><summary>Details</summary>{log.map((l, i) => <div key={i}>{l}</div>)}</details>}
         </div>
