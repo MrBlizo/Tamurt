@@ -198,12 +198,12 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
         "google" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
-            scope: "https://mail.google.com/",
+            scope: "openid email https://mail.google.com/",
         }),
         "microsoft" => Some(OAuthProvider {
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-            scope: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/POP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access",
+            scope: "openid profile email offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/POP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
         }),
         _ => None,
     }
@@ -211,6 +211,35 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
 
 fn b64url(data: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+fn urldec(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16) {
+                    Ok(v) => { out.push(v); i += 3; continue; }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reads the email address from an OpenID id_token. It came straight from the provider's
+/// token endpoint over TLS, so only the payload is read; the signature isn't checked.
+fn id_token_email(id_token: &str) -> String {
+    let Some(payload) = id_token.split('.').nth(1) else { return String::new() };
+    let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')) else { return String::new() };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return String::new() };
+    v["email"].as_str().or(v["preferred_username"].as_str()).unwrap_or("").to_string()
 }
 
 fn urlenc(s: &str) -> String {
@@ -293,9 +322,12 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
     use sha2::Digest;
     let challenge = b64url(&sha2::Sha256::digest(verifier.as_bytes()));
     let state = format!("{:x}", rand::random::<u64>());
+    // Always show the account chooser, so the browser's default account isn't picked
+    // silently when the user is signed in to several.
+    let prompt = if provider == "google" { "select_account consent" } else { "select_account" };
     let url = format!(
-        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent&login_hint={}",
-        p.auth_url, urlenc(&client_id), urlenc(&redirect), urlenc(p.scope), challenge, state, urlenc(login_hint)
+        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt={}&login_hint={}",
+        p.auth_url, urlenc(&client_id), urlenc(&redirect), urlenc(p.scope), challenge, state, urlenc(prompt), urlenc(login_hint)
     );
     open_browser(&url);
     listener.set_nonblocking(true).map_err(err)?;
@@ -318,7 +350,7 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
                 for kv in query.split('&') {
                     let mut it = kv.splitn(2, '=');
                     let k = it.next().unwrap_or("");
-                    let v = it.next().unwrap_or("").replace("%2F", "/").replace("%2B", "+").replace("%3D", "=");
+                    let v = urldec(it.next().unwrap_or(""));
                     match k {
                         "code" => code = v,
                         "state" => got_state = v,
@@ -358,7 +390,24 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
         form.push(("client_secret", secret));
     }
     let pairs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let resp: serde_json::Value = a.post(p.token_url).send_form(&pairs).map_err(err)?.into_json().map_err(err)?;
+    let resp: serde_json::Value = match a.post(p.token_url).send_form(&pairs) {
+        Ok(r) => r.into_json().map_err(err)?,
+        Err(ureq::Error::Status(_, r)) => r.into_json().unwrap_or_default(),
+        Err(e) => return Err(err(e)),
+    };
+    if resp["access_token"].as_str().unwrap_or("").is_empty() {
+        let why = resp["error_description"].as_str().or(resp["error"].as_str()).unwrap_or("no access token in the answer");
+        return Err(format!("The sign-in service refused Tamurt: {why}"));
+    }
+    // The account picked in the browser must be the one being added.
+    let chosen = id_token_email(resp["id_token"].as_str().unwrap_or(""));
+    if !chosen.is_empty() && !login_hint.trim().is_empty() && !chosen.eq_ignore_ascii_case(login_hint.trim()) {
+        return Err(format!(
+            "You signed in as {chosen} in the browser, but this account is {}. Try again and choose {} in the account list.",
+            login_hint.trim(),
+            login_hint.trim()
+        ));
+    }
     Ok(Tokens {
         access: resp["access_token"].as_str().unwrap_or("").into(),
         refresh: resp["refresh_token"].as_str().unwrap_or("").into(),
@@ -891,4 +940,25 @@ pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
         }
     }
     Ok(log)
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_redirect_values() {
+        assert_eq!(urldec("4%2F0AbC-d_e.f"), "4/0AbC-d_e.f");
+        assert_eq!(urldec("a+b%3D%3D"), "a b==");
+        assert_eq!(urldec("100%"), "100%");
+    }
+
+    #[test]
+    fn reads_email_from_id_token() {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"email":"me@gmail.com","sub":"1"}"#);
+        assert_eq!(id_token_email(&format!("h.{payload}.s")), "me@gmail.com");
+        let ms = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"preferred_username":"me@outlook.com"}"#);
+        assert_eq!(id_token_email(&format!("h.{ms}.s")), "me@outlook.com");
+        assert_eq!(id_token_email("garbage"), "");
+    }
 }

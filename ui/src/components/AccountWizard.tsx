@@ -269,7 +269,14 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
           {log.length > 0 && <div className="log">{log.map((l, i) => <div key={i}>{l}</div>)}</div>}
         </div>
       )}
-      {step === "creating" && <div className="detecting"><Loader2 size={18} className="spin" /> Checking your password and creating the account...</div>}
+      {step === "creating" && (
+        <div className="detecting">
+          <Loader2 size={18} className="spin" />
+          {incoming.auth === "oauth2"
+            ? <span>Waiting for you to sign in with {providerName} in your browser. Choose <b>{email.trim()}</b> in the account list, then come back here.</span>
+            : <span>Checking your password and creating the account...</span>}
+        </div>
+      )}
       {step === "done" && (
         <div className="wizard-done">
           <CheckCircle2 size={40} className="ok-icon" />

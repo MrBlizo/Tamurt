@@ -675,3 +675,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .welcome-nav .dots span.on { background: var(--accent); width: 22px; border-radius: 4px; }
 .wizard-tip { margin: 10px 0 4px; font-size: 12.5px; background: var(--accent-soft); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; }
 .wizard-tip .link-btn { display: block; margin: 4px 0 6px; }
+
+/* WebView2 adds its own eye button to password boxes; Tamurt has its own */
+input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display: none; }
