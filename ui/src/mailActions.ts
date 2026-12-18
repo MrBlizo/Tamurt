@@ -1,6 +1,6 @@
 import { api, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
 import { useApp } from "./store";
-import { escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml } from "./util";
+import { escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
 
 type App = ReturnType<typeof useApp>;
 
@@ -140,6 +140,13 @@ export function useMailActions() {
     },
     async forward(id: number, how?: "inline" | "attachment") {
       await withErr(async () => app.openCompose(await buildForward(app, await open(id), how || app.setting("compose.forwardAs"))));
+    },
+    async newFromTemplate(id: number) {
+      await withErr(async () => {
+        const c = composeFromStored(app, await open(id), false);
+        const me = { myName: c.fromName, myEmail: c.fromAddr };
+        app.openCompose({ ...c, subject: fillTemplate(c.subject, me), bodyHtml: fillTemplate(c.bodyHtml, me), bodyText: fillTemplate(c.bodyText, me) });
+      });
     },
     async editAsNew(id: number) {
       await withErr(async () => app.openCompose(composeFromStored(app, await open(id), false)));

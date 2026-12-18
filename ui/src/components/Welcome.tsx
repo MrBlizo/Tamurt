@@ -86,6 +86,7 @@ export function Welcome() {
               {hasAccount ? "Start using Tamurt" : <><Mail size={16} /> Add an email account</>}
             </button>
             {hasAccount && <button className="link-btn" onClick={() => finish(true)}>Add another account</button>}
+            <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("thunderbirdImport"); }}>Coming from Thunderbird? Import your accounts, contacts and calendar</button>
             <div className="welcome-tip">
               <b>Gmail, Yahoo or iCloud?</b> Use an <i>app password</i> instead of your normal password. For Gmail: Google Account → Security → 2-Step Verification → App passwords.
               <button className="link-btn" onClick={() => api.openExternal("https://myaccount.google.com/apppasswords")}>Open Google app passwords</button>

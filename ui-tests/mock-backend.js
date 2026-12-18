@@ -27,17 +27,23 @@
     outHost: "smtp.gmail.com", outPort: 465, outSecurity: "ssl", username: "test@gmail.com", outUsername: "", hasPassword: false, auth: "oauth2",
     oauthProvider: "google", oauthSignedIn: true, checkOnStart: true, checkEvery: 10, leaveOnServer: true, junkEnabled: true, junkMove: true, junkMarkRead: false, sortOrder: 0,
   };
+  // a second account (Outlook) with its own Inbox, for All Inboxes
+  const outlook = { ...account, id: 7, name: "me@outlook.com", email: "me@outlook.com", inHost: "outlook.office365.com", oauthProvider: "microsoft", sortOrder: 1 };
+  folders.push({ id: 9, accountId: 7, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 2, total: 3, size: 0 });
+  folders.push({ id: 10, accountId: 1, parentId: null, name: "Templates", role: "templates", remotePath: "", favorite: false, sortOrder: 5, unread: 0, total: 1, size: 0 });
+  for (let i = 0; i < 3; i++) msgs.push({ ...msgs[i], id: N + 1 + i, folderId: 9, accountId: 7, subject: `Outlook mail ${i + 1}`, messageId: `<o${i}@x>`, threadId: N + 1 + i, date: now - i * 1000 - 500 });
+  msgs.push({ ...msgs[0], id: N + 10, folderId: 10, subject: "Thanks {{first name}}", messageId: "<t@x>", threadId: N + 10, category: "" });
   const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
   const callbacks = new Map();
   const listeners = new Map();
   let cb = 1;
   const calls = [];
   const handlers = {
-    bootstrap: () => ({ accounts: [account], folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    bootstrap: () => ({ accounts: [account, outlook], folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     list_folders: () => folders,
-    list_accounts: () => [account],
+    list_accounts: () => [account, outlook],
     list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId)),
-    get_message: ({ id }) => { const m = msgs[id - 1]; m.downloaded = true; return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: `Full text of message ${id}.`, attachments: [], composeMeta: "" }; },
+    get_message: ({ id }) => { const m = msgs.find((x) => x.id === id); m.downloaded = true; return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" }; },
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     list_records: () => [],

@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { api, Compose as ComposeData, ComposeAttachment, errText, Rec } from "../api";
 import { ComposeWin, useApp } from "../store";
-import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml } from "../util";
+import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate } from "../util";
 import { menuAt } from "./Menu";
 import { signatureHtml } from "../mailActions";
 
@@ -230,6 +230,13 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     if (!c.subject.trim() && !(await ask("No subject", "This message has no subject. Send it anyway?", "Send anyway"))) return;
     const kw = keywordsFound();
     if (kw && !reminderOff && !(await ask("Attachment missing?", `You wrote "${kw}" but nothing is attached. Send it anyway?`, "Send anyway"))) return;
+    // template fields that depend on who the email goes to
+    const firstTo = c.to[0] || "";
+    const who = firstTo ? (nameOf(firstTo) === addrOf(firstTo) ? "" : nameOf(firstTo)) : "";
+    const fill = (x: string) => fillTemplate(x, { name: who, myName: c.fromName, myEmail: c.fromAddr });
+    c.subject = fill(c.subject);
+    c.bodyHtml = fill(c.bodyHtml);
+    c.bodyText = fill(c.bodyText);
     setBusy(true);
     try {
       const r = await api.send(c, later);

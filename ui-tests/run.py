@@ -56,7 +56,7 @@ def main():
         page.goto(url)
         page.wait_for_selector(".card-row", timeout=15000)
         took = time.time() - t
-        check(took < 4, f"20,000-email Inbox shows in {took:.2f} s (< 4 s)")
+        check(took < 1.5, f"20,000-email Inbox shows in {took:.2f} s (< 1.5 s)")
         rows = page.locator(".card-row").count()
         check(rows < 120, f"only rows near the screen are drawn ({rows} of 20,000)")
         shot(page, "1-inbox")
@@ -66,7 +66,7 @@ def main():
         t = time.time()
         body.evaluate("el => el.scrollTop = el.scrollHeight")
         page.wait_for_timeout(300)
-        last_primary = page.evaluate("() => Math.max(...window.__mock.msgs.filter(m => m.category === 'primary').map(m => m.id))")
+        last_primary = page.evaluate("() => Math.max(...window.__mock.msgs.filter(m => m.category === 'primary' && m.folderId === 2).map(m => m.id))")
         check(page.locator(f'[data-id="{last_primary}"]').count() == 1, "scrolling to the end draws the oldest email")
         heading = page.locator(".ol-group").first.inner_text()
         check(len(heading) > 0, f"a date heading stays on top while scrolling ({heading!r})")
@@ -90,7 +90,7 @@ def main():
         page.wait_for_timeout(200)
         sel = page.locator(".ol-selcount").inner_text()
         check(sel.startswith("10000") or sel.startswith("10,000") or "selected" in sel, f"select all: {sel}")
-        expected = page.evaluate("() => window.__mock.msgs.filter(m => m.category === 'primary').length")
+        expected = page.evaluate("() => window.__mock.msgs.filter(m => m.category === 'primary' && m.folderId === 2).length")
         check(sel.replace(",", "").startswith(str(expected)), f"select all counts every Primary email, not only drawn ones ({expected})")
         shot(page, "3-select-all")
         page.locator(".ol-head .sel-box").click()
@@ -123,6 +123,26 @@ def main():
         page.wait_for_timeout(200)
         check("Network down" in page.content(), "sync errors from the engine show in the status bar")
         shot(page, "5-push")
+
+        # All Inboxes, with two accounts
+        check(page.locator(".unified-top .folder-name", has_text="All Inboxes").count() == 1, "All Inboxes shows on top with two accounts")
+        page.locator(".unified-top .folder-row").click()
+        page.wait_for_timeout(400)
+        dots = page.locator(".card-row .acc-dot").count()
+        check(dots > 0, f"mail in All Inboxes is marked with its account colour ({dots} marks drawn)")
+        check(page.locator(".card-row .subject-text", has_text="Outlook mail 1").count() == 1, "Outlook mail is in All Inboxes too")
+        shot(page, "6-all-inboxes")
+
+        # start from a template
+        page.locator(".mail-toolbar .split-arrow[title='Start from a template']").click()
+        page.wait_for_timeout(400)
+        check(page.locator("text=Thanks {{first name}}").count() >= 1, "the Write menu lists templates")
+        page.locator("text=Thanks {{first name}}").first.click()
+        page.wait_for_timeout(600)
+        html = page.content()
+        check("{{date}}" not in html and "{{my name}}" not in html, "date and own name are filled in when the template opens")
+        check("{{first name}}" in html, "the recipient's name waits until there is a recipient")
+        shot(page, "7-template")
 
         check(not errors, f"no script errors ({errors[:3]})")
         browser.close()

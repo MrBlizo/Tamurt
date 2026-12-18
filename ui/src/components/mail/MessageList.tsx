@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { Folder, MsgHeader } from "../../api";
 import { useApp } from "../../store";
-import { fmtDate, fmtSize, initials, avatarColor, nameOf } from "../../util";
+import { fmtDate, fmtSize, initials, avatarColor, nameOf, accountColor } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 
 export interface QuickFilter {
@@ -110,19 +110,32 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
   return rows;
 }
 
-// Outlook-style group headings for a date-sorted list
-export function dateGroup(t: number, now = new Date()): string {
-  const d = new Date(t);
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const today = day(now), dd = day(d), DAY = 86400000;
-  if (dd >= today) return "Today";
-  if (dd >= today - DAY) return "Yesterday";
+// Outlook-style group headings for a date-sorted list.
+// Made once per list draw: day limits are worked out once and month names are
+// formatted once per month (formatting dates is slow; 20,000 rows made it take seconds).
+export function makeDateGrouper(now = new Date()) {
+  const DAY = 86400000;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const weekStart = today - ((now.getDay() + 6) % 7) * DAY; // Monday
-  if (dd >= weekStart) return "This week";
-  if (dd >= weekStart - 7 * DAY) return "Last week";
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { month: "long" });
-  return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const fmtMonth = new Intl.DateTimeFormat(undefined, { month: "long" });
+  const fmtMonthYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+  const months = new Map<number, string>();
+  return (t: number): string => {
+    if (t >= today) return "Today";
+    if (t >= today - DAY) return "Yesterday";
+    if (t >= weekStart) return "This week";
+    if (t >= weekStart - 7 * DAY) return "Last week";
+    const d = new Date(t);
+    const key = d.getFullYear() * 12 + d.getMonth();
+    let label = months.get(key);
+    if (!label) {
+      label = d.getFullYear() === now.getFullYear() ? fmtMonth.format(d) : fmtMonthYear.format(d);
+      months.set(key, label);
+    }
+    return label;
+  };
 }
+export const dateGroup = (t: number, now = new Date()) => makeDateGrouper(now)(t);
 
 export function QuickFilterBar({ qf, setQf, count }: { qf: QuickFilter; setQf: (q: QuickFilter) => void; count: number }) {
   const app = useApp();
@@ -166,6 +179,8 @@ export function MessageList(props: {
   onToggleThread: (row: Row) => void; onStar: (m: MsgHeader) => void; onRead: (m: MsgHeader) => void; onJunk: (m: MsgHeader) => void;
   dragHeaders: () => MsgHeader[]; emptyText: string;
   onCheck: (id: number) => void; onSelectAll: (all: boolean) => void; onDelete: (m: MsgHeader) => void;
+  /** changes when another folder or tab is shown: the list starts again at the top */
+  listKey: string;
   categories: { key: string; label: string; count: number; unread: number }[]; category: string; onCategory: (c: string) => void;
 }) {
   const app = useApp();
@@ -210,6 +225,11 @@ export function MessageList(props: {
     else if (top + h > el.scrollTop + el.clientHeight) el.scrollTop = top + h - el.clientHeight;
   }, [props.focusId]);
   const OVERSCAN = 900;
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (el) el.scrollTop = 0;
+    setWin((w) => ({ ...w, top: 0 }));
+  }, [props.listKey]);
 
   const sortBy = (k?: string) => {
     if (!k) return;
@@ -315,6 +335,9 @@ export function MessageList(props: {
     </div>
   ) : null;
 
+  // mail from several accounts in one list (All Inboxes): mark each with its account colour
+  const multiAccount = new Set(props.rows.slice(0, 200).map((r) => r.m.accountId)).size > 1;
+
   if (props.mode === "cards") {
     const filter = app.setting<string>("view.threadsFilter");
     const byDate = sortKey === "date" || sortKey === "received";
@@ -329,8 +352,9 @@ export function MessageList(props: {
     const items: Item[] = [];
     const pos = new Map<number, [number, number]>();
     let y = 0, lastGroup = "";
+    const groupOf = makeDateGrouper();
     for (const r of props.rows) {
-      const group = byDate && r.depth === 0 ? dateGroup(r.latest) : "";
+      const group = byDate && r.depth === 0 ? groupOf(r.latest) : "";
       if (group && group !== lastGroup) { items.push({ kind: "g", label: group, top: y }); y += sizes.group; lastGroup = group; }
       items.push({ kind: "r", r, top: y });
       pos.set(r.m.id, [y, sizes.card]);
@@ -408,6 +432,7 @@ export function MessageList(props: {
                       <span className="subject-text ellipsis">{m.subject || "(no subject)"}</span>
                       {m.hasAttachments && <Paperclip size={13} className="cell-icon" />}
                       {m.junk && <Flame size={13} className="cell-icon junk" />}
+                      {multiAccount && (() => { const a = app.accountOf(m.accountId); return a ? <i className="acc-dot" style={{ background: accountColor(a.sortOrder, a.id) }} title={a.name} /> : null; })()}
                       <span className="card-date">{fmtDate(m.date, "compact")}</span>
                     </div>
                     <div className="card-snippet ellipsis">

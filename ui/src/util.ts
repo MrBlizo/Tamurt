@@ -46,6 +46,26 @@ export function nameOf(s: string) {
   const m = s.match(/^\s*"?([^"<]*?)"?\s*</);
   return m && m[1].trim() ? m[1].trim() : addrOf(s);
 }
+/**
+ * Fills a template's fields. {{date}}, {{my name}} and {{my email}} are known when the
+ * email is started; {{name}} and {{first name}} come from the first recipient at send time.
+ */
+export function fillTemplate(text: string, f: { name?: string; myName?: string; myEmail?: string }) {
+  if (!text.includes("{{")) return text;
+  const first = (f.name || "").split(/\s+/)[0] || "";
+  const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  return text.replace(/\{\{\s*(first name|name|date|my name|my email)\s*\}\}/gi, (all, key: string) => {
+    switch (key.toLowerCase()) {
+      case "date": return today;
+      case "my name": return f.myName ?? all;
+      case "my email": return f.myEmail ?? all;
+      case "name": return f.name ?? all;
+      case "first name": return f.name !== undefined ? first : all;
+      default: return all;
+    }
+  });
+}
+
 export function splitAddrs(s: string): string[] {
   const out: string[] = [];
   let cur = "", q = false;
@@ -68,6 +88,12 @@ export function initials(name: string) {
 }
 
 const AVATAR_COLORS = ["#0e7c86", "#2f6fd6", "#8a4fd1", "#c2410c", "#2e9e4f", "#b4237a", "#5b6b7f", "#a16207"];
+/** A steady colour per account, so mail from different accounts can be told apart in one list. */
+export const ACCOUNT_COLORS = ["#1a73e8", "#d93025", "#188038", "#e37400", "#7b3fc4", "#00838f", "#c2185b", "#5d4037"];
+export function accountColor(sortOrder: number, id: number) {
+  return ACCOUNT_COLORS[Math.abs(sortOrder * 3 + id) % ACCOUNT_COLORS.length];
+}
+
 export function avatarColor(s: string) {
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;

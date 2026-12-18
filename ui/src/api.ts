@@ -37,7 +37,14 @@ export interface ServerCfg { protocol: string; host: string; port: number; secur
 export interface DetectResult { source: string; incoming: ServerCfg[]; outgoing: ServerCfg | null; oauthProvider: string; log: string[] }
 export interface NewMailItem { id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean }
 
+export interface TbAccount { email: string; fullName: string; kind: string; inHost: string; auth: string; oauthProvider: string; exists: boolean }
+export interface TbScan { profile: string; profiles: string[]; accounts: TbAccount[]; contacts: number; events: number; localFolders: [string, number][] }
+export interface TbImported { accounts: number; contacts: number; events: number; messages: number; folders: number; notes: string[] }
+
 export const api = {
+  thunderbirdScan: (profile?: string | null) => invoke<TbScan>("thunderbird_scan", { profile: profile ?? null }),
+  thunderbirdImport: (profile: string, parts: { accounts: boolean; contacts: boolean; calendar: boolean; localFolders: boolean }) =>
+    invoke<TbImported>("thunderbird_import", { profile, ...parts }),
   ready: () => invoke("frontend_ready"),
   bootstrap: () => invoke<Boot>("bootstrap"),
   folders: () => invoke<Folder[]>("list_folders"),

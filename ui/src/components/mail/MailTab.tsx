@@ -417,6 +417,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         onRowClick={(r, e) => selectRow(r.m.id, e)} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
+        listKey={`${folderKey}|${activeCat}`}
         categories={categories} category={activeCat} onCategory={(c) => { setCategory(c); setSelected(new Set()); }}
         onCheck={(id) => { selectRow(id, { ctrlKey: true }); }}
         onSelectAll={(all) => setSelected(all ? new Set(rows.map((r) => r.m.id)) : new Set())}
@@ -450,7 +451,19 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           ...app.accounts.filter((a) => a.kind !== "local").map((a) => ({ label: a.name, onClick: () => app.getNewMail(a.id) })),
         ])}><ChevronDown size={13} /></button>
       </div>
-      <button className="tb-btn" onClick={() => actions.newMessage(folder?.accountId)} title="Write a new message (Ctrl+N)"><Pencil size={16} /> Write</button>
+      <div className="split-btn">
+        <button className="tb-btn" onClick={() => actions.newMessage(folder?.accountId)} title="Write a new message (Ctrl+N)"><Pencil size={16} /> Write</button>
+        <button className="tb-btn split-arrow" title="Start from a template" onClick={async (e) => {
+          const target = e.currentTarget;
+          const tf = app.folders.filter((f) => f.role === "templates").map((f) => f.id);
+          const list = tf.length ? await api.messages(tf) : [];
+          menuAt(target, list.length
+            ? [{ header: true, label: "New from template" }, ...list.slice(0, 30).map((t) => ({ label: t.subject || "(no subject)", onClick: () => actions.newFromTemplate(t.id) })),
+               { separator: true }, { label: "Manage templates", onClick: () => selectFolder(`f:${tf[0]}`) }]
+            : [{ header: true, label: "No templates yet" }, { label: "To make one, write an email and choose Save as Template.", disabled: true },
+               { label: "Fields you can use: {{name}}, {{first name}}, {{date}}, {{my name}}", disabled: true }]);
+        }}><ChevronDown size={13} /></button>
+      </div>
       <span className="tb-sep" />
       <button className="tb-btn" disabled={!single} onClick={() => single && actions.reply(single.id)}><Reply size={16} /> Reply</button>
       <button className="tb-btn" disabled={!single} onClick={() => single && actions.reply(single.id, "all")}><ReplyAll size={16} /> Reply All</button>

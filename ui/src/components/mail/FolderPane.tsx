@@ -8,11 +8,12 @@ import { api, errText, Folder } from "../../api";
 import { useApp } from "../../store";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { useMailActions } from "../../mailActions";
+import { accountColor } from "../../util";
 
 export const ROLE_ICON: Record<string, LucideIcon> = {
   inbox: Inbox, drafts: Pencil, sent: Send, archive: Archive, junk: ShieldAlert, trash: Trash2, outbox: Upload, templates: LayoutTemplate,
 };
-const UNIFIED: [string, string][] = [["inbox", "Inbox"], ["drafts", "Drafts"], ["templates", "Templates"], ["sent", "Sent"], ["archive", "Archives"], ["junk", "Junk"], ["trash", "Trash"]];
+const UNIFIED: [string, string][] = [["inbox", "All Inboxes"], ["drafts", "Drafts"], ["templates", "Templates"], ["sent", "Sent"], ["archive", "Archives"], ["junk", "Junk"], ["trash", "Trash"]];
 
 export function folderIdsForKey(key: string, folders: Folder[]): number[] {
   if (key.startsWith("f:")) return [Number(key.slice(2))];
@@ -175,7 +176,23 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       </>
     );
   } else {
-    body = accounts.map((a) => {
+    // with two or more mail accounts, one Inbox for all of them sits on top
+    const mailAccounts = accounts.filter((a) => a.kind !== "local");
+    const allInboxes = app.folders.filter((f) => f.role === "inbox");
+    const allUnread = allInboxes.reduce((s, f) => s + f.unread, 0);
+    const unifiedTop = mailAccounts.length > 1 && app.setting<boolean>("view.allInboxes") !== false ? (
+      <div className="account-block unified-top">
+        <div className={"folder-row" + (current === "u:inbox" ? " selected" : "") + (allUnread ? " has-unread" : "")} style={{ paddingLeft: 10 }} onClick={() => onSelect("u:inbox")}
+          onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [{ label: "Hide All Inboxes", onClick: () => app.setSetting("view.allInboxes", false) }]); }}>
+          <span className="twisty" />
+          <Inbox size={16} className="folder-icon role-inbox" />
+          <span className="folder-name">All Inboxes</span>
+          <span className="acc-dots">{mailAccounts.map((a) => <i key={a.id} style={{ background: accountColor(a.sortOrder, a.id) }} title={a.name} />)}</span>
+          {allUnread > 0 && <span className="badge">{allUnread}</span>}
+        </div>
+      </div>
+    ) : null;
+    body = [unifiedTop, ...accounts.map((a) => {
       const k = `a:${a.id}`;
       const roots = byParent.get(`${a.id}:0`) || [];
       const unread = app.folders.filter((f) => f.accountId === a.id).reduce((s, f) => s + f.unread, 0);
@@ -185,14 +202,14 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
             onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, accountMenu(a.id)); }}
             title={a.email || a.name}>
             <span className="twisty">{collapsed[k] ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</span>
-            {a.kind === "local" ? <HardDrive size={16} /> : <Mail size={16} />}
+            {a.kind === "local" ? <HardDrive size={16} /> : <Mail size={16} style={accounts.filter((x) => x.kind !== "local").length > 1 ? { color: accountColor(a.sortOrder, a.id) } : undefined} />}
             <span className="folder-name">{a.name}</span>
             {collapsed[k] && unread > 0 && <span className="badge">{unread}</span>}
           </div>
           {!collapsed[k] && roots.map((f) => renderFolder(f, 1))}
         </div>
       );
-    });
+    })];
   }
 
   function renderFolderFlat(f: Folder) {
@@ -225,6 +242,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           { separator: true },
           { label: "New Folder...", onClick: () => { const accId = current.startsWith("f:") ? app.folders.find((f) => f.id === Number(current.slice(2)))?.accountId : accounts[0]?.id; if (accId) app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { try { await api.createFolder(accId, null, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }); } },
           { label: "Add Mail Account...", onClick: () => app.openDialog("accountWizard") },
+          { label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") },
           { label: "Compact All Folders", onClick: async () => { await api.compact(); app.toast("Folders compacted"); } },
         ])}>
           <MoreHorizontal size={16} />

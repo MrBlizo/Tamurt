@@ -695,6 +695,39 @@ pub fn mutf7_decode(s: &str) -> String {
     out
 }
 
+fn is_outlook(acc: &Account) -> bool {
+    let h = acc.in_host.to_ascii_lowercase();
+    h.contains("outlook.") || h.contains("office365") || h.contains("hotmail") || h.ends_with("live.com")
+}
+
+/// Provider folders that only add clutter, hidden in Tamurt and not synced.
+/// They stay on the server: Gmail and Outlook need them.
+pub fn hidden_folder(provider: &str, path: &str) -> bool {
+    match provider {
+        // [Gmail] only holds the real folders; Important and Starred repeat mail from other folders
+        "gmail" => {
+            let p = path.strip_prefix("[Gmail]/").or_else(|| path.strip_prefix("[Google Mail]/"));
+            path == "[Gmail]" || path == "[Google Mail]" || matches!(p, Some("Important") | Some("Starred") | Some("Chats"))
+        }
+        // Outlook's housekeeping folders (Tamurt has its own Outbox)
+        "outlook" => {
+            let top = path.split('/').next().unwrap_or(path);
+            matches!(top, "Notes" | "Outbox" | "Sync Issues" | "Journal" | "Conversation History" | "Calendar" | "Contacts" | "Tasks")
+        }
+        _ => false,
+    }
+}
+
+fn provider_of(acc: &Account) -> &'static str {
+    if is_gmail(acc) {
+        "gmail"
+    } else if is_outlook(acc) {
+        "outlook"
+    } else {
+        ""
+    }
+}
+
 /// The name Tamurt shows for a server folder.
 fn display_name(path: &str, leaf: &str, role: &str) -> String {
     if role == "inbox" {
@@ -757,6 +790,36 @@ pub fn imap_sync_with(conn: &Connection, acc: &Account, on_folder: &mut dyn FnMu
     out
 }
 
+/// Quick check of the Inbox alone (after a push), so new mail shows within a second or two.
+pub fn imap_sync_inbox(conn: &Connection, acc: &Account) -> R<Incoming> {
+    let lock = sync_lock(acc.id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let fid: Option<i64> = conn
+        .query_row("SELECT id FROM folders WHERE account_id=?1 AND upper(remote_path)='INBOX'", [acc.id], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    let Some(fid) = fid else { return Ok(Incoming { ids: vec![], errors: vec![], changed: vec![], more: true }) };
+    let mut s = imap_connect(conn, acc)?;
+    if s.capabilities().map(|c| c.has_str("CONDSTORE")).unwrap_or(false) {
+        let _ = s.run_command_and_check_ok("ENABLE CONDSTORE");
+    }
+    let f = sync_folder(conn, acc, &mut s, fid, "INBOX")?;
+    // the new emails' text, so the alert and the list show a preview right away
+    if !f.new_unread.is_empty() {
+        let list: Vec<(i64, i64)> = f
+            .new_unread
+            .iter()
+            .filter_map(|id| conn.query_row("SELECT id, remote_uid FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).ok())
+            .collect();
+        s.select("INBOX").map_err(err)?;
+        for chunk in list.chunks(25) {
+            let _ = fill_bodies(conn, acc, &mut s, chunk);
+        }
+    }
+    let _ = s.logout();
+    Ok(Incoming { ids: f.new_unread, errors: vec![], changed: if f.changed { vec![fid] } else { vec![] }, more: f.more })
+}
+
 fn sync_session(conn: &Connection, acc: &Account, s: &mut ImapSession, on_folder: &mut dyn FnMut(i64)) -> R<Incoming> {
     // CONDSTORE lets each check ask only for what changed since the last one
     if s.capabilities().map(|c| c.has_str("CONDSTORE")).unwrap_or(false) {
@@ -773,6 +836,18 @@ fn sync_session(conn: &Connection, acc: &Account, s: &mut ImapSession, on_folder
     drop(names);
     // parents before children, so each child finds its parent folder
     entries.sort_by_key(|e| e.0.matches(e.1.as_str()).count());
+    let provider = provider_of(acc);
+    entries.retain(|e| !hidden_folder(provider, &e.0));
+    // folders under a hidden container ([Gmail]/Sent Mail ...) move up to the account level
+    for container in ["[Gmail]", "[Google Mail]"] {
+        if hidden_folder(provider, container) {
+            conn.execute(
+                "UPDATE folders SET parent_id=NULL WHERE parent_id IN (SELECT id FROM folders WHERE account_id=?1 AND remote_path=?2)",
+                params![acc.id, container],
+            )
+            .map_err(err)?;
+        }
+    }
     let mut selectable: Vec<(i64, String, &'static str)> = vec![];
     for (path, delim, role, noselect) in entries {
         let fid = ensure_remote_folder(conn, acc, &path, &delim, role)?;
@@ -788,13 +863,23 @@ fn sync_session(conn: &Connection, acc: &Account, s: &mut ImapSession, on_folder
         v
     };
     for (id, path) in local {
-        let is_parent_only = !known.contains(path.as_str())
+        if known.contains(path.as_str()) {
+            continue;
+        }
+        let hidden = hidden_folder(provider, &path);
+        let is_parent_only = !hidden
             && conn.query_row("SELECT COUNT(*) FROM folders WHERE parent_id=?1", [id], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0;
-        if !known.contains(path.as_str()) && !is_parent_only {
-            let n: i64 = conn.query_row("SELECT COUNT(*) FROM messages WHERE folder_id=?1", [id], |r| r.get(0)).unwrap_or(0);
-            if n == 0 || conn.query_row("SELECT COUNT(*) FROM messages WHERE folder_id=?1 AND remote_uid=0", [id], |r| r.get::<_, i64>(0)).unwrap_or(0) == 0 {
-                conn.execute("DELETE FROM folders WHERE id=?1", [id]).map_err(err)?;
-            }
+        if is_parent_only {
+            continue;
+        }
+        // emails only Tamurt has (moved here and not yet on the server) keep the folder alive
+        let local_only: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages WHERE folder_id=?1 AND remote_uid=0", [id], |r| r.get(0))
+            .unwrap_or(0);
+        if local_only == 0 {
+            conn.execute("UPDATE folders SET parent_id=NULL WHERE parent_id=?1", [id]).map_err(err)?;
+            conn.execute("DELETE FROM messages WHERE folder_id=?1", [id]).map_err(err)?;
+            conn.execute("DELETE FROM folders WHERE id=?1", [id]).map_err(err)?;
         }
     }
     selectable.sort_by_key(|(_, p, r)| (folder_rank(r), p.clone()));
@@ -1388,6 +1473,25 @@ pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
 
 #[cfg(test)]
 mod sign_in_tests {
+    #[test]
+    fn clutter_folders_are_hidden() {
+        use super::hidden_folder as h;
+        for p in ["[Gmail]", "[Gmail]/Important", "[Gmail]/Starred", "[Google Mail]/Starred"] {
+            assert!(h("gmail", p), "{p}");
+        }
+        for p in ["INBOX", "[Gmail]/Sent Mail", "[Gmail]/All Mail", "[Gmail]/Spam", "[Gmail]/Trash", "[Gmail]/Drafts", "Receipts"] {
+            assert!(!h("gmail", p), "{p}");
+        }
+        for p in ["Notes", "Outbox", "Sync Issues", "Sync Issues/Conflicts", "Sync Issues/Local Failures", "Sync Issues/Server Failures"] {
+            assert!(h("outlook", p), "{p}");
+        }
+        for p in ["INBOX", "Sent", "Archive", "Junk", "Deleted", "Drafts", "Notes from class"] {
+            assert!(!h("outlook", p), "{p}");
+        }
+        // other providers: a folder called Notes is the user's own
+        assert!(!h("", "Notes") && !h("", "Outbox"));
+    }
+
     #[test]
     fn folder_names_decode() {
         assert_eq!(super::mutf7_decode("&BkUGLAZEBi8-"), "\u{0645}\u{062C}\u{0644}\u{062F}");

@@ -160,6 +160,24 @@ fn only_mail_that_arrives_later_notifies() {
 }
 
 #[test]
+fn quick_inbox_check_after_push() {
+    let (c, acc) = need_server!("quick");
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "Already here"));
+    sync_until_done(&c, &acc);
+    append(&mut a, "INBOX", &mail(2, "Pushed in"));
+    let t = Instant::now();
+    let inc = net::imap_sync_inbox(&c, &acc).unwrap();
+    assert_eq!(inc.ids.len(), 1);
+    let snippet: String = c.query_row("SELECT snippet FROM messages WHERE id=?1", [inc.ids[0]], |r| r.get(0)).unwrap();
+    assert_eq!(snippet, "Body of message 2.", "the alert has a preview at once");
+    eprintln!("quick Inbox check: {:?}", t.elapsed());
+    // the full round afterwards does not announce it again
+    let full = net::imap_sync(&c, &acc).unwrap();
+    assert!(full.ids.is_empty());
+}
+
+#[test]
 fn opening_an_undownloaded_email_fetches_it() {
     let (c, acc) = need_server!("open");
     let mut a = admin(&c, &acc);
@@ -361,9 +379,13 @@ fn folders_deleted_on_the_server_disappear() {
     sync_until_done(&c, &acc);
     let n = |c: &Connection| c.query_row("SELECT COUNT(*) FROM folders WHERE remote_path='Temporary'", [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(n(&c), 1);
+    append(&mut a, "Temporary", &mail(1, "In a folder that goes away"));
+    sync_until_done(&c, &acc);
     a.delete("Temporary").unwrap();
     sync_until_done(&c, &acc);
     assert_eq!(n(&c), 0);
+    let left: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE subject='In a folder that goes away'", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0, "its emails go with it (none left without a folder)");
 }
 
 #[test]

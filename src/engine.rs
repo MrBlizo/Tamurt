@@ -82,20 +82,7 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
             Ok(inc) => {
                 failures = 0;
                 last_full = Instant::now();
-                let mut fresh = vec![];
-                for id in inc.ids {
-                    let role: String = c
-                        .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
-                        .unwrap_or_default();
-                    if role == "inbox" {
-                        if let Ok(item) = send::process_incoming(&c, &acc, id) {
-                            fresh.push(item);
-                        }
-                    }
-                }
-                if !fresh.is_empty() {
-                    let _ = app.emit("mail-new", fresh);
-                }
+                announce(app, &c, &acc, inc.ids);
                 if !inc.changed.is_empty() {
                     let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
                 }
@@ -127,9 +114,39 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
                 .map(|c| db::setting_bool(&c, "app.offline", false) || db::account(&c, account_id).is_err())
                 .unwrap_or(false)
         };
-        if let Err(e) = net::imap_idle_inbox(&c, &acc, left, &stop) {
-            eprintln!("idle {}: {e}", acc.name);
-            std::thread::sleep(Duration::from_secs(30));
+        match net::imap_idle_inbox(&c, &acc, left, &stop) {
+            Ok(true) => {
+                // the Inbox changed: show it first, the full round follows
+                if let Ok(inc) = net::imap_sync_inbox(&c, &acc) {
+                    announce(app, &c, &acc, inc.ids);
+                    if !inc.changed.is_empty() {
+                        let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
+                    }
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("idle {}: {e}", acc.name);
+                std::thread::sleep(Duration::from_secs(30));
+            }
         }
+    }
+}
+
+/// Runs filters and junk checks on new Inbox mail, then tells the interface (notification).
+fn announce(app: &AppHandle, c: &rusqlite::Connection, acc: &db::Account, ids: Vec<i64>) {
+    let mut fresh = vec![];
+    for id in ids {
+        let role: String = c
+            .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
+            .unwrap_or_default();
+        if role == "inbox" {
+            if let Ok(item) = send::process_incoming(c, acc, id) {
+                fresh.push(item);
+            }
+        }
+    }
+    if !fresh.is_empty() {
+        let _ = app.emit("mail-new", fresh);
     }
 }

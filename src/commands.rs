@@ -735,3 +735,33 @@ pub fn open_external(url: String) -> R<()> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- Import from Thunderbird
+
+#[tauri::command]
+pub async fn thunderbird_scan(state: State<'_, AppState>, profile: Option<String>) -> R<crate::tbimport::TbScan> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let c = db::open(&path)?;
+        crate::tbimport::scan(&c, profile.as_deref().map(std::path::Path::new))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn thunderbird_import(
+    state: State<'_, AppState>,
+    profile: String,
+    accounts: bool,
+    contacts: bool,
+    calendar: bool,
+    local_folders: bool,
+) -> R<crate::tbimport::TbImported> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let c = db::open(&path)?;
+        let parts = crate::tbimport::Parts { accounts, contacts, calendar, local_folders };
+        crate::tbimport::import(&c, std::path::Path::new(&profile), &parts)
+    })
+    .await
+}

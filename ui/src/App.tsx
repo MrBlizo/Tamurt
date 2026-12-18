@@ -1,3 +1,4 @@
+import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
@@ -78,6 +79,7 @@ function DialogHost() {
   const p = d.props || {};
   switch (d.kind) {
     case "accountWizard": return <AccountWizard onClose={close} />;
+    case "thunderbirdImport": return <ThunderbirdImport onClose={close} />;
     case "filters": return <FiltersDialog accountId={p.accountId} onClose={close} />;
     case "filterEdit": return <FilterEditor accountId={p.accountId} filter={p.filter} onClose={close} />;
     case "event": return <EventDialog event={p.event} onClose={close} />;
@@ -350,6 +352,7 @@ export default function App() {
         app.toast(`${list.length} junk message(s) deleted`);
       } },
       { separator: true },
+      { label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") },
       { label: "Import Messages (.eml)...", onClick: importEml },
       { separator: true },
       { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },

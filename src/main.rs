@@ -10,6 +10,7 @@ mod junk;
 mod net;
 mod secrets;
 mod send;
+mod tbimport;
 #[cfg(test)]
 mod server_tests;
 mod shot;
@@ -149,6 +150,8 @@ fn main() {
             frontend_ready,
             commands::bootstrap,
             commands::list_folders,
+            commands::thunderbird_scan,
+            commands::thunderbird_import,
             commands::list_accounts,
             commands::list_messages,
             commands::get_message,
