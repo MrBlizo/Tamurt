@@ -390,6 +390,11 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const total = msgs.length;
   const unread = msgs.filter((m) => !m.read).length;
   const hs = selHeaders;
+  // the status bar shows the counts of the folder on screen, like Thunderbird
+  useEffect(() => {
+    if (!active) return;
+    window.dispatchEvent(new CustomEvent("tamurt-folder-counts", { detail: { name: folderKeyLabel(folderKey, app.folders), unread, total } }));
+  }, [active, unread, total, folderKey, app.folders]);
 
   const viewMenu = (): MenuItem[] => [
     { header: true, label: "Message list" },

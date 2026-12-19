@@ -417,7 +417,16 @@ export default function App() {
 
   const showMenuBar = app.setting<boolean>("view.menuBar") || altMenu;
   const fontSize = app.setting<number>("app.fontSize");
-  const totals = app.folders.reduce((s, f) => ({ unread: s.unread + (f.role === "junk" || f.role === "trash" ? 0 : f.unread), total: s.total + f.total }), { unread: 0, total: 0 });
+  // counts of the folder on screen (adding all folders up counted Gmail's copies in All Mail twice)
+  const [counts, setCounts] = useState<{ name: string; unread: number; total: number } | null>(null);
+  useEffect(() => {
+    const h = (e: Event) => setCounts((e as CustomEvent).detail);
+    window.addEventListener("tamurt-folder-counts", h);
+    return () => window.removeEventListener("tamurt-folder-counts", h);
+  }, []);
+  const activeKind = app.tabs.find((t) => t.id === app.active)?.kind;
+  // the Mail badge: unread emails in your Inboxes (other folders hold copies, like Gmail's All Mail)
+  const inboxUnread = app.folders.reduce((n, f) => n + (f.role === "inbox" ? f.unread : 0), 0);
 
   if (!app.boot) {
     return <div className="splash"><Logo size={64} /><p>Tamurt</p>{app.status && <p className="muted">{app.status}</p>}</div>;
@@ -507,7 +516,7 @@ export default function App() {
             {[["mail", "Mail", <Mail size={20} />], ["addressbook", "Address Book", <BookUser size={20} />], ["calendar", "Calendar", <CalendarDays size={20} />], ["tasks", "Tasks", <ListTodo size={20} />]].map(([k, l, ic]) => (
               <button key={k as string} className={"space-btn" + (space === k || (k === "mail" && (space === "message" || space === "search" || space === "source")) ? " on" : "")} title={l as string} onClick={() => openSpace(k as string)}>
                 {ic}
-                {k === "mail" && totals.unread > 0 && <span className="space-badge">{totals.unread > 99 ? "99+" : totals.unread}</span>}
+                {k === "mail" && inboxUnread > 0 && <span className="space-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
               </button>
             ))}
             <div className="grow" />
@@ -531,8 +540,9 @@ export default function App() {
           {app.checking && <Loader2 size={13} className="spin" />}
           <span className="status-text">{app.status || "Ready"}</span>
           <div className="grow" />
-          <span className="muted">Unread: {totals.unread}</span>
-          <span className="muted">Total: {totals.total}</span>
+          {counts && (activeKind === "mail" || activeKind === "search") && (
+            <span className="muted" title={`Emails in ${counts.name}`}>{counts.name}: {counts.unread.toLocaleString()} unread · {counts.total.toLocaleString()} in total</span>
+          )}
           <button className={"status-btn" + (app.setting("view.todayPane") ? " on" : "")} title="Today Pane (F9)" onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={13} /> Today Pane</button>
         </div>
       )}

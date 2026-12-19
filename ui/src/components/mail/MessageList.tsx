@@ -45,7 +45,11 @@ export function peopleOf(list: MsgHeader[], me?: Set<string>) {
   const names = [...seen.values()];
   if (names.length === 1) return names[0];
   const short = names.map((n) => (n === "me" || n.includes("@") ? n : n.split(/\s+/)[0]));
-  return short.length === 2 ? short.join(", ") : `${short[0]} .. ${short[short.length - 1]}`;
+  if (short.length === 2) return short.join(", ");
+  // three or more: the first person .. "me" when you wrote in it, else whoever wrote last
+  const newest = [...list].sort((a, b) => b.date - a.date)[0];
+  const last = short.includes("me") ? "me" : short[names.indexOf(seen.get(newest.fromAddr.toLowerCase())!)];
+  return `${short[0]} .. ${last === short[0] ? short[short.length - 1] : last}`;
 }
 
 /** The other person in a conversation (for its picture), not you. */

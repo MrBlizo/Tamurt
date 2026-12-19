@@ -116,13 +116,19 @@ pub fn list_conversations(state: State<AppState>, folder_ids: Vec<i64>) -> R<Vec
 pub fn conversations(c: &Connection, folder_ids: &[i64]) -> R<Vec<MsgHeader>> {
     let ids = id_list(folder_ids);
     let mut out = db::headers_where(c, &format!("folder_id IN ({ids}) AND snooze_until=0 ORDER BY max(date, resurfaced) DESC"), &[])?;
+    // your sent replies and archived emails of the same conversations (Gmail keeps copies of
+    // both in All Mail too: each email is shown once)
+    let others = format!(
+        "SELECT id FROM folders WHERE role IN ('sent','archive') AND id NOT IN ({ids})
+           AND account_id IN (SELECT account_id FROM folders WHERE id IN ({ids}))"
+    );
     let extra = db::headers_where(
         c,
         &format!(
-            "folder_id IN (SELECT id FROM folders WHERE role='sent' AND account_id IN (SELECT account_id FROM folders WHERE id IN ({ids})))
-             AND folder_id NOT IN ({ids})
+            "folder_id IN ({others})
              AND thread_id IN (SELECT thread_id FROM messages WHERE folder_id IN ({ids}) AND snooze_until=0)
-             AND message_id NOT IN (SELECT message_id FROM messages WHERE folder_id IN ({ids}))"
+             AND message_id NOT IN (SELECT message_id FROM messages WHERE folder_id IN ({ids}))
+             AND id IN (SELECT MIN(id) FROM messages WHERE folder_id IN ({others}) GROUP BY message_id)"
         ),
         &[],
     )?;
@@ -1012,10 +1018,12 @@ mod tests {
         let both = add(2, "<c@me>", "<a@x>", "me@x");
         add(1, "<c@me>", "<a@x>", "me@x"); // a copy that is in the Inbox already counts once
         add(2, "<z@me>", "", "me@x"); // an unrelated sent email stays out
+        let archived = add(3, "<d@x>", "<b@me>", "lodge@x"); // archived, only in All Mail: still part of it
         let ids: Vec<i64> = super::conversations(&c, &[1]).unwrap().iter().map(|h| h.id).collect();
         assert!(ids.contains(&a) && ids.contains(&mine));
         assert!(!ids.contains(&both), "the Inbox copy of that one is listed instead");
-        assert_eq!(ids.len(), 3);
+        assert!(ids.contains(&archived));
+        assert_eq!(ids.len(), 4, "{ids:?}");
     }
 
     #[test]
