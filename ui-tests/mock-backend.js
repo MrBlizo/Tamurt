@@ -64,7 +64,14 @@
     ].filter((f) => !text || f.filename.includes(text)),
     check_app_pin: ({ pin }) => pin === "1234",
     set_app_pin: () => null,
-    get_message: ({ id }) => { const m = msgs.find((x) => x.id === id); m.downloaded = true; return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" }; },
+    get_message: ({ id }) => {
+      const m = msgs.find((x) => x.id === id); m.downloaded = true;
+      if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
+        bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
+        attachments: [{ id: 501, filename: "logo.png", mime: "image/png", size: 68, contentId: "logo@shop" }, { id: 502, filename: "photo.png", mime: "image/png", size: 68, contentId: "" }] };
+      return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" };
+    },
+    get_attachment: ({ id }) => ({ filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     list_records: () => [],

@@ -24,11 +24,46 @@ function simpleHtml(html: string) {
   return html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/\sstyle\s*=\s*"[^"]*"/gi, "").replace(/\sstyle\s*=\s*'[^']*'/gi, "").replace(/<\/?(font|center)[^>]*>/gi, "");
 }
 
-export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remote: boolean; bodyAs: string; dark: boolean; zoom: number }) {
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const isRemote = (v: string) => /^\s*(https?:)?\/\//i.test(v);
+
+/** Pictures the email shows inside its text ("cid:...") point to its attached copies. */
+export function fillInlineImages(html: string, cids: Record<string, string>) {
+  if (!Object.keys(cids).length) return html;
+  return html.replace(/cid:([^"'()\s>]+)/gi, (all, id: string) => {
+    let key = id;
+    try { key = decodeURIComponent(id); } catch { /* keep as is */ }
+    return cids[key.replace(/^<|>$/g, "").toLowerCase()] || all;
+  });
+}
+
+/** Blocked remote pictures become quiet empty space of their size, not broken-image boxes. */
+export function blockRemoteImages(html: string) {
+  return html
+    .replace(/<img\b[^>]*>/gi, (tag) => {
+      const src = /\ssrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+      const v = src ? (src[2] ?? src[3] ?? src[4] ?? "") : "";
+      if (!src || !isRemote(v)) return tag;
+      const num = (n: string) => { const m = new RegExp(`\\s${n}\\s*=\\s*["']?(\\d+)`, "i").exec(tag); return m ? Number(m[1]) : 0; };
+      const w = num("width"), h = num("height");
+      const size = w && h ? `width:${w}px;height:${h}px;` : "width:0;height:0;";
+      let t = tag.replace(src[0], ` src="${BLANK}" data-pw-blocked="1"`).replace(/\ssrcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/\salt\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ' alt=""');
+      t = /\sstyle\s*=\s*"/i.test(t) ? t.replace(/(\sstyle\s*=\s*")/i, `$1${size}`) : t.replace(/^<img/i, `<img style="${size}"`);
+      return t;
+    })
+    .replace(/\sbackground\s*=\s*("\s*(https?:)?\/\/[^"]*"|'\s*(https?:)?\/\/[^']*')/gi, "");
+}
+
+const domainOf = (a: string) => (a.split("@")[1] || "").toLowerCase();
+
+export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remote: boolean; bodyAs: string; dark: boolean; zoom: number; cids?: Record<string, string> }) {
   let inner: string;
   if (opts.bodyAs === "plain" || !m.bodyHtml) inner = `<pre class="pw-plain">${plainToHtml(m.bodyText || "")}</pre>`;
-  else if (opts.bodyAs === "simple") inner = simpleHtml(m.bodyHtml);
-  else inner = m.bodyHtml;
+  else {
+    inner = opts.bodyAs === "simple" ? simpleHtml(m.bodyHtml) : m.bodyHtml;
+    inner = fillInlineImages(inner, opts.cids || {});
+    if (!opts.remote) inner = blockRemoteImages(inner);
+  }
   const csp = opts.remote
     ? "default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src *"
     : "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:";
@@ -43,6 +78,7 @@ blockquote{border-left:3px solid #0e9f9a;margin:8px 0;padding:2px 0 2px 12px;col
 pre.pw-plain{white-space:pre-wrap;font-family:"Cascadia Mono",Consolas,monospace;font-size:13px}
 .pwq{color:#0e7c86}
 img{max-width:100%;height:auto}
+img[data-pw-blocked]{background:${opts.dark ? "#262b34" : "#f1f3f6"};border-radius:3px}
 a{color:${opts.dark ? "#6cc7f0" : "#1660c6"}}
 table.pw-fwd th{text-align:right;padding-right:6px;color:#667}
 .pw-signature{color:${opts.dark ? "#98a1b0" : "#5d6777"}}
@@ -131,8 +167,19 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   }, []);
 
   const hasRemote = !!m?.bodyHtml && REMOTE_RE.test(m.bodyHtml) && bodyAs !== "plain";
-  const remoteOk = app.setting<boolean>("privacy.remoteContent") || allowOnce || (m ? allowedSenders.includes(m.fromAddr.toLowerCase()) : false);
-  const doc = useMemo(() => (m ? buildDoc(m, { remote: remoteOk, bodyAs, dark, zoom }) : ""), [m, remoteOk, bodyAs, dark, zoom]);
+  const remoteOk = app.setting<boolean>("privacy.remoteContent") || allowOnce ||
+    (m ? allowedSenders.includes(m.fromAddr.toLowerCase()) || allowedSenders.includes("@" + domainOf(m.fromAddr)) : false);
+  const cids = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const a of m?.attachments || []) if (a.contentId && images[a.id]) out[a.contentId.toLowerCase()] = images[a.id];
+    return out;
+  }, [m, images]);
+  // pictures already shown inside the text are not shown again under it
+  const inText = useMemo(() => {
+    const html = (m?.bodyHtml || "").toLowerCase();
+    return new Set((m?.attachments || []).filter((a) => a.contentId && html.includes(`cid:${a.contentId.toLowerCase()}`)).map((a) => a.id));
+  }, [m]);
+  const doc = useMemo(() => (m ? buildDoc(m, { remote: remoteOk, bodyAs, dark, zoom, cids }) : ""), [m, remoteOk, bodyAs, dark, zoom, cids]);
 
   const scam = useMemo(() => {
     if (!m?.bodyHtml || !app.setting<boolean>("privacy.scamDetect")) return false;
@@ -323,11 +370,17 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
       )}
       {scam && <div className="notice warn"><AlertTriangle size={16} /> This message may be a scam: a link's text doesn't match where it goes.</div>}
       {hasRemote && !remoteOk && (
-        <div className="notice"><ShieldAlert size={16} /> To protect your privacy, Tamurt blocked remote content in this message.
-          <button className="btn small" onClick={(e) => menuAt(e.currentTarget, [
-            { label: "Show remote content this time", onClick: () => setAllowOnce(true) },
-            { label: `Always show for ${m.fromAddr}`, onClick: () => app.setSetting("privacy.remoteAllowed", [...allowedSenders, m.fromAddr.toLowerCase()]) },
-          ])}>Settings <ChevronDown size={12} /></button>
+        <div className="notice remote-bar"><ShieldAlert size={16} /> <span>Pictures from the internet are hidden, so the sender can't see when you open this email.</span>
+          <span className="split-btn">
+            <button className="btn small primary" onClick={() => setAllowOnce(true)}>Show pictures</button>
+            <button className="btn small primary split-arrow" aria-label="More choices" onClick={(e) => menuAt(e.currentTarget, [
+              { label: "Show pictures this time", onClick: () => setAllowOnce(true) },
+              { label: `Always show pictures from ${m.fromAddr}`, onClick: () => app.setSetting("privacy.remoteAllowed", [...allowedSenders, m.fromAddr.toLowerCase()]) },
+              ...(domainOf(m.fromAddr) ? [{ label: `Always show pictures from everyone at ${domainOf(m.fromAddr)}`, onClick: () => app.setSetting("privacy.remoteAllowed", [...allowedSenders, "@" + domainOf(m.fromAddr)]) }] : []),
+              { separator: true },
+              { label: "Always show pictures in all email...", onClick: () => app.openDialog("confirm", { title: "Show pictures in all email?", text: "Senders will be able to see when and where you open their emails. You can change this in Settings > Privacy & Security.", okLabel: "Show them", onOk: () => app.setSetting("privacy.remoteContent", true) }) },
+            ])}><ChevronDown size={12} /></button>
+          </span>
         </div>
       )}
       {ics && (
@@ -348,9 +401,9 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
       )}
       <div className="msg-body-wrap">
         <iframe ref={frame} className="msg-frame" title="Message body" sandbox="allow-same-origin" srcDoc={doc} onLoad={onFrameLoad} />
-        {Object.keys(images).length > 0 && (
+        {m.attachments.some((a) => images[a.id] && !inText.has(a.id)) && (
           <div className="inline-images">
-            {m.attachments.filter((a) => images[a.id]).map((a) => (
+            {m.attachments.filter((a) => images[a.id] && !inText.has(a.id)).map((a) => (
               <figure key={a.id}><img src={images[a.id]} alt={a.filename} /><figcaption>{a.filename}</figcaption></figure>
             ))}
           </div>

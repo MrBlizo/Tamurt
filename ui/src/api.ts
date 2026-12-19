@@ -17,7 +17,7 @@ export interface MsgHeader {
   hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean; security: string;
   snoozeUntil: number; resurfaced: number; unsub: string;
 }
-export interface AttachmentInfo { id: number; filename: string; mime: string; size: number }
+export interface AttachmentInfo { id: number; filename: string; mime: string; size: number; contentId?: string }
 export interface FullMessage extends MsgHeader {
   bcc: string; replyTo: string; refs: string; bodyHtml: string; bodyText: string; attachments: AttachmentInfo[]; composeMeta: string;
 }

@@ -238,6 +238,31 @@ def main():
         check(page.locator(".toast", has_text="No reply yet from bern@example.org").count() == 1, "a follow-up reminder shows when nobody answered")
         check(page.locator(".toast", has_text="Back from snooze").count() == 1, "snoozed mail coming back is announced")
 
+        # pictures: inside-the-text pictures show, internet pictures stay hidden without broken boxes
+        page.locator(".tab", has_text="Mail").first.click()
+        page.locator(".folder-row", has_text="Inbox").first.click()
+        page.wait_for_timeout(300)
+        prow = page.locator(".card-row").nth(2)
+        page.evaluate(f"() => window.__pictureMail = {prow.get_attribute('data-id')}")
+        prow.click()
+        page.wait_for_timeout(800)
+        fr = page.frame_locator(".msg-frame")
+        logo = fr.locator("#logo").get_attribute("src") or ""
+        check(logo.startswith("blob:"), f"a cid: picture shows inside the text ({logo[:30]})")
+        banner = fr.locator("#banner")
+        check((banner.get_attribute("src") or "").startswith("data:") and banner.get_attribute("alt") == "", "a blocked internet picture is not loaded and shows no broken box")
+        box = banner.bounding_box()
+        check(box and round(box["width"]) == 300 and round(box["height"]) == 60, f"it keeps its place in the layout ({box})")
+        pbox = fr.locator("#pixel").bounding_box()
+        check(pbox is None or (pbox["width"] < 1 and pbox["height"] < 1), "a tracking pixel takes no space")
+        check(page.locator(".inline-images figure").count() == 1, "the picture shown in the text is not repeated under it")
+        check(page.locator(".remote-bar button", has_text="Show pictures").count() == 1, "the privacy bar has a clear Show pictures button")
+        shot(page, "14-pictures-blocked")
+        page.locator(".remote-bar button", has_text="Show pictures").click()
+        page.wait_for_timeout(400)
+        check(page.frame_locator(".msg-frame").locator("#banner").get_attribute("src") == "https://cdn.example.org/banner.png", "Show pictures loads them")
+        check(page.locator(".remote-bar").count() == 0, "and the bar goes away")
+
         check(not errors, f"no script errors ({errors[:3]})")
 
         # app lock: asked at start, the right PIN opens Tamurt

@@ -458,6 +458,9 @@ pub struct AttachmentInfo {
     pub filename: String,
     pub mime: String,
     pub size: i64,
+    /// Content-ID, when the email shows this picture inside its text ("cid:...")
+    #[serde(default)]
+    pub content_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -714,7 +717,7 @@ pub fn full_message(conn: &Connection, id: i64) -> R<FullMessage> {
     let header = conn
         .query_row(&format!("SELECT {HEADER_COLS} FROM messages WHERE id=?1"), [id], header_from_row)
         .map_err(err)?;
-    let (bcc, reply_to, refs, body_html, body_text, compose_meta) = conn
+    let (bcc, reply_to, refs, body_html, body_text, compose_meta): (String, String, String, String, String, String) = conn
         .query_row(
             "SELECT bcc_addrs,reply_to,refs,body_html,body_text,compose_meta FROM messages WHERE id=?1",
             [id],
@@ -725,10 +728,23 @@ pub fn full_message(conn: &Connection, id: i64) -> R<FullMessage> {
         .prepare("SELECT id,filename,mime,size FROM attachments WHERE message_id=?1 ORDER BY id")
         .map_err(err)?;
     let attachments = st
-        .query_map([id], |r| Ok(AttachmentInfo { id: r.get(0)?, filename: r.get(1)?, mime: r.get(2)?, size: r.get(3)? }))
+        .query_map([id], |r| Ok(AttachmentInfo { id: r.get(0)?, filename: r.get(1)?, mime: r.get(2)?, size: r.get(3)?, content_id: String::new() }))
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
+    let mut attachments = attachments;
+    // pictures inside the text: find which attachment each "cid:" means
+    if !attachments.is_empty() && body_html.to_ascii_lowercase().contains("cid:") {
+        let raw: Option<Vec<u8>> = conn.query_row("SELECT raw FROM messages WHERE id=?1", [id], |r| r.get(0)).ok().flatten();
+        if let Some(raw) = raw {
+            let mut parts = crate::net::content_ids(&raw, &header.from_addr);
+            for a in attachments.iter_mut() {
+                if let Some(i) = parts.iter().position(|(n, m, sz, _)| *n == a.filename && *m == a.mime && *sz as i64 == a.size) {
+                    a.content_id = parts.remove(i).3;
+                }
+            }
+        }
+    }
     Ok(FullMessage { header, bcc, reply_to, refs, body_html, body_text, attachments, compose_meta })
 }
 
@@ -918,6 +934,23 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         c
+    }
+
+    #[test]
+    fn pictures_inside_the_text_are_found() {
+        let c = mem();
+        c.execute("INSERT INTO accounts(id,name,kind) VALUES(1,'a','imap')", []).unwrap();
+        c.execute("INSERT INTO folders(id,account_id,name,role) VALUES(1,1,'Inbox','inbox')", []).unwrap();
+        let raw = b"From: Shop <news@shop.example>\r\nTo: me@x.example\r\nSubject: Logo\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/related; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/html\r\n\r\n<p>Hi <img src=\"cid:logo@shop\"></p>\r\n\
+--B\r\nContent-Type: image/png\r\nContent-ID: <logo@shop>\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\r\n--B--\r\n";
+        let nm = crate::net::parse_raw(raw, 1, 1).unwrap();
+        let id = insert_message(&c, &nm).unwrap();
+        let m = full_message(&c, id).unwrap();
+        assert!(m.body_html.contains("cid:logo@shop"));
+        assert_eq!(m.attachments.len(), 1);
+        assert_eq!(m.attachments[0].content_id, "logo@shop");
     }
 
     #[test]

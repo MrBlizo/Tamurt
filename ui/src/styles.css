@@ -794,3 +794,8 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .app-lock-box input { font-size: 22px; letter-spacing: .4em; text-align: center; width: 200px; }
 .error-text { color: #c0392b; font-size: 12px; }
 .row.gap { display: flex; gap: 8px; flex-wrap: wrap; }
+.notice.remote-bar { align-items: center; }
+.notice.remote-bar > span:first-of-type { flex: 1; }
+.notice.remote-bar .split-btn { display: inline-flex; }
+.notice.remote-bar .split-btn .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.notice.remote-bar .split-btn .split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 6px; margin-left: 1px; }

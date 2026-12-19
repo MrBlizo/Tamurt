@@ -465,6 +465,34 @@ pub fn save_tokens(conn: &Connection, account_id: i64, t: &Tokens) -> R<()> {
 
 // ---------------------------------------------------------------- parsing
 
+/// The attachments of a parsed email: name, type, bytes and Content-ID (for pictures
+/// the email shows inside its text as "cid:...").
+fn att_parts(msg: &mail_parser::Message) -> Vec<(String, String, Vec<u8>, String)> {
+    msg.attachments()
+        .map(|att| {
+            let name = att.attachment_name().unwrap_or("attachment").to_string();
+            let mime = att
+                .content_type()
+                .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
+                .unwrap_or_else(|| "application/octet-stream".into());
+            let cid = att.content_id().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').to_string();
+            (name, mime, att.contents().to_vec(), cid)
+        })
+        .collect()
+}
+
+/// Content-IDs of an email's attachments, in the order Tamurt stored them
+/// (name, type, size, cid). Opens encrypted mail like parse_raw does.
+pub fn content_ids(raw: &[u8], from_addr: &str) -> Vec<(String, String, usize, String)> {
+    let Some(msg) = mail_parser::MessageParser::default().parse(raw) else { return vec![] };
+    let inner = crate::openpgp::open(raw, from_addr).and_then(|(i, _)| i);
+    let parts = match inner.as_deref().and_then(|i| mail_parser::MessageParser::default().parse(i)) {
+        Some(p) => att_parts(&p),
+        None => att_parts(&msg),
+    };
+    parts.into_iter().map(|(n, m, d, c)| (n, m, d.len(), c)).collect()
+}
+
 pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessage> {
     let msg = mail_parser::MessageParser::default().parse(raw)?;
     let addr_list = |a: Option<&mail_parser::Address>| -> String {
@@ -482,15 +510,7 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
         .unwrap_or_default()
     };
     let from = msg.from().and_then(|a| a.first());
-    let mut attachments = vec![];
-    for att in msg.attachments() {
-        let name = att.attachment_name().unwrap_or("attachment").to_string();
-        let mime = att
-            .content_type()
-            .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
-            .unwrap_or_else(|| "application/octet-stream".into());
-        attachments.push((name, mime, att.contents().to_vec()));
-    }
+    let attachments: Vec<(String, String, Vec<u8>)> = att_parts(&msg).into_iter().map(|(n, m, d, _)| (n, m, d)).collect();
     let html = msg.body_html(0).map(|s| s.to_string()).unwrap_or_default();
     let text = msg.body_text(0).map(|s| s.to_string()).unwrap_or_default();
     let refs = match msg.references() {
@@ -512,17 +532,7 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
             let (_, p) = inner;
             html = p.body_html(0).map(|s| s.to_string()).unwrap_or_default();
             text = p.body_text(0).map(|s| s.to_string()).unwrap_or_default();
-            attachments = p
-                .attachments()
-                .map(|att| {
-                    let name = att.attachment_name().unwrap_or("attachment").to_string();
-                    let mime = att
-                        .content_type()
-                        .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
-                        .unwrap_or_else(|| "application/octet-stream".into());
-                    (name, mime, att.contents().to_vec())
-                })
-                .collect();
+            attachments = att_parts(&p).into_iter().map(|(n, m, d, _)| (n, m, d)).collect();
         } else if sec.encrypted {
             html = String::new();
             text = if sec.error.is_empty() { "This message is encrypted and could not be opened.".into() } else { sec.error.clone() };
