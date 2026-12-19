@@ -13,6 +13,7 @@
       subject: `Message number ${i + 1}`, date: now - i * 37 * 60 * 1000, received: now, snippet: `Preview text of message ${i + 1}`,
       read: i % 4 !== 0, starred: i % 17 === 0, replied: false, forwarded: false, junk: false, junkScore: 0,
       hasAttachments: i % 9 === 0, size: 4000, priority: 3, tags: [], category: cats[i % cats.length], downloaded: i < 300,
+      snoozeUntil: 0, resurfaced: 0, unsub: who === "TikTok" ? JSON.stringify({ http: "https://tiktok.example/u", mailto: "", oneClick: true }) : "",
     };
   });
   const folders = [
@@ -35,6 +36,8 @@
   msgs.push({ ...msgs[1], id: N + 11, folderId: 9, accountId: 7, subject: "Encrypted hello", messageId: "<e@x>", threadId: N + 11, date: now + 1000, security: JSON.stringify({ encrypted: true, signature: "good", signer: "amina@example.org", error: "" }) });
   msgs.push({ ...msgs[0], id: N + 10, folderId: 10, subject: "Thanks {{first name}}", messageId: "<t@x>", threadId: N + 10, category: "" });
   const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
+  if (new URLSearchParams(location.search).get("lock")) settings["lock.enabled"] = true;
+  let lastSent = null;
   const callbacks = new Map();
   const listeners = new Map();
   let cb = 1;
@@ -43,7 +46,24 @@
     bootstrap: () => ({ accounts: [account, outlook], folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     list_folders: () => folders,
     list_accounts: () => [account, outlook],
-    list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId)),
+    list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil),
+    search_messages: ({ q }) => msgs.filter((m) => m.subject.toLowerCase().includes(q.text.toLowerCase())).slice(0, q.limit || 50),
+    send_message: ({ m }) => { lastSent = m; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
+    cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),
+    snooze: ({ ids, until }) => { ids.forEach((id) => { const m = msgs.find((x) => x.id === id); if (m) m.snoozeUntil = until; }); return null; },
+    list_snoozed: () => msgs.filter((m) => m.snoozeUntil > 0),
+    list_subscriptions: () => [
+      { sender: "tiktok@example.org", name: "TikTok", count: 2500, unread: 600, last: now, latestId: 7, oneClick: true, unsubscribed: 0 },
+      { sender: "milesmore@example.org", name: "Miles & More", count: 2500, unread: 620, last: now - 3600000, latestId: 8, oneClick: false, unsubscribed: 0 },
+    ],
+    unsubscribe: () => ({ kind: "done", url: "", to: "", subject: "", sender: "tiktok@example.org" }),
+    messages_from: ({ sender }) => msgs.filter((m) => m.fromAddr === sender).slice(0, 5),
+    list_attachments: ({ text }) => [
+      { id: 1, filename: "rental-contract.pdf", mime: "application/pdf", size: 240000, messageId: 1, subject: "Your room", from: "Studentlodge Bolligen", date: now, accountId: 1 },
+      { id: 2, filename: "photo.jpg", mime: "image/jpeg", size: 1200000, messageId: 10, subject: "Pictures", from: "Amina Haddad", date: now - 86400000, accountId: 1 },
+    ].filter((f) => !text || f.filename.includes(text)),
+    check_app_pin: ({ pin }) => pin === "1234",
+    set_app_pin: () => null,
     get_message: ({ id }) => { const m = msgs.find((x) => x.id === id); m.downloaded = true; return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" }; },
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },

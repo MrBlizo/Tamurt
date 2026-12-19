@@ -102,7 +102,8 @@ pub fn list_accounts(state: State<AppState>) -> R<Vec<Account>> {
 #[tauri::command]
 pub fn list_messages(state: State<AppState>, folder_ids: Vec<i64>) -> R<Vec<MsgHeader>> {
     let c = conn!(state);
-    db::headers_where(&c, &format!("folder_id IN ({}) ORDER BY date DESC", id_list(&folder_ids)), &[])
+    // snoozed mail stays out of its folder until it comes back; it then sorts as if it arrived then
+    db::headers_where(&c, &format!("folder_id IN ({}) AND snooze_until=0 ORDER BY max(date, resurfaced) DESC", id_list(&folder_ids)), &[])
 }
 
 /// Opens a message. If only its headers are stored so far, the full message
@@ -207,11 +208,22 @@ fn remote_items(c: &Connection, ids: &[i64]) -> Vec<(i64, String, i64)> {
     out
 }
 
+/// Marks messages unread on their mail servers (used when snoozed mail comes back).
+pub fn push_unread(c: &Connection, ids: &[i64]) {
+    let items = remote_items(c, ids);
+    if let Some(p) = c.path().filter(|p| !p.is_empty()) {
+        push_items(std::path::PathBuf::from(p), items, "unread");
+    }
+}
+
 fn push_remote(state: &AppState, items: Vec<(i64, String, i64)>, op: &'static str) {
+    push_items(state.db_path.clone(), items, op);
+}
+
+fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, op: &'static str) {
     if items.is_empty() {
         return;
     }
-    let path = state.db_path.clone();
     std::thread::spawn(move || {
         let Ok(c) = db::open(&path) else { return };
         let mut by_acc: std::collections::BTreeMap<i64, Vec<(String, i64)>> = Default::default();
@@ -804,4 +816,140 @@ pub fn pgp_delete(state: State<AppState>, id: i64) -> R<()> {
 pub fn pgp_status(from: String, recipients: Vec<String>) -> serde_json::Value {
     let addrs: Vec<String> = recipients.iter().map(|a| crate::util_addr(a)).collect();
     serde_json::json!({ "ownKey": crate::openpgp::own_key_for(&crate::util_addr(&from)), "haveKeys": crate::openpgp::has_keys(&addrs) })
+}
+
+// ---------------------------------------------------------------- 0.6: snooze, unsubscribe, files, app lock
+
+/// Hides messages until `until` (ms); 0 brings them back now.
+#[tauri::command]
+pub fn snooze(state: State<AppState>, ids: Vec<i64>, until: i64) -> R<()> {
+    let c = conn!(state);
+    c.execute(&format!("UPDATE messages SET snooze_until=?1 WHERE id IN ({})", id_list(&ids)), [until.max(0)]).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_snoozed(state: State<AppState>) -> R<Vec<db::MsgHeader>> {
+    db::headers_where(&*conn!(state), "snooze_until>0 ORDER BY snooze_until", &[])
+}
+
+#[tauri::command]
+pub async fn unsubscribe(state: State<'_, AppState>, id: i64) -> R<crate::unsub::Outcome> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || crate::unsub::unsubscribe(&db::open(&path)?, id)).await
+}
+
+#[tauri::command]
+pub fn mark_unsubscribed(state: State<AppState>, sender: String) -> R<()> {
+    crate::unsub::mark(&*conn!(state), &sender)
+}
+
+#[tauri::command]
+pub fn list_subscriptions(state: State<AppState>) -> R<Vec<crate::unsub::Subscription>> {
+    crate::unsub::list(&*conn!(state))
+}
+
+#[tauri::command]
+pub fn messages_from(state: State<AppState>, sender: String) -> R<Vec<db::MsgHeader>> {
+    let c = conn!(state);
+    let ids = crate::unsub::ids_from(&c, &sender)?;
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    db::headers_where(&c, &format!("id IN ({})", id_list(&ids)), &[])
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRow {
+    id: i64,
+    filename: String,
+    mime: String,
+    size: i64,
+    message_id: i64,
+    subject: String,
+    from: String,
+    date: i64,
+    account_id: i64,
+}
+
+/// Every attachment Tamurt has, newest first; `text` filters by file name, sender or subject.
+#[tauri::command]
+pub fn list_attachments(state: State<AppState>, text: String, limit: i64) -> R<Vec<FileRow>> {
+    let c = conn!(state);
+    let like = format!("%{}%", text.trim().to_lowercase());
+    let mut st = c
+        .prepare(
+            "SELECT a.id, a.filename, a.mime, a.size, m.id, m.subject, CASE WHEN m.from_name<>'' THEN m.from_name ELSE m.from_addr END, m.date, m.account_id
+             FROM attachments a JOIN messages m ON m.id=a.message_id JOIN folders f ON f.id=m.folder_id
+             WHERE f.role NOT IN ('trash','outbox') AND a.mime<>'application/pgp-signature' AND a.mime<>'application/pgp-keys'
+               AND (?1='%%' OR lower(a.filename) LIKE ?1 OR lower(m.subject) LIKE ?1 OR lower(m.from_name) LIKE ?1 OR lower(m.from_addr) LIKE ?1)
+             ORDER BY m.date DESC LIMIT ?2",
+        )
+        .map_err(err)?;
+    let v = st
+        .query_map(params![like, limit.clamp(1, 5000)], |r| {
+            Ok(FileRow {
+                id: r.get(0)?,
+                filename: r.get(1)?,
+                mime: r.get(2)?,
+                size: r.get(3)?,
+                message_id: r.get(4)?,
+                subject: r.get(5)?,
+                from: r.get(6)?,
+                date: r.get(7)?,
+                account_id: r.get(8)?,
+            })
+        })
+        .map_err(err)?
+        .flatten()
+        .collect();
+    Ok(v)
+}
+
+fn pin_hash(salt: &str, pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    // many rounds, so a copied settings file can't be guessed through quickly
+    let mut h = Sha256::digest(format!("{salt}:{pin}").as_bytes()).to_vec();
+    for _ in 0..200_000 {
+        h = Sha256::digest(&h).to_vec();
+    }
+    hex::encode(h)
+}
+
+/// Sets (or with an empty pin, removes) the PIN that locks Tamurt's window.
+#[tauri::command]
+pub fn set_app_pin(state: State<AppState>, pin: String, current: String) -> R<()> {
+    let c = conn!(state);
+    if let (Some(h), Some(salt)) = (db::get_setting(&c, "lock.pinHash"), db::get_setting(&c, "lock.salt")) {
+        if pin_hash(salt.as_str().unwrap_or(""), &current) != h.as_str().unwrap_or("") {
+            return Err("The current PIN is not right.".into());
+        }
+    }
+    if pin.is_empty() {
+        c.execute("DELETE FROM settings WHERE key IN ('lock.pinHash','lock.salt')", []).map_err(err)?;
+        db::set_setting(&c, "lock.enabled", &serde_json::json!(false))?;
+        return Ok(());
+    }
+    if pin.len() < 4 || pin.len() > 12 || !pin.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err("Use 4 to 12 digits for the PIN.".into());
+    }
+    let salt = hex::encode(rand::random::<[u8; 16]>());
+    db::set_setting(&c, "lock.salt", &serde_json::json!(salt))?;
+    db::set_setting(&c, "lock.pinHash", &serde_json::json!(pin_hash(&salt, &pin)))?;
+    db::set_setting(&c, "lock.enabled", &serde_json::json!(true))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_app_pin(state: State<'_, AppState>, pin: String) -> R<bool> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let c = db::open(&path)?;
+        let (Some(h), Some(salt)) = (db::get_setting(&c, "lock.pinHash"), db::get_setting(&c, "lock.salt")) else { return Ok(true) };
+        // a short wait on every try makes guessing slow
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        Ok(pin_hash(salt.as_str().unwrap_or(""), &pin) == h.as_str().unwrap_or(""))
+    })
+    .await
 }

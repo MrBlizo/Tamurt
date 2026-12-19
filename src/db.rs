@@ -133,6 +133,15 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         )
         .map_err(err)?;
     }
+    // added in 0.6: snooze, and the email's unsubscribe link
+    if !has("messages", "snooze_until")? {
+        conn.execute_batch(
+            "ALTER TABLE messages ADD COLUMN snooze_until INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN resurfaced INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN unsub TEXT NOT NULL DEFAULT '';",
+        )
+        .map_err(err)?;
+    }
     if !has("messages", "security")? {
         conn.execute_batch("ALTER TABLE messages ADD COLUMN security TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
@@ -392,9 +401,15 @@ pub struct MsgHeader {
     pub category: String,
     pub downloaded: bool,
     pub security: String,
+    /// hidden until this time (ms), 0 = not snoozed
+    pub snooze_until: i64,
+    /// when it came back from snooze (sorts as if it arrived then)
+    pub resurfaced: i64,
+    /// the email's own unsubscribe link, as JSON, empty when it has none
+    pub unsub: String,
 }
 
-pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state,security";
+pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state,security,snooze_until,resurfaced,unsub";
 
 pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
     let tags: String = r.get(23)?;
@@ -426,6 +441,9 @@ pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
         category: r.get(24)?,
         downloaded: r.get::<_, i64>(25)? != 0,
         security: r.get(26)?,
+        snooze_until: r.get(27)?,
+        resurfaced: r.get(28)?,
+        unsub: r.get(29)?,
     })
 }
 
@@ -484,6 +502,7 @@ pub struct NewMessage {
     pub compose_meta: String,
     /// OpenPGP result as JSON (encrypted / signature), empty for ordinary mail
     pub security: String,
+    pub unsub: String,
 }
 
 pub fn html_to_text(html: &str) -> String {
@@ -582,14 +601,15 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
         }
     }
     conn.execute(
-        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category,security)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)",
+        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category,security,unsub)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
         params![
             m.folder_id, m.account_id, message_id, m.in_reply_to, m.refs, thread_id, m.from_name, m.from_addr, m.to, m.cc, m.bcc,
             m.reply_to, m.subject, m.date, now_ms(), m.body_html, text, snippet_of(&text), m.read as i64, m.starred as i64,
             (!m.attachments.is_empty()) as i64, size.max(200), m.priority, m.tags.join(","), m.remote_uid, m.raw, m.compose_meta,
             m.raw.as_deref().map(crate::category::classify).unwrap_or(""),
-            m.security
+            m.security,
+            m.unsub
         ],
     )
     .map_err(err)?;
@@ -619,10 +639,10 @@ pub fn fill_body(conn: &Connection, id: i64, m: &NewMessage) -> R<()> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     tx.execute(
         "UPDATE messages SET body_html=?2, body_text=?3, snippet=?4, has_attachments=?5, raw=?6, body_state=1,
-         category=CASE WHEN category='' THEN ?7 ELSE category END, security=?8 WHERE id=?1",
+         category=CASE WHEN category='' THEN ?7 ELSE category END, security=?8, unsub=?9 WHERE id=?1",
         params![
             id, m.body_html, text, snippet_of(&text), (!m.attachments.is_empty()) as i64, m.raw,
-            m.raw.as_deref().map(crate::category::classify).unwrap_or(""), m.security
+            m.raw.as_deref().map(crate::category::classify).unwrap_or(""), m.security, m.unsub
         ],
     )
     .map_err(err)?;

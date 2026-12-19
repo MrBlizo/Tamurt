@@ -12,6 +12,8 @@ mod secrets;
 mod openpgp;
 mod send;
 mod tbimport;
+mod unsub;
+mod scheduler;
 #[cfg(test)]
 mod server_tests;
 mod shot;
@@ -101,12 +103,17 @@ fn main() {
             if let Err(e) = openpgp::load(&conn) {
                 eprintln!("openpgp keys: {e}");
             }
+            if db::get_setting(&conn, "app.unsubBackfill").is_none() {
+                let _ = unsub::backfill(&conn);
+                let _ = db::set_setting(&conn, "app.unsubBackfill", &serde_json::json!(true));
+            }
             if let Err(e) = category::backfill(&conn) {
                 eprintln!("categories: {e}");
             }
             db::local_account_id(&conn)?;
             if screenshot.is_none() {
                 engine::start(app.handle().clone(), db_path.clone());
+                scheduler::start(app.handle().clone(), db_path.clone());
             }
             app.manage(AppState { db: Mutex::new(conn), db_path, screenshot: screenshot.clone(), open_on_start: open_on_start.clone(), ready: Mutex::new(false) });
 
@@ -156,6 +163,16 @@ fn main() {
             commands::list_folders,
             commands::thunderbird_scan,
             commands::pgp_list,
+            commands::snooze,
+            commands::list_snoozed,
+            commands::unsubscribe,
+            commands::mark_unsubscribed,
+            commands::list_subscriptions,
+            commands::messages_from,
+            commands::list_attachments,
+            commands::set_app_pin,
+            commands::check_app_pin,
+            send::cancel_send,
             commands::pgp_generate,
             commands::pgp_import,
             commands::pgp_export,

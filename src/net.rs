@@ -558,6 +558,7 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
         attachments,
         compose_meta: String::new(),
         security,
+        unsub: crate::unsub::parse(raw),
     })
 }
 

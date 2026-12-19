@@ -5,6 +5,7 @@ import {
 import { api, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { current, useMailActions } from "../../mailActions";
+import { useSnooze, useUnsubscribe } from "../Productivity";
 import { FolderPane, folderIdsForKey, folderKeyLabel } from "./FolderPane";
 import { buildRows, emptyQF, MessageList, QuickFilter, QuickFilterBar, Row } from "./MessageList";
 import { MessageView, MultiSummary } from "./MessageView";
@@ -35,6 +36,8 @@ function isTyping(e: KeyboardEvent) {
 export function MailTab({ tabId, active, params }: { tabId: string; active: boolean; params?: any }) {
   const app = useApp();
   const actions = useMailActions();
+  const snoozer = useSnooze();
+  const unsubscribe = useUnsubscribe();
   const firstInbox = app.folders.find((f) => f.role === "inbox");
   const [folderKey, setFolderKey] = useState<string>(params?.folderKey || app.setting<string>("view.lastFolder") || (firstInbox ? `f:${firstInbox.id}` : ""));
   const [msgs, setMsgs] = useState<MsgHeader[]>([]);
@@ -94,6 +97,14 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     setSelected(new Set([r.msgId]));
     setFocusId(r.msgId);
   }, [app.focusRequest]);
+
+  // the command palette asks to show a folder
+  useEffect(() => {
+    if (tabId !== "mail") return;
+    const h = (e: Event) => selectFolder(`f:${(e as CustomEvent).detail}`);
+    window.addEventListener("tamurt-open-folder", h);
+    return () => window.removeEventListener("tamurt-open-folder", h);
+  });
 
   const selectFolder = (key: string) => {
     setFolderKey(key);
@@ -214,6 +225,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Forward As", submenu: [{ label: "Inline", onClick: () => actions.forward(m.id, "inline") }, { label: "Attachment", onClick: () => actions.forward(m.id, "attachment") }] },
       { label: "Edit As New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
       { separator: true },
+      { label: "Snooze", shortcut: "Z", submenu: () => snoozer.menu(hs) },
+      ...(m.unsub ? [{ label: "Unsubscribe", onClick: () => unsubscribe(m.id, m.fromName || m.fromAddr) }] : []),
       { label: "Tag", submenu: () => [
         { label: "Remove All Tags", onClick: () => actions.tag(hs, null, "clear"), shortcut: "0" },
         { separator: true },
@@ -297,6 +310,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           if (lk === "a" && !e.shiftKey) actions.archive(hs);
           else if (lk === "j") actions.junk(hs, !e.shiftKey);
           else if (lk === "s") actions.star(hs);
+          else if (lk === "z" && hs.length) showMenu(Math.round(window.innerWidth / 2) - 100, Math.round(window.innerHeight / 3), snoozer.menu(hs));
           else if (lk === "m") actions.read(hs);
           else if (lk === "r" && one) actions.read(msgs.filter((x) => x.threadId === one.threadId), true);
           else if (lk === "c" && e.shiftKey) { api.markFolderRead(folderIds).then(() => app.invalidate()); }

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ChevronDown, Download, ExternalLink, FileText, Flame, Forward, Image as ImageIcon, MoreHorizontal, Paperclip, Pencil,
-  Reply, ReplyAll, ShieldAlert, Star, Trash2, CalendarPlus, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX,
+  Reply, ReplyAll, ShieldAlert, Star, Trash2, CalendarPlus, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, AlarmClock, MailMinus,
 } from "lucide-react";
 import { api, errText, FullMessage, Rec, Security } from "../../api";
 import { useApp } from "../../store";
+import { useSnooze, useUnsubscribe } from "../Productivity";
 import { useMailActions } from "../../mailActions";
 import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, parseIcs, splitAddrs, nameOf, addrOf } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
@@ -88,6 +89,8 @@ function AddressList({ label, value }: { label: string; value: string }) {
 export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolean; onClose?: () => void }) {
   const app = useApp();
   const actions = useMailActions();
+  const snoozer = useSnooze();
+  const unsubscribe = useUnsubscribe();
   const [m, setM] = useState<FullMessage | null>(null);
   const [error, setError] = useState("");
   const [allowOnce, setAllowOnce] = useState(false);
@@ -265,6 +268,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
                 </div>
               </>
             )}
+            <button className="icon-btn" title="Snooze (Z)" onClick={(e) => menuAt(e.currentTarget, snoozer.menu([m]))}><AlarmClock size={17} /></button>
             <button className="icon-btn" title="Archive (A)" onClick={() => actions.archive([m])}><Archive size={17} /></button>
             <button className={"icon-btn" + (m.junk ? " active-junk" : "")} title={m.junk ? "Not Junk (Shift+J)" : "Junk (J)"} onClick={() => actions.junk([m], !m.junk)}><Flame size={17} /></button>
             <button className="icon-btn" title="Delete (Del)" onClick={() => actions.del([m])}><Trash2 size={17} /></button>
@@ -307,6 +311,11 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
         const Icon = cls === "bad" ? ShieldX : sig === "good" ? ShieldCheck : sec.encrypted ? Lock : ShieldQuestion;
         return <div className={"sec-banner " + cls} role="status"><Icon size={15} /><span>{parts}</span></div>;
       })()}
+      {m.unsub && !m.junk && (
+        <div className="notice unsub-bar"><MailMinus size={16} /> <span>This is a mailing list from <b>{m.fromName || m.fromAddr}</b>.</span>
+          <button className="btn small" onClick={() => unsubscribe(m.id, m.fromName || m.fromAddr)}>Unsubscribe</button>
+        </div>
+      )}
       {m.junk && (
         <div className="notice junk"><Flame size={16} /> Tamurt thinks this message is junk mail.
           <button className="btn small" onClick={() => actions.junk([m], false)}>Not Junk</button>

@@ -2,7 +2,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info,
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon,
 } from "lucide-react";
 import { api, errText, MsgHeader } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
@@ -22,10 +22,12 @@ import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64 } from "./util";
+import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
 
 const TAB_ICON: Record<string, React.ReactNode> = {
   mail: <Mail size={15} />, message: <MessageSquare size={15} />, search: <Search size={15} />, addressbook: <BookUser size={15} />,
   calendar: <CalendarDays size={15} />, tasks: <ListTodo size={15} />, settings: <Gear size={15} />, accountSettings: <UserCog size={15} />, source: <FileCode size={15} />,
+  snoozed: <AlarmClock size={15} />, subscriptions: <MailMinus size={15} />, files: <Paperclip size={15} />,
 };
 
 function useSpaces() {
@@ -55,7 +57,7 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
   return (
     <div className="global-search">
       <Search size={14} />
-      <input ref={inputRef} value={q} placeholder="Search... (Ctrl+K)" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+      <input ref={inputRef} value={q} placeholder="Search... ( / )" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => { if (e.key === "Enter") go(q); if (e.key === "Escape") { setQ(""); inputRef.current?.blur(); } }} />
       {q && <button className="icon-btn tiny" onClick={() => setQ("")}><X size={12} /></button>}
       {open && q.trim() && (
@@ -90,6 +92,7 @@ function DialogHost() {
     case "shortcuts": return <ShortcutsDialog onClose={close} />;
     case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
+    case "pickTime": return <PickTimeDialog {...p} onClose={close} />;
     case "about": return <Dialog title="About Tamurt" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
     default: return null;
   }
@@ -103,7 +106,7 @@ function Toasts() {
         <div key={t.id} className={"toast " + (t.kind || "info")}>
           {t.kind === "error" ? <AlertCircle size={16} /> : t.kind === "ok" ? <CheckCircle2 size={16} /> : <Info size={16} />}
           <span>{t.text}</span>
-          {t.action && <button className="link-btn" onClick={t.action.run}>{t.action.label}</button>}
+          {t.action && <button className="link-btn" onClick={() => { app.dismissToast(t.id); t.action!.run(); }}>{t.action.label}</button>}
         </div>
       ))}
     </div>
@@ -143,6 +146,9 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "settings": return <SettingsTab params={tab.params} />;
     case "accountSettings": return <AccountSettingsTab params={tab.params} />;
     case "source": return <SourceTab params={tab.params} />;
+    case "snoozed": return <SnoozedTab />;
+    case "subscriptions": return <SubscriptionsTab />;
+    case "files": return <FilesTab />;
   }
 }
 
@@ -152,6 +158,7 @@ export default function App() {
   const openSpace = useSpaces();
   const searchRef = useRef<HTMLInputElement>(null);
   const [altMenu, setAltMenu] = useState(false);
+  const [palette, setPalette] = useState(false);
   const theme = app.setting<string>("app.theme");
   const resolvedTheme = theme === "system" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
   const offline = app.setting<boolean>("app.offline");
@@ -342,6 +349,12 @@ export default function App() {
       { label: "Today Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
     ]],
     ["Tools", () => [
+      { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
+      { label: "Snoozed", onClick: () => openView("snoozed") },
+      { label: "Subscriptions", onClick: () => openView("subscriptions") },
+      { label: "Files", onClick: () => openView("files") },
+      ...(app.setting<boolean>("lock.enabled") ? [{ label: "Lock Tamurt", onClick: () => window.dispatchEvent(new Event("tamurt-lock")) }] : []),
+      { separator: true },
       { label: "Address Book", shortcut: "Ctrl+Shift+B", onClick: () => openSpace("addressbook") },
       { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: sel()[0]?.accountId }) },
       { label: "Run Filters on Folder", disabled: !current.folderIds.length, onClick: async () => { let n = 0; for (const f of current.folderIds) n += await api.runFilters(f, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } },
@@ -378,7 +391,8 @@ export default function App() {
       const done = () => { e.preventDefault(); e.stopPropagation(); };
       if (ctrl && !e.shiftKey && key.toLowerCase() === "n") { actions.newMessage(); done(); return; }
       if (inCompose) return;
-      if (ctrl && key.toLowerCase() === "k" && !e.shiftKey) { searchRef.current?.focus(); done(); return; }
+      if (ctrl && key.toLowerCase() === "k" && !e.shiftKey) { setPalette((v) => !v); done(); return; }
+      if (key === "/" && !typing && !ctrl) { searchRef.current?.focus(); done(); return; }
       if (ctrl && key === "Tab") { const i = app.tabs.findIndex((t) => t.id === app.active); const n = app.tabs[(i + (e.shiftKey ? -1 : 1) + app.tabs.length) % app.tabs.length]; app.selectTab(n.id); done(); return; }
       if (ctrl && key.toLowerCase() === "w") { app.closeTab(app.active); done(); return; }
       if (ctrl && e.shiftKey && key.toLowerCase() === "o") { app.setSetting("app.offline", !offline); done(); return; }
@@ -409,6 +423,36 @@ export default function App() {
     return <div className="splash"><Logo size={64} /><p>Tamurt</p>{app.status && <p className="muted">{app.status}</p>}</div>;
   }
 
+  function openView(kind: "snoozed" | "subscriptions" | "files") {
+    app.openTab({ id: kind, kind, title: { snoozed: "Snoozed", subscriptions: "Subscriptions", files: "Files" }[kind] });
+  }
+  function paletteCommands() {
+    const ic = (n: React.ReactNode) => n;
+    const c = (id: string, group: string, label: string, run: () => void, icon?: React.ReactNode, hint?: string) => ({ id, group, label, run, icon, hint });
+    const list = [
+      c("new", "Actions", "Write a new email", () => actions.newMessage(), ic(<PenSquare size={14} />), "Ctrl+N"),
+      c("check", "Actions", "Check for new mail", () => app.getNewMail(null), ic(<RefreshCw size={14} />), "F5"),
+      c("snoozed", "Go to", "Snoozed", () => openView("snoozed"), ic(<AlarmClock size={14} />)),
+      c("subs", "Go to", "Subscriptions (unsubscribe)", () => openView("subscriptions"), ic(<MailMinus size={14} />)),
+      c("files", "Go to", "Files (all attachments)", () => openView("files"), ic(<Paperclip size={14} />)),
+      c("mail", "Go to", "Mail", () => openSpace("mail"), ic(<Mail size={14} />), "Ctrl+1"),
+      c("ab", "Go to", "Address Book", () => openSpace("addressbook"), ic(<BookUser size={14} />), "Ctrl+2"),
+      c("cal", "Go to", "Calendar", () => openSpace("calendar"), ic(<CalendarDays size={14} />), "Ctrl+3"),
+      c("tasks", "Go to", "Tasks", () => openSpace("tasks"), ic(<ListTodo size={14} />), "Ctrl+4"),
+      c("settings", "Go to", "Settings", () => openSpace("settings"), ic(<Gear size={14} />), "Ctrl+5"),
+      c("adv", "Actions", "Advanced search", () => app.openDialog("advancedSearch"), ic(<Search size={14} />), "Ctrl+Shift+F"),
+      c("offline", "Actions", offline ? "Go online" : "Work offline", () => app.setSetting("app.offline", !offline), ic(offline ? <Wifi size={14} /> : <WifiOff size={14} />)),
+      c("outbox", "Actions", "Send unsent messages", async () => { try { const r = await api.sendOutbox(); app.toast(`${r.sent} message(s) sent`, r.errors.length ? "error" : "ok"); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } }, ic(<Upload size={14} />)),
+      c("theme", "Actions", "Switch light / dark", () => app.setSetting("app.theme", resolvedTheme === "dark" ? "light" : "dark"), ic(<Moon size={14} />)),
+      c("account", "Actions", "Add a mail account", () => app.openDialog("accountWizard"), ic(<UserCog size={14} />)),
+      c("tb", "Actions", "Import from Thunderbird", () => app.openDialog("thunderbirdImport"), ic(<Upload size={14} />)),
+      c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
+      c("keys", "Help", "Keyboard shortcuts", () => app.openDialog("shortcuts"), ic(<Info size={14} />), "F1"),
+    ];
+    if (app.setting<boolean>("lock.enabled")) list.push(c("lock", "Actions", "Lock Tamurt", () => window.dispatchEvent(new Event("tamurt-lock")), ic(<Lock size={14} />)));
+    return list;
+  }
+
   const appMenu: MenuItem[] = [
     { label: "New", submenu: [
       { label: "Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
@@ -422,6 +466,7 @@ export default function App() {
     { label: "Settings", onClick: () => openSpace("settings") },
     { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
     { label: "Message Filters...", onClick: () => app.openDialog("filters") },
+    { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
     { separator: true },
     { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
     { label: "About Tamurt", onClick: () => app.openDialog("about") },
@@ -494,11 +539,14 @@ export default function App() {
       <ComposeHost />
       <DialogHost />
       <ReminderWatcher />
+      <TimedEvents />
+      {palette && <CommandPalette commands={paletteCommands()} onClose={() => setPalette(false)} />}
       <MailAlerts />
       <Toasts />
       <UpdateBanner />
       {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}
       <MenuHost />
+      <AppLock />
     </div>
   );
 }

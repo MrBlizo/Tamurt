@@ -15,6 +15,7 @@ export interface MsgHeader {
   fromName: string; fromAddr: string; to: string; cc: string; subject: string; date: number; received: number; snippet: string;
   read: boolean; starred: boolean; replied: boolean; forwarded: boolean; junk: boolean; junkScore: number;
   hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean; security: string;
+  snoozeUntil: number; resurfaced: number; unsub: string;
 }
 export interface AttachmentInfo { id: number; filename: string; mime: string; size: number }
 export interface FullMessage extends MsgHeader {
@@ -32,11 +33,15 @@ export interface Compose {
   draftId?: number | null; accountId: number; fromName: string; fromAddr: string; to: string[]; cc: string[]; bcc: string[];
   replyTo: string; subject: string; bodyHtml: string; bodyText: string; isHtml: boolean; attachments: ComposeAttachment[];
   inReplyTo: string; references: string; priority: number; receipt: boolean; replyOfId?: number | null; forwardOfId?: number | null;
-  pgpSign?: boolean; pgpEncrypt?: boolean;
+  pgpSign?: boolean; pgpEncrypt?: boolean; sendAt?: number | null; followUpDays?: number;
 }
 export interface ServerCfg { protocol: string; host: string; port: number; security: string; username: string; auth: string }
 export interface DetectResult { source: string; incoming: ServerCfg[]; outgoing: ServerCfg | null; oauthProvider: string; log: string[] }
-export interface NewMailItem { id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean }
+export interface NewMailItem { id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
+export interface SendResult { sentId: number; queued: boolean; deliveredLocally: number; note: string; sendAt: number; undo: boolean }
+export interface UnsubOutcome { kind: "done" | "open" | "mail"; url: string; to: string; subject: string; sender: string }
+export interface Subscription { sender: string; name: string; count: number; unread: number; last: number; latestId: number; oneClick: boolean; unsubscribed: number }
+export interface FileRow { id: number; filename: string; mime: string; size: number; messageId: number; subject: string; from: string; date: number; accountId: number }
 
 export interface TbAccount { email: string; fullName: string; kind: string; inHost: string; auth: string; oauthProvider: string; exists: boolean }
 export interface TbScan { profile: string; profiles: string[]; accounts: TbAccount[]; contacts: number; events: number; localFolders: [string, number][] }
@@ -92,7 +97,17 @@ export const api = {
   openExternal: (url: string) => invoke("open_external", { url }),
   saveDraft: (m: Compose) => invoke<number>("save_draft", { m }),
   saveTemplate: (m: Compose) => invoke<number>("save_template", { m }),
-  send: (m: Compose, later: boolean) => invoke<{ sentId: number; queued: boolean; deliveredLocally: number; note: string }>("send_message", { m, later }),
+  send: (m: Compose, later: boolean) => invoke<SendResult>("send_message", { m, later }),
+  cancelSend: (id: number) => invoke<Compose>("cancel_send", { id }),
+  snooze: (ids: number[], until: number) => invoke("snooze", { ids, until }),
+  snoozed: () => invoke<MsgHeader[]>("list_snoozed"),
+  unsubscribe: (id: number) => invoke<UnsubOutcome>("unsubscribe", { id }),
+  markUnsubscribed: (sender: string) => invoke("mark_unsubscribed", { sender }),
+  subscriptions: () => invoke<Subscription[]>("list_subscriptions"),
+  messagesFrom: (sender: string) => invoke<MsgHeader[]>("messages_from", { sender }),
+  attachmentsList: (text: string, limit: number) => invoke<FileRow[]>("list_attachments", { text, limit }),
+  setAppPin: (pin: string, current: string) => invoke("set_app_pin", { pin, current }),
+  checkAppPin: (pin: string) => invoke<boolean>("check_app_pin", { pin }),
   sendOutbox: () => invoke<{ sent: number; errors: string[] }>("send_outbox"),
   getNewMail: (accountId: number | null) => invoke<{ newMail: NewMailItem[]; errors: string[]; checked: number[] }>("get_new_mail", { accountId }),
   saveAccount: (a: any) => invoke<number>("save_account", { a }),

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   Archive, ChevronDown, ChevronRight, FileText, Folder as FolderIcon, Inbox, MoreHorizontal, Pencil, Send, ShieldAlert,
-  Star, Trash2, Upload, HardDrive, Mail, LayoutTemplate, Layers,
+  Star, Trash2, Upload, HardDrive, Mail, LayoutTemplate, Layers, AlarmClock, MailMinus, Paperclip,
   type LucideIcon,
 } from "lucide-react";
 import { api, errText, Folder } from "../../api";
@@ -192,6 +192,15 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
         </div>
       </div>
     ) : null;
+    const views = mailAccounts.length ? (
+      <div key="views" className="account-block views-block">
+        {([["snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />], ["subscriptions", "Subscriptions", <MailMinus size={16} className="folder-icon" />], ["files", "Files", <Paperclip size={16} className="folder-icon" />]] as const).map(([k, l, ic]) => (
+          <div key={k} className="folder-row view-row" style={{ paddingLeft: 10 }} onClick={() => app.openTab({ id: k, kind: k, title: l })}>
+            <span className="twisty" />{ic}<span className="folder-name">{l}</span>
+          </div>
+        ))}
+      </div>
+    ) : null;
     body = [unifiedTop, ...accounts.map((a) => {
       const k = `a:${a.id}`;
       const roots = byParent.get(`${a.id}:0`) || [];
@@ -209,7 +218,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           {!collapsed[k] && roots.map((f) => renderFolder(f, 1))}
         </div>
       );
-    })];
+    }), views];
   }
 
   function renderFolderFlat(f: Folder) {

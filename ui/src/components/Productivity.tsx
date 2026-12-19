@@ -1,0 +1,426 @@
+// 0.6 "beyond Thunderbird": snooze, undo / scheduled send, follow-up reminders,
+// unsubscribe and Subscriptions, Files, the Ctrl+K command palette and the app lock.
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import {
+  AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, ShieldCheck, Undo2,
+} from "lucide-react";
+import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
+import { useApp } from "../store";
+import { useMailActions } from "../mailActions";
+import { MenuItem } from "./Menu";
+import { Dialog, Field } from "./Dialog";
+import { fmtDate, fmtSize } from "../util";
+
+// ------------------------------------------------------------------ times
+
+const at = (d: Date, h: number, m = 0) => { const x = new Date(d); x.setHours(h, m, 0, 0); return x.getTime(); };
+const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+
+/** The usual "when": later today, tomorrow morning, the weekend, next week. */
+export function timeChoices(now = new Date()): { label: string; at: number }[] {
+  const out: { label: string; at: number }[] = [];
+  if (now.getHours() < 17) out.push({ label: "Later today", at: at(now, Math.max(now.getHours() + 3, 13)) });
+  out.push({ label: "Tomorrow", at: at(addDays(now, 1), 8) });
+  const day = now.getDay();
+  if (day >= 1 && day <= 4) out.push({ label: "This weekend", at: at(addDays(now, 6 - day), 9) });
+  out.push({ label: "Next week", at: at(addDays(now, ((8 - day) % 7) || 7), 8) });
+  return out;
+}
+
+const whenText = (t: number) => {
+  const d = new Date(t);
+  const today = new Date();
+  const days = Math.round((at(d, 0) - at(today, 0)) / 86_400_000);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `tomorrow at ${time}`;
+  if (days > 1 && days < 7) return `${d.toLocaleDateString(undefined, { weekday: "long" })} at ${time}`;
+  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" })} at ${time}`;
+};
+export { whenText };
+
+/** Asks for a date and time. */
+export function PickTimeDialog({ title, okLabel, onPick, onClose }: { title: string; okLabel: string; onPick: (t: number) => void; onClose: () => void }) {
+  const tomorrow = at(addDays(new Date(), 1), 8);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const local = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const [v, setV] = useState(local(tomorrow));
+  const t = new Date(v).getTime();
+  const bad = !t || t <= Date.now();
+  return (
+    <Dialog title={title} onClose={onClose} width={360} className="pick-time"
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={bad} onClick={() => { onPick(t); onClose(); }}>{okLabel}</button></>}>
+      <Field label="Date and time" hint={bad ? "Choose a time in the future." : whenText(t)}>
+        <input type="datetime-local" value={v} min={local(Date.now())} onChange={(e) => setV(e.target.value)} autoFocus />
+      </Field>
+    </Dialog>
+  );
+}
+
+// ------------------------------------------------------------------ snooze
+
+export function useSnooze() {
+  const app = useApp();
+  const snooze = async (hs: MsgHeader[], until: number) => {
+    if (!hs.length) return;
+    try {
+      await api.snooze(hs.map((h) => h.id), until);
+      app.toast(`Snoozed until ${whenText(until)}`, "info", { label: "Undo", run: async () => { await api.snooze(hs.map((h) => h.id), 0); app.invalidate(); } });
+      app.invalidate();
+    } catch (e) { app.toast(errText(e), "error"); }
+  };
+  const menu = (hs: MsgHeader[]): MenuItem[] => [
+    ...timeChoices().map((c) => ({ label: c.label, shortcut: new Date(c.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => snooze(hs, c.at) })),
+    { separator: true },
+    { label: "Pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Snooze until", okLabel: "Snooze", onPick: (t: number) => snooze(hs, t) }) },
+    ...(hs.some((h) => h.snoozeUntil > 0) ? [{ separator: true }, { label: "Unsnooze (back now)", onClick: async () => { await api.snooze(hs.map((h) => h.id), 0); app.invalidate(); } }] : []),
+  ];
+  return { snooze, menu };
+}
+
+export function SnoozedTab() {
+  const app = useApp();
+  const actions = useMailActions();
+  const { menu } = useSnooze();
+  const [list, setList] = useState<MsgHeader[] | null>(null);
+  useEffect(() => { api.snoozed().then(setList).catch(() => setList([])); }, [app.dataVersion]);
+  return (
+    <div className="tool-page">
+      <div className="tool-head"><AlarmClock size={20} /><h2>Snoozed</h2><span className="muted">Emails you put aside. Each one comes back to the top of its folder, unread, at its time.</span></div>
+      {list === null ? <div className="muted pad">Loading...</div> : !list.length ? (
+        <div className="empty-state"><AlarmClock size={34} /><div>Nothing is snoozed.</div><div className="muted small">Right-click an email, or use the clock button above it, to snooze it.</div></div>
+      ) : (
+        <div className="tool-list" role="list">
+          {list.map((m) => (
+            <div key={m.id} className="tool-row" role="listitem" onDoubleClick={() => actions.openInTab(m)}>
+              <div className="grow ellipsis">
+                <div className="ellipsis"><b>{m.fromName || m.fromAddr}</b> <span className="muted">· {app.folderName(m.folderId)}</span></div>
+                <div className="ellipsis">{m.subject || "(no subject)"}</div>
+              </div>
+              <span className="snooze-when" title={new Date(m.snoozeUntil).toLocaleString()}><AlarmClock size={13} /> {whenText(m.snoozeUntil)}</span>
+              <button className="btn small" onClick={() => actions.openInTab(m)}>Open</button>
+              <button className="btn small" onClick={(e) => import("./Menu").then(({ menuAt }) => menuAt(e.currentTarget as HTMLElement, menu([m])))}>Change</button>
+              <button className="btn small" onClick={async () => { await api.snooze([m.id], 0); app.invalidate(); }}>Back now</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ unsubscribe
+
+export function useUnsubscribe() {
+  const app = useApp();
+  return async (id: number, name: string) => {
+    try {
+      const r = await api.unsubscribe(id);
+      if (r.kind === "done") {
+        app.toast(`Unsubscribed from ${name}. They may need a few days to stop.`, "ok");
+      } else if (r.kind === "open") {
+        await api.openExternal(r.url);
+        await api.markUnsubscribed(r.sender);
+        app.toast(`${name}'s unsubscribe page is open in your browser. Finish there.`, "info");
+      } else {
+        app.openDialog("confirm", {
+          title: "Unsubscribe by email",
+          text: `${name} asks for an email to ${r.to} to unsubscribe. Send it from your account now?`,
+          okLabel: "Send",
+          onOk: async () => {
+            const acc = app.accountOf((await api.message(id)).accountId);
+            try {
+              await api.send({ accountId: acc?.id || 0, fromName: acc?.name || "", fromAddr: acc?.email || "", to: [r.to], cc: [], bcc: [], replyTo: "", subject: r.subject || "unsubscribe", bodyHtml: "", bodyText: "unsubscribe", isHtml: false, attachments: [], inReplyTo: "", references: "", priority: 3, receipt: false, sendAt: Date.now() }, false);
+              await api.markUnsubscribed(r.sender);
+              app.toast(`Unsubscribe email sent to ${name}.`, "ok");
+            } catch (e) { app.toast(errText(e), "error"); }
+          },
+        });
+      }
+      app.invalidate();
+    } catch (e) { app.toast(errText(e), "error"); }
+  };
+}
+
+export function SubscriptionsTab() {
+  const app = useApp();
+  const actions = useMailActions();
+  const unsubscribe = useUnsubscribe();
+  const [list, setList] = useState<Subscription[] | null>(null);
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<"count" | "last" | "name">("count");
+  useEffect(() => { api.subscriptions().then(setList).catch(() => setList([])); }, [app.dataVersion]);
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    const l = (list || []).filter((s) => !t || `${s.name} ${s.sender}`.toLowerCase().includes(t));
+    return [...l].sort((a, b) => sort === "count" ? b.count - a.count : sort === "last" ? b.last - a.last : a.name.localeCompare(b.name));
+  }, [list, q, sort]);
+  const clean = async (s: Subscription) => {
+    const hs = await api.messagesFrom(s.sender);
+    app.openDialog("confirm", {
+      title: `Delete ${hs.length} emails?`, okLabel: "Move to Trash",
+      text: `Move all ${hs.length} emails from ${s.name || s.sender} to the Trash? You can still get them back from the Trash.`,
+      onOk: () => actions.del(hs),
+    });
+  };
+  return (
+    <div className="tool-page">
+      <div className="tool-head"><MailMinus size={20} /><h2>Subscriptions</h2><span className="muted">Newsletters and mailing lists that send you email, and a way out of each.</span></div>
+      <div className="tool-bar">
+        <div className="tool-search"><Search size={14} /><input placeholder="Find a sender" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <select value={sort} onChange={(e) => setSort(e.target.value as any)} aria-label="Sort">
+          <option value="count">Most emails</option><option value="last">Most recent</option><option value="name">Name</option>
+        </select>
+      </div>
+      {list === null ? <div className="muted pad">Loading...</div> : !shown.length ? (
+        <div className="empty-state"><MailMinus size={34} /><div>{q ? "No sender matches." : "No subscriptions found yet."}</div><div className="muted small">Emails that carry an unsubscribe link show up here.</div></div>
+      ) : (
+        <div className="tool-list" role="list">
+          {shown.map((s) => (
+            <div key={s.sender} className={"tool-row" + (s.unsubscribed ? " done" : "")} role="listitem">
+              <div className="grow ellipsis">
+                <div className="ellipsis"><b>{s.name || s.sender}</b> <span className="muted small">{s.sender}</span></div>
+                <div className="muted small">{s.count} email{s.count === 1 ? "" : "s"}{s.unread ? `, ${s.unread} unread` : ""} · last {fmtDate(s.last, "short")}
+                  {s.unsubscribed ? <> · <span className="ok-text">unsubscribed {fmtDate(s.unsubscribed, "short")}</span></> : null}</div>
+              </div>
+              <button className="btn small" onClick={async () => { const hs = await api.messagesFrom(s.sender); app.openTab({ kind: "search", title: s.name || s.sender, params: { text: s.sender } }); void hs; }}>Show</button>
+              <button className="btn small" onClick={() => clean(s)}>Delete all</button>
+              <button className={"btn small" + (s.unsubscribed ? "" : " primary")} title={s.oneClick ? "Tamurt unsubscribes for you in one step" : "Opens their unsubscribe page or sends their unsubscribe email"}
+                onClick={() => unsubscribe(s.latestId, s.name || s.sender)}><BellOff size={13} /> {s.unsubscribed ? "Again" : "Unsubscribe"}</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ files
+
+const isImage = (m: string) => m.startsWith("image/");
+
+export function FilesTab() {
+  const app = useApp();
+  const actions = useMailActions();
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState<"all" | "images" | "docs" | "other">("all");
+  const [list, setList] = useState<FileRow[] | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => api.attachmentsList(q, 2000).then(setList).catch(() => setList([])), 150);
+    return () => clearTimeout(t);
+  }, [q, app.dataVersion]);
+  const docRe = /(pdf|word|document|sheet|excel|presentation|powerpoint|text|rtf|opendocument)/;
+  const shown = (list || []).filter((f) => kind === "all" || (kind === "images" ? isImage(f.mime) : kind === "docs" ? docRe.test(f.mime) || /\.(pdf|docx?|xlsx?|pptx?|txt|odt|ods|csv)$/i.test(f.filename) : !isImage(f.mime) && !docRe.test(f.mime)));
+  return (
+    <div className="tool-page">
+      <div className="tool-head"><Paperclip size={20} /><h2>Files</h2><span className="muted">Every attachment in your email, newest first.</span></div>
+      <div className="tool-bar">
+        <div className="tool-search"><Search size={14} /><input placeholder="File name, sender or subject" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="seg" role="tablist">
+          {(["all", "images", "docs", "other"] as const).map((k) => <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{k === "all" ? "All" : k === "images" ? "Images" : k === "docs" ? "Documents" : "Other"}</button>)}
+        </div>
+      </div>
+      {list === null ? <div className="muted pad">Loading...</div> : !shown.length ? (
+        <div className="empty-state"><Paperclip size={34} /><div>No files found.</div></div>
+      ) : (
+        <div className="tool-list" role="list">
+          {shown.map((f) => (
+            <div key={f.id} className="tool-row file-row" role="listitem" onDoubleClick={() => api.saveAttachment(f.id, true).catch((e) => app.toast(errText(e), "error"))}>
+              {isImage(f.mime) ? <ImageIcon size={18} className="muted" /> : <FileText size={18} className="muted" />}
+              <div className="grow ellipsis">
+                <div className="ellipsis"><b>{f.filename}</b> <span className="muted small">{fmtSize(f.size)}</span></div>
+                <div className="muted small ellipsis">{f.from} · {f.subject || "(no subject)"} · {fmtDate(f.date, "short")}</div>
+              </div>
+              <button className="btn small" onClick={() => api.saveAttachment(f.id, true).catch((e) => app.toast(errText(e), "error"))}>Open</button>
+              <button className="btn small" onClick={async () => { try { const p = await api.saveAttachment(f.id, false); if (p) app.toast(`Saved to ${p}`, "ok"); } catch (e) { app.toast(errText(e), "error"); } }}>Save</button>
+              <button className="btn small" onClick={() => actions.openInTab({ id: f.messageId, subject: f.subject } as MsgHeader)}>Email</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ command palette (Ctrl+K)
+
+interface Cmd { id: string; label: string; hint?: string; group: string; run: () => void; icon?: React.ReactNode }
+
+export function CommandPalette({ commands, onClose }: { commands: Cmd[]; onClose: () => void }) {
+  const app = useApp();
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const [msgs, setMsgs] = useState<MsgHeader[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = q.trim();
+    if (t.length < 2) { setMsgs([]); return; }
+    const h = setTimeout(() => api.search({ text: t, fields: ["subject", "from"], limit: 8 }).then(setMsgs).catch(() => setMsgs([])), 120);
+    return () => clearTimeout(h);
+  }, [q]);
+  const items: Cmd[] = useMemo(() => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const match = (c: Cmd) => words.every((w) => `${c.label} ${c.group} ${c.hint || ""}`.toLowerCase().includes(w));
+    const folders = app.folders.map((f) => ({
+      id: `f${f.id}`, group: "Go to folder", label: f.name, hint: app.accountOf(f.accountId)?.name,
+      run: () => { app.selectTab("mail"); window.dispatchEvent(new CustomEvent("tamurt-open-folder", { detail: f.id })); },
+    }));
+    const found = msgs.map((m) => ({ id: `m${m.id}`, group: "Emails", label: m.subject || "(no subject)", hint: m.fromName || m.fromAddr, run: () => app.openTab({ kind: "message", title: m.subject || "(no subject)", params: { id: m.id } }) }));
+    const search = q.trim() ? [{ id: "search", group: "Search", label: `Search all email for "${q.trim()}"`, run: () => app.openTab({ kind: "search", title: `Search: ${q.trim()}`, params: { text: q.trim() } }) }] : [];
+    return [...commands.filter(match), ...folders.filter(match).slice(0, words.length ? 8 : 0), ...found, ...search];
+  }, [q, commands, msgs, app]);
+  useEffect(() => setSel(0), [q]);
+  useEffect(() => { listRef.current?.querySelector(".cp-item.on")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  const run = (c?: Cmd) => { if (!c) return; onClose(); setTimeout(c.run, 0); };
+  let lastGroup = "";
+  return (
+    <div className="modal-backdrop cp-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="command-palette" role="dialog" aria-label="Command palette">
+        <div className="cp-input"><Command size={16} />
+          <input autoFocus placeholder="Type a command, a folder or an email..." value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+              else if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(items.length - 1, s + 1)); }
+              else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
+              else if (e.key === "Enter") { e.preventDefault(); run(items[sel]); }
+            }} />
+          <kbd>Esc</kbd>
+        </div>
+        <div className="cp-list" ref={listRef} role="listbox">
+          {!items.length && <div className="cp-empty muted">Nothing matches.</div>}
+          {items.map((c, i) => {
+            const head = c.group !== lastGroup ? <div className="cp-group" key={`g${c.group}`}>{c.group}</div> : null;
+            lastGroup = c.group;
+            return (
+              <React.Fragment key={c.id}>
+                {head}
+                <div className={"cp-item" + (i === sel ? " on" : "")} role="option" aria-selected={i === sel} onMouseMove={() => setSel(i)} onClick={() => run(c)}>
+                  {c.icon}<span className="ellipsis">{c.label}</span>{c.hint && <span className="cp-hint ellipsis">{c.hint}</span>}
+                </div>
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ app lock
+
+/** A privacy screen in front of Tamurt: a PIN, asked at start and after a time away. */
+export function AppLock() {
+  const app = useApp();
+  const enabled = app.setting<boolean>("lock.enabled");
+  const minutes = app.setting<number>("lock.minutes");
+  const [locked, setLocked] = useState<boolean>(() => !!enabled);
+  const [pin, setPin] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const last = useRef(Date.now());
+  useEffect(() => {
+    const lockNow = () => { if (app.setting<boolean>("lock.enabled")) setLocked(true); };
+    window.addEventListener("tamurt-lock", lockNow);
+    return () => window.removeEventListener("tamurt-lock", lockNow);
+  }, [app]);
+  useEffect(() => {
+    if (!enabled || !minutes) return;
+    const seen = () => { last.current = Date.now(); };
+    const evs = ["mousemove", "keydown", "mousedown", "wheel"];
+    evs.forEach((e) => window.addEventListener(e, seen, { passive: true }));
+    const t = setInterval(() => { if (Date.now() - last.current > minutes * 60_000) setLocked(true); }, 15_000);
+    return () => { evs.forEach((e) => window.removeEventListener(e, seen)); clearInterval(t); };
+  }, [enabled, minutes]);
+  if (!enabled || !locked) return null;
+  const tryPin = async () => {
+    if (!pin) return;
+    setBusy(true);
+    try {
+      if (await api.checkAppPin(pin)) { setLocked(false); setPin(""); setErr(""); last.current = Date.now(); }
+      else { setErr("That PIN is not right."); setPin(""); }
+    } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="app-lock" role="dialog" aria-label="Tamurt is locked">
+      <div className="app-lock-box">
+        <Lock size={34} />
+        <h2>Tamurt is locked</h2>
+        <p className="muted">Enter your PIN to open your email.</p>
+        <input type="password" inputMode="numeric" autoComplete="off" autoFocus value={pin} maxLength={12} aria-label="PIN"
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={(e) => { if (e.key === "Enter") tryPin(); }} />
+        <button className="btn primary" disabled={busy || pin.length < 4} onClick={tryPin}>{busy ? "Checking..." : "Unlock"}</button>
+        {err && <div className="error-text" role="alert">{err}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function LockSettings() {
+  const app = useApp();
+  const enabled = app.setting<boolean>("lock.enabled");
+  const [pin, setPin] = useState("");
+  const [pin2, setPin2] = useState("");
+  const [cur, setCur] = useState("");
+  const save = async (newPin: string) => {
+    try {
+      await api.setAppPin(newPin, cur);
+      app.setSetting("lock.enabled", !!newPin);
+      setPin(""); setPin2(""); setCur("");
+      app.toast(newPin ? "App lock is on." : "App lock is off.", "ok");
+    } catch (e) { app.toast(errText(e), "error"); }
+  };
+  const digits = (s: string) => s.replace(/\D/g, "").slice(0, 12);
+  return (
+    <div className="settings-group">
+      <h3><ShieldCheck size={16} /> App lock</h3>
+      <p className="muted small">A PIN screen in front of Tamurt, asked when it starts and after a time away. It keeps people who use your computer out of your email; it does not encrypt the email stored on your disk (Windows BitLocker does that).</p>
+      {enabled && <Field label="Current PIN"><input type="password" inputMode="numeric" value={cur} onChange={(e) => setCur(digits(e.target.value))} /></Field>}
+      <Field label={enabled ? "New PIN" : "PIN (4 to 12 digits)"}><input type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(digits(e.target.value))} /></Field>
+      <Field label="PIN again" hint={pin2 && pin !== pin2 ? "The two PINs are not the same." : undefined}><input type="password" inputMode="numeric" value={pin2} onChange={(e) => setPin2(digits(e.target.value))} /></Field>
+      <div className="row gap">
+        <button className="btn primary" disabled={pin.length < 4 || pin !== pin2 || (enabled && cur.length < 4)} onClick={() => save(pin)}>{enabled ? "Change PIN" : "Turn on app lock"}</button>
+        {enabled && <button className="btn" disabled={cur.length < 4} onClick={() => save("")}>Turn off</button>}
+        {enabled && <button className="btn" onClick={() => window.dispatchEvent(new Event("tamurt-lock"))}><Lock size={13} /> Lock now</button>}
+      </div>
+      {enabled && (
+        <Field label="Lock after being away">
+          <select value={app.setting<number>("lock.minutes")} onChange={(e) => app.setSetting("lock.minutes", Number(e.target.value))}>
+            {[[0, "Only when Tamurt starts"], [1, "1 minute"], [5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </Field>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ what the scheduler reports
+
+export function TimedEvents() {
+  const app = useApp();
+  const actions = useMailActions();
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot) return;
+    const offs: Promise<UnlistenFn>[] = [
+      listen<{ id: number; subject: string; error: string }>("mail-sent", (e) => {
+        if (e.payload.error) app.toast(`"${e.payload.subject || "(no subject)"}" could not be sent: ${e.payload.error}. Tamurt tries again in 5 minutes (it stays in the Outbox).`, "error");
+        else app.setStatus(`Sent "${e.payload.subject || "(no subject)"}"`);
+      }),
+      listen<{ id: number; subject: string; from: string }[]>("snooze-back", (e) => {
+        const n = e.payload.length;
+        app.setStatus(n === 1 ? `Back from snooze: ${e.payload[0].subject}` : `${n} snoozed emails are back`);
+        if (n) app.toast(n === 1 ? `Back from snooze: "${e.payload[0].subject || "(no subject)"}" from ${e.payload[0].from}` : `${n} snoozed emails are back in your Inbox`, "info",
+          n === 1 ? { label: "Open", run: () => actions.openInTab({ id: e.payload[0].id, subject: e.payload[0].subject } as MsgHeader) } : undefined);
+      }),
+      listen<{ sentId: number; subject: string; to: string }[]>("follow-up", (e) => {
+        for (const f of e.payload) {
+          app.toast(`No reply yet from ${f.to} to "${f.subject || "(no subject)"}".`, "info", { label: "Follow up", run: () => actions.forward(f.sentId, "inline") });
+        }
+      }),
+    ];
+    return () => offs.forEach((p) => p.then((f) => f()));
+  }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+export const ICONS = { Undo2 };

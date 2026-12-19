@@ -308,6 +308,10 @@ pub struct Compose {
     /// OpenPGP: sign with your key / encrypt to every recipient's key
     pub pgp_sign: bool,
     pub pgp_encrypt: bool,
+    /// send at this time (ms) instead of now
+    pub send_at: Option<i64>,
+    /// remind me if nobody replies within this many days (0 = no reminder)
+    pub follow_up_days: i64,
 }
 
 fn load_attachments(c: &Connection, atts: &[ComposeAttachment]) -> R<Vec<(String, String, Vec<u8>)>> {
@@ -381,6 +385,10 @@ pub struct SendResult {
     queued: bool,
     delivered_locally: i64,
     note: String,
+    /// when the message will go out (undo send or scheduled), 0 = sent already
+    send_at: i64,
+    /// it can still be taken back (undo send)
+    undo: bool,
 }
 
 fn collect_addresses(c: &Connection, m: &Compose) -> R<()> {
@@ -458,6 +466,12 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
         c.execute("UPDATE messages SET forwarded=1 WHERE id=?1", [f]).map_err(err)?;
     }
     collect_addresses(c, m)?;
+    if m.follow_up_days > 0 {
+        db::save_record(c, &Record { id: 0, kind: "followup".into(), parent_id: acc.id, data: json!({
+            "messageId": nm.message_id, "sentId": sent_id, "subject": m.subject, "to": m.to.join(", "),
+            "from": m.from_addr, "due": db::now_ms() + m.follow_up_days * 86_400_000, "done": false
+        })})?;
+    }
     filters::run_for_message(c, acc.id, sent_id, "afterSend")?;
     if acc.kind == "imap" {
         let sent_path: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [sent], |r| r.get(0)).unwrap_or_default();
@@ -466,7 +480,7 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
             let _ = net::imap_append(c, &acc, &sent_path, &raw);
         }
     }
-    Ok(SendResult { sent_id, queued: false, delivered_locally, note })
+    Ok(SendResult { sent_id, queued: false, delivered_locally, note, send_at: 0, undo: false })
 }
 
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
@@ -495,7 +509,20 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
             if let Some(d) = m.draft_id {
                 c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
             }
-            return Ok(SendResult { sent_id: id, queued: true, delivered_locally: 0, note: "Saved to the Outbox. It will be sent when you choose Send Unsent Messages.".into() });
+            return Ok(SendResult { sent_id: id, queued: true, delivered_locally: 0, note: "Saved to the Outbox. It will be sent when you choose Send Unsent Messages.".into(), send_at: 0, undo: false });
+        }
+        // undo send and scheduled send: the message waits in the Outbox until its time,
+        // and the scheduler sends it (also after a restart, if Tamurt was closed meanwhile)
+        let undo_secs = db::get_setting(&c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(10);
+        let scheduled = m.send_at.filter(|t| *t > db::now_ms() + 1000);
+        if scheduled.is_some() || undo_secs > 0 {
+            let send_at = scheduled.unwrap_or_else(|| db::now_ms() + undo_secs * 1000);
+            let id = queue(&c, &m, send_at, scheduled.is_none())?;
+            if let Some(d) = m.draft_id {
+                c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
+            }
+            let note = if scheduled.is_some() { "Scheduled. It will be sent at the chosen time.".to_string() } else { "Sending...".to_string() };
+            return Ok(SendResult { sent_id: id, queued: true, delivered_locally: 0, note, send_at, undo: scheduled.is_none() });
         }
         let r = deliver(&c, &m)?;
         if let Some(d) = m.draft_id {
@@ -506,6 +533,105 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
     .await
 }
 
+/// Puts a message in the Outbox to go out at `send_at`.
+pub fn queue(c: &Connection, m: &Compose, send_at: i64, undo: bool) -> R<i64> {
+    let local = db::local_account_id(c)?;
+    let outbox = db::ensure_role_folder(c, local, "outbox")?;
+    let mut m2 = m.clone();
+    m2.send_at = Some(send_at);
+    let mut nm = compose_to_new(c, &m2, outbox, local)?;
+    let mut meta: Value = serde_json::from_str(&nm.compose_meta).map_err(err)?;
+    meta["undo"] = json!(undo);
+    nm.compose_meta = meta.to_string();
+    db::insert_message(c, &nm)
+}
+
+/// Takes back a message that is waiting to be sent; returns it to reopen in the editor.
+#[tauri::command]
+pub fn cancel_send(state: State<AppState>, id: i64) -> R<Compose> {
+    let c = conn!(state);
+    let meta: String = c
+        .query_row("SELECT compose_meta FROM messages WHERE id=?1", [id], |r| r.get(0))
+        .map_err(|_| "Too late: the message was already sent.".to_string())?;
+    let mut m: Compose = serde_json::from_str(&meta).map_err(err)?;
+    let atts: Vec<(String, String, Vec<u8>)> = {
+        let mut st = c.prepare("SELECT filename, mime, data FROM attachments WHERE message_id=?1").map_err(err)?;
+        let v = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.flatten().collect();
+        v
+    };
+    // only if the scheduler has not picked it up yet
+    let n = c
+        .execute("DELETE FROM messages WHERE id=?1 AND json_extract(compose_meta,'$.sending') IS NULL", [id])
+        .map_err(err)?;
+    if n == 0 {
+        return Err("Too late: the message is being sent.".into());
+    }
+    use base64::Engine;
+    m.attachments = atts
+        .into_iter()
+        .map(|(f, mi, d)| ComposeAttachment { existing_id: None, filename: f, mime: mi, data_b64: Some(base64::engine::general_purpose::STANDARD.encode(d)) })
+        .collect();
+    m.send_at = None;
+    m.draft_id = None;
+    Ok(m)
+}
+
+/// Sends every Outbox message whose time has come. Returns (subject, result) for each.
+pub fn send_due(c: &Connection) -> R<Vec<(i64, String, R<()>)>> {
+    let local = db::local_account_id(c)?;
+    let outbox = db::ensure_role_folder(c, local, "outbox")?;
+    let now = db::now_ms();
+    let rows: Vec<i64> = {
+        let mut st = c
+            .prepare(
+                "SELECT id FROM messages WHERE folder_id=?1 AND json_extract(compose_meta,'$.sendAt') > 0
+                 AND json_extract(compose_meta,'$.sendAt') <= ?2 AND json_extract(compose_meta,'$.sending') IS NULL ORDER BY id",
+            )
+            .map_err(err)?;
+        let v = st.query_map(params![outbox, now], |r| r.get(0)).map_err(err)?.flatten().collect();
+        v
+    };
+    let mut out = vec![];
+    for id in rows {
+        // claim it, so Undo can no longer take it back
+        let claimed = c
+            .execute(
+                "UPDATE messages SET compose_meta=json_set(compose_meta,'$.sending',1) WHERE id=?1 AND json_extract(compose_meta,'$.sending') IS NULL",
+                [id],
+            )
+            .map_err(err)?;
+        if claimed == 0 {
+            continue;
+        }
+        let meta: String = c.query_row("SELECT compose_meta FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+        let Ok(mut m) = serde_json::from_str::<Compose>(&meta) else { continue };
+        let atts: Vec<(i64, String, String)> = {
+            let mut st = c.prepare("SELECT id, filename, mime FROM attachments WHERE message_id=?1").map_err(err)?;
+            let v = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.flatten().collect();
+            v
+        };
+        m.attachments = atts.into_iter().map(|(aid, f, mi)| ComposeAttachment { existing_id: Some(aid), filename: f, mime: mi, data_b64: None }).collect();
+        m.draft_id = None;
+        m.send_at = None;
+        match deliver(c, &m) {
+            Ok(_) => {
+                c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
+                out.push((id, m.subject.clone(), Ok(())));
+            }
+            Err(e) => {
+                // try again in 5 minutes, and show why it failed
+                c.execute(
+                    "UPDATE messages SET compose_meta=json_set(json_remove(compose_meta,'$.sending'),'$.sendAt',?2,'$.sendError',?3) WHERE id=?1",
+                    params![id, db::now_ms() + 300_000, e],
+                )
+                .map_err(err)?;
+                out.push((id, m.subject.clone(), Err(e)));
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn send_outbox(state: State<'_, AppState>) -> R<Value> {
     let path = state.db_path.clone();
@@ -514,8 +640,11 @@ pub async fn send_outbox(state: State<'_, AppState>) -> R<Value> {
         let local = db::local_account_id(&c)?;
         let outbox = db::ensure_role_folder(&c, local, "outbox")?;
         let rows: Vec<(i64, String)> = {
-            let mut st = c.prepare("SELECT id, compose_meta FROM messages WHERE folder_id=?1 ORDER BY id").map_err(err)?;
-            let v = st.query_map([outbox], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
+            // messages scheduled for later wait for their time
+            let mut st = c
+                .prepare("SELECT id, compose_meta FROM messages WHERE folder_id=?1 AND COALESCE(json_extract(compose_meta,'$.sendAt'),0) <= ?2 AND json_extract(compose_meta,'$.sending') IS NULL ORDER BY id")
+                .map_err(err)?;
+            let v = st.query_map(params![outbox, db::now_ms()], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
             v
         };
         let mut sent = 0;
@@ -554,6 +683,8 @@ pub struct NewMailItem {
     subject: String,
     snippet: String,
     junk: bool,
+    /// primary, promotions, social, updates, forums ("" = not sorted)
+    category: String,
 }
 
 #[derive(Serialize, Default)]
@@ -589,8 +720,8 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
     if !is_junk {
         filters::run_for_message(c, acc.id, id, "newMail")?;
     }
-    let (folder_id, snippet): (i64, String) = c
-        .query_row("SELECT folder_id, snippet FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+    let (folder_id, snippet, category): (i64, String, String) = c
+        .query_row("SELECT folder_id, snippet, category FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(err)?;
     Ok(NewMailItem {
         id,
@@ -600,6 +731,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         subject,
         snippet,
         junk: is_junk,
+        category,
     })
 }
 

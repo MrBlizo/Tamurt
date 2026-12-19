@@ -13,6 +13,10 @@ Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/Tamurt/) · [Priva
 - Three-pane mail view with folders, threads, tags, quick filter and search
 - Writing mail with formatting, attachments, signatures and several identities
 - Drafts, Outbox and working offline
+- Undo send, scheduled send and "remind me if nobody replies"
+- Snooze, one-click unsubscribe with a Subscriptions page, and a Files view of every attachment
+- Ctrl+K command palette, and an optional PIN lock
+- OpenPGP encryption and signatures, and import from Thunderbird
 - Junk filter that learns, plus message filters (rules)
 - Address book, calendar and tasks
 - Light and dark themes

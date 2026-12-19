@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
+import { LockSettings } from "./Productivity";
 import { api, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
 import { Field, Toggle } from "./Dialog";
@@ -84,6 +85,7 @@ export function SettingsTab({ params }: { params?: any }) {
             <div className="inline-field indent">Show the alert for <input type="number" className="tiny-input" min={2} max={60} value={s("notify.seconds")} onChange={(e) => set("notify.seconds", Number(e.target.value))} /> seconds</div>
             <Toggle checked={s("notify.showPreview")} onChange={(v) => set("notify.showPreview", v)} label="Show sender, subject and a preview in the alert" />
             <Toggle checked={s("notify.sound")} onChange={(v) => set("notify.sound", v)} label="Play a sound" />
+            <Toggle checked={s("notify.primaryOnly")} onChange={(v) => set("notify.primaryOnly", v)} label="Only for real mail: promotions, social, updates and forums arrive quietly" />
             <button className="btn small indent" onClick={() => app.openTab({ id: "mail", kind: "mail", title: "Mail" })} style={{ display: "none" }} />
             <h3>Network</h3>
             <Toggle checked={s("app.offline")} onChange={(v) => set("app.offline", v)} label="Work offline (messages you send wait in the Outbox)" />
@@ -136,6 +138,12 @@ export function SettingsTab({ params }: { params?: any }) {
             <Toggle checked={s("compose.spellcheck")} onChange={(v) => set("compose.spellcheck", v)} label="Check spelling as I type" />
             <Toggle checked={s("compose.attachReminder")} onChange={(v) => set("compose.attachReminder", v)} label="Remind me about missing attachments" />
             <Field label="Attachment words"><input value={s("compose.attachKeywords")} onChange={(e) => set("compose.attachKeywords", e.target.value)} /></Field>
+            <h3>Sending</h3>
+            <Field label="Undo send" hint="After you press Send, the email waits this long, so you can take it back.">
+              <select value={s("compose.undoSeconds")} onChange={(e) => set("compose.undoSeconds", Number(e.target.value))}>
+                {[[0, "Off (send right away)"], [5, "5 seconds"], [10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </Field>
           </section>
         )}
         {sec === "privacy" && (
@@ -156,6 +164,7 @@ export function SettingsTab({ params }: { params?: any }) {
             <p className="muted small">Per-account junk settings are in Account Settings &gt; Junk Settings.</p>
             <button className="btn" onClick={() => app.openDialog("confirm", { title: "Reset Training Data", text: "Forget everything the junk filter has learned?", okLabel: "Reset", danger: true, onOk: async () => { await api.resetJunk(); app.toast("Junk training data was reset", "ok"); } })}>Reset Training Data</button>
             <PgpSettings />
+            <LockSettings />
             <h3>Saved passwords</h3>
             <table className="simple-table">
               <thead><tr><th>Account</th><th>Server</th><th>Saved</th><th /></tr></thead>

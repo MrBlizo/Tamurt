@@ -64,9 +64,13 @@ export const DEFAULTS: Record<string, any> = {
   "app.checkOnStart": false,
   "app.autoUpdate": true,
   "app.onboarded": false,
+  "compose.undoSeconds": 10,
+  "notify.primaryOnly": true,
+  "lock.enabled": false,
+  "lock.minutes": 10,
 };
 
-export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source";
+export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files";
 export interface Tab { id: string; kind: TabKind; title: string; params?: any }
 export interface Toast { id: number; text: string; kind?: "info" | "error" | "ok"; action?: { label: string; run: () => void } }
 export interface Dialog { kind: string; props?: any }
@@ -94,7 +98,8 @@ interface Ctx {
   selectTab: (id: string) => void;
   updateTab: (id: string, patch: Partial<Tab>) => void;
   toasts: Toast[];
-  toast: (text: string, kind?: Toast["kind"], action?: Toast["action"]) => void;
+  toast: (text: string, kind?: Toast["kind"], action?: Toast["action"], ms?: number) => void;
+  dismissToast: (id: number) => void;
   dialog: Dialog | null;
   openDialog: (kind: string, props?: any) => void;
   closeDialog: () => void;
@@ -191,11 +196,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     api.folders().then(setFolders).catch(() => {});
   }, []);
 
-  const toast = useCallback((text: string, kind: Toast["kind"] = "info", action?: Toast["action"]) => {
+  const toast = useCallback((text: string, kind: Toast["kind"] = "info", action?: Toast["action"], ms?: number) => {
     const id = toastSeq++;
     setToasts((t) => [...t.slice(-3), { id, text, kind, action }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 9000 : 5000);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ms ?? (kind === "error" ? 9000 : 5000));
   }, []);
+  const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   const openTab = useCallback((t: Omit<Tab, "id"> & { id?: string }, focus = true) => {
     const id = t.id || `${t.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -272,9 +278,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // the background engine syncs IMAP accounts by itself and tells us what changed
   const showNewMail = useCallback((items: NewMailItem[]) => {
-    const fresh = items.filter((m) => !m.junk);
+    const notJunk = items.filter((m) => !m.junk);
+    if (!notJunk.length) return;
+    setStatus(`${notJunk.length} new message${notJunk.length > 1 ? "s" : ""} received`);
+    // by default only real mail pops up; promotions, social, updates and forums arrive quietly
+    const primaryOnly = settingsRef.current["notify.primaryOnly"] ?? DEFAULTS["notify.primaryOnly"];
+    const fresh = primaryOnly ? notJunk.filter((m) => !m.category || m.category === "primary") : notJunk;
     if (!fresh.length) return;
-    setStatus(`${fresh.length} new message${fresh.length > 1 ? "s" : ""} received`);
     if (settingsRef.current["notify.alert"] !== false) {
       const id = toastSeq++;
       setAlerts((a) => [...a, { id, items: fresh }]);
@@ -319,7 +329,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: Ctx = {
     boot, accounts, folders, tags, tagRecs, identities, settings, dataVersion, setting, setSetting, refresh, invalidate,
-    tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dialog,
+    tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dismissToast, dialog,
     openDialog: (kind, props) => setDialog({ kind, props }), closeDialog: () => setDialog(null),
     composes, openCompose, closeCompose, setComposeMin, getNewMail, checking, status, setStatus, pushUndo, undo,
     alerts, dismissAlert, focusMessage, focusRequest, folderName, accountOf, identitiesFor, space,

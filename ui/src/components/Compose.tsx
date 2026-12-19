@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Lock, LockOpen, PenLine } from "lucide-react";
 import {
-  Send, ChevronDown, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
+  Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
   AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette,
 } from "lucide-react";
 import { api, Compose as ComposeData, ComposeAttachment, errText, Rec } from "../api";
+import { timeChoices, whenText } from "./Productivity";
 import { ComposeWin, useApp } from "../store";
 import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate } from "../util";
 import { menuAt } from "./Menu";
@@ -230,8 +231,9 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
 
   const checkReminder = () => { if (!reminderOff) setReminder(keywordsFound()); };
 
-  const send = async (later: boolean) => {
+  const send = async (later: boolean, sendAt?: number) => {
     const c = collect();
+    c.sendAt = sendAt ?? null;
     if (!c.to.length && !c.cc.length && !c.bcc.length) { app.toast("Please add at least one recipient.", "error"); return; }
     const bad = [...c.to, ...c.cc, ...c.bcc].find((a) => !validEmail(a));
     if (bad) { app.toast(`"${bad}" is not a valid email address.`, "error"); return; }
@@ -252,7 +254,16 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     setBusy(true);
     try {
       const r = await api.send(c, later);
-      app.toast(r.queued ? r.note : r.deliveredLocally ? `Message sent (delivered to ${r.deliveredLocally} sample inbox${r.deliveredLocally > 1 ? "es" : ""}).` : r.note, "ok");
+      if (r.undo) {
+        // undo send: it waits a few seconds in the Outbox before it goes
+        const ms = Math.max(1500, r.sendAt - Date.now());
+        app.toast("Sending...", "info", { label: "Undo", run: async () => {
+          try { const back = await api.cancelSend(r.sentId); app.openCompose(back); app.invalidate(); app.toast("Not sent. The email is back in the editor."); }
+          catch (e) { app.toast(errText(e), "error"); }
+        } }, ms);
+      } else if (r.sendAt) {
+        app.toast(`Scheduled: it will be sent ${whenText(r.sendAt)}. Until then it waits in the Outbox.`, "ok");
+      } else app.toast(r.queued ? r.note : r.deliveredLocally ? `Message sent (delivered to ${r.deliveredLocally} sample inbox${r.deliveredLocally > 1 ? "es" : ""}).` : r.note, "ok");
       app.invalidate();
       app.refresh();
       app.closeCompose(win.id);
@@ -348,8 +359,16 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           <button className="btn primary split-arrow" disabled={busy} onClick={(e) => menuAt(e.currentTarget, [
             { label: "Send Now", shortcut: "Ctrl+Enter", onClick: () => send(false) },
             { label: "Send Later (to Outbox)", shortcut: "Ctrl+Shift+Enter", onClick: () => send(true) },
+            { separator: true },
+            ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, shortcut: new Date(t.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => send(false, t.at) })),
+            { label: "Schedule: pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Send at", okLabel: "Schedule", onPick: (t: number) => send(false, t) }) },
           ])}><ChevronDown size={13} /></button>
         </div>
+        <button className={"tb-btn" + (data.followUpDays ? " on" : "")} title="Remind me if nobody answers" onClick={(e) => menuAt(e.currentTarget, [
+          { label: "No reminder", checked: !data.followUpDays, onClick: () => update({ followUpDays: 0 }) },
+          { separator: true },
+          ...[1, 2, 3, 7].map((d) => ({ label: `If no reply in ${d} day${d > 1 ? "s" : ""}`, checked: data.followUpDays === d, onClick: () => update({ followUpDays: d }) })),
+        ])}><AlarmClock size={16} /> {data.followUpDays ? `Remind: ${data.followUpDays}d` : "Remind"}</button>
         <button className={"tb-btn" + (spell ? " on" : "")} onClick={() => setSpell(!spell)} title="Check spelling as you type"><SpellCheck size={16} /> Spelling</button>
         {pgp.ownKey && (
           <>
