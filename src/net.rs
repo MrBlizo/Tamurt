@@ -1128,7 +1128,73 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
             eprintln!("gmail categories: {e}");
         }
     }
+    if is_gmail(acc) {
+        match gmail_threads(conn, s, fid) {
+            Ok(n) if n > 0 => {
+                if db::apply_gmail_threads(conn, acc.id).unwrap_or(0) > 0 {
+                    res.changed = true;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("gmail threads: {e}"),
+        }
+    }
     Ok(res)
+}
+
+/// Gmail's own conversation number (X-GM-THRID) for the emails of the selected folder
+/// that don't have one yet, so Tamurt groups conversations exactly like Gmail.
+fn gmail_threads(conn: &Connection, s: &mut ImapSession, fid: i64) -> R<usize> {
+    let uids: Vec<i64> = {
+        let mut st = conn.prepare("SELECT remote_uid FROM messages WHERE folder_id=?1 AND remote_uid>0 AND gm_thrid=0").map_err(err)?;
+        let v = st.query_map([fid], |r| r.get(0)).map_err(err)?.flatten().collect();
+        v
+    };
+    let mut n = 0;
+    for chunk in uids.chunks(2000) {
+        let raw = s.run_command_and_read_response(format!("UID FETCH {} (UID X-GM-THRID)", uid_ranges(chunk))).map_err(err)?;
+        let pairs = parse_gm_thrids(&raw);
+        let tx = conn.unchecked_transaction().map_err(err)?;
+        for (uid, thr) in pairs {
+            n += tx
+                .execute("UPDATE messages SET gm_thrid=?3 WHERE folder_id=?1 AND remote_uid=?2 AND gm_thrid<>?3", params![fid, uid as i64, thr as i64])
+                .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+    }
+    Ok(n)
+}
+
+/// "1,2,3,7,8" -> "1:3,7:8"
+fn uid_ranges(uids: &[i64]) -> String {
+    let mut v = uids.to_vec();
+    v.sort_unstable();
+    v.dedup();
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < v.len() {
+        let mut j = i;
+        while j + 1 < v.len() && v[j + 1] == v[j] + 1 {
+            j += 1;
+        }
+        out.push(if i == j { v[i].to_string() } else { format!("{}:{}", v[i], v[j]) });
+        i = j + 1;
+    }
+    out.join(",")
+}
+
+/// Reads (UID, X-GM-THRID) pairs from raw FETCH lines, whatever order the items come in.
+pub fn parse_gm_thrids(raw: &[u8]) -> Vec<(u32, u64)> {
+    let text = String::from_utf8_lossy(raw);
+    let num_after = |line: &str, key: &str| -> Option<u64> {
+        let up = line.to_ascii_uppercase();
+        let at = up.find(key)? + key.len();
+        line[at..].trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    };
+    text.lines()
+        .filter(|l| l.starts_with("* ") && l.to_ascii_uppercase().contains(" FETCH "))
+        .filter_map(|l| Some((num_after(l, "UID ")? as u32, num_after(l, "X-GM-THRID ")?)))
+        .collect()
 }
 
 /// Downloads the full text of messages that so far only have headers:
@@ -1514,6 +1580,13 @@ pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
 
 #[cfg(test)]
 mod sign_in_tests {
+    #[test]
+    fn gmail_conversation_numbers_are_read() {
+        let raw = b"* 1 FETCH (X-GM-THRID 1278455344230334865 UID 4)\r\n* 2 FETCH (UID 9 X-GM-THRID 1266894439832287888)\r\n* 3 FETCH (FLAGS (\\Seen))\r\nA1 OK done\r\n";
+        assert_eq!(parse_gm_thrids(raw), vec![(4, 1278455344230334865), (9, 1266894439832287888)]);
+        assert_eq!(uid_ranges(&[7, 1, 2, 3, 8, 12]), "1:3,7:8,12");
+    }
+
     #[test]
     fn clutter_folders_are_hidden() {
         use super::hidden_folder as h;

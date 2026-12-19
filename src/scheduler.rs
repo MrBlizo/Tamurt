@@ -193,6 +193,8 @@ mod tests {
         let left: Vec<i64> = c.prepare("SELECT id FROM messages WHERE folder_id IN (SELECT id FROM folders WHERE role='outbox')").unwrap()
             .query_map([], |r| r.get(0)).unwrap().flatten().collect();
         assert_eq!(left, vec![later]);
+        let h = db::headers_where(&c, &format!("id={later}"), &[]).unwrap();
+        assert!(h[0].send_at > db::now_ms(), "the Outbox shows when it goes out");
         let sent: i64 = c.query_row("SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='sent' AND m.subject='Soon'", [], |r| r.get(0)).unwrap();
         assert_eq!(sent, 1);
     }

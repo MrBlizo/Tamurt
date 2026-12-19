@@ -15,7 +15,7 @@ export interface MsgHeader {
   fromName: string; fromAddr: string; to: string; cc: string; subject: string; date: number; received: number; snippet: string;
   read: boolean; starred: boolean; replied: boolean; forwarded: boolean; junk: boolean; junkScore: number;
   hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean; security: string;
-  snoozeUntil: number; resurfaced: number; unsub: string;
+  snoozeUntil: number; resurfaced: number; unsub: string; sendAt: number;
 }
 export interface AttachmentInfo { id: number; filename: string; mime: string; size: number; contentId?: string }
 export interface FullMessage extends MsgHeader {
@@ -98,6 +98,7 @@ export const api = {
   saveDraft: (m: Compose) => invoke<number>("save_draft", { m }),
   saveTemplate: (m: Compose) => invoke<number>("save_template", { m }),
   send: (m: Compose, later: boolean) => invoke<SendResult>("send_message", { m, later }),
+  conversations: (folderIds: number[]) => invoke<MsgHeader[]>("list_conversations", { folderIds }),
   cancelSend: (id: number) => invoke<Compose>("cancel_send", { id }),
   snooze: (ids: number[], until: number) => invoke("snooze", { ids, until }),
   snoozed: () => invoke<MsgHeader[]>("list_snoozed"),

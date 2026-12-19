@@ -52,7 +52,7 @@ export function PickTimeDialog({ title, okLabel, onPick, onClose }: { title: str
     <Dialog title={title} onClose={onClose} width={360} className="pick-time"
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={bad} onClick={() => { onPick(t); onClose(); }}>{okLabel}</button></>}>
       <Field label="Date and time" hint={bad ? "Choose a time in the future." : whenText(t)}>
-        <input type="datetime-local" value={v} min={local(Date.now())} onChange={(e) => setV(e.target.value)} autoFocus />
+        <input type="datetime-local" value={v} min={local(Date.now())} max="9999-12-31T23:59" onChange={(e) => setV(e.target.value)} autoFocus />
       </Field>
     </Dialog>
   );
@@ -403,10 +403,12 @@ export function TimedEvents() {
     if (!app.boot || app.boot.screenshot) return;
     const offs: Promise<UnlistenFn>[] = [
       listen<{ id: number; subject: string; error: string }>("mail-sent", (e) => {
+        app.invalidate();
         if (e.payload.error) app.toast(`"${e.payload.subject || "(no subject)"}" could not be sent: ${e.payload.error}. Tamurt tries again in 5 minutes (it stays in the Outbox).`, "error");
         else app.setStatus(`Sent "${e.payload.subject || "(no subject)"}"`);
       }),
       listen<{ id: number; subject: string; from: string }[]>("snooze-back", (e) => {
+        app.invalidate();
         const n = e.payload.length;
         app.setStatus(n === 1 ? `Back from snooze: ${e.payload[0].subject}` : `${n} snoozed emails are back`);
         if (n) app.toast(n === 1 ? `Back from snooze: "${e.payload[0].subject || "(no subject)"}" from ${e.payload[0].from}` : `${n} snoozed emails are back in your Inbox`, "info",

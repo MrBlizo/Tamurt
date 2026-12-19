@@ -75,14 +75,24 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const folder = folderKey.startsWith("f:") ? app.folders.find((f) => f.id === Number(folderKey.slice(2))) || null : null;
   const role = folder?.role || (folderKey.startsWith("u:") ? folderKey.slice(2) : "");
   const sentLike = role === "sent" || role === "drafts" || role === "outbox" || role === "templates";
+  const withSent = threaded && !sentLike && role !== "trash" && role !== "junk";
+  const [extras, setExtras] = useState<MsgHeader[]>([]);
+  const me = useMemo(() => new Set([...app.accounts.map((a) => a.email.toLowerCase()), ...app.identities.map((i) => i.data.email.toLowerCase())].filter(Boolean)), [app.accounts, app.identities]);
 
   useEffect(() => {
     let alive = true;
     if (!folderIds.length) { setMsgs([]); return; }
     setLoading(true);
-    api.messages(folderIds).then((list) => { if (alive) { setMsgs(list); setLoading(false); } }).catch(() => setLoading(false));
+    // like Gmail, a conversation also shows your own replies (they stay in Sent)
+    (withSent ? api.conversations(folderIds) : api.messages(folderIds)).then((list) => {
+      if (!alive) return;
+      const own = new Set(folderIds);
+      setMsgs(list.filter((m) => own.has(m.folderId)));
+      setExtras(list.filter((m) => !own.has(m.folderId)));
+      setLoading(false);
+    }).catch(() => setLoading(false));
     return () => { alive = false; };
-  }, [folderIdsKey, app.dataVersion]);
+  }, [folderIdsKey, app.dataVersion, withSent]);
 
   useEffect(() => {
     if (!qf.contact) return;
@@ -148,13 +158,20 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     });
   }, [msgs, qf, contacts, tabsOn, activeCat]);
 
-  const rows = useMemo(() => buildRows(filtered, {
-    threaded, sortKey, sortDir, collapsed, collapsedByDefault,
+  // your replies join the conversations that are listed
+  const listed = useMemo(() => {
+    if (!extras.length || !threaded) return filtered;
+    const threads = new Set(filtered.map((m) => m.threadId));
+    return [...filtered, ...extras.filter((m) => threads.has(m.threadId))];
+  }, [filtered, extras, threaded]);
+
+  const rows = useMemo(() => buildRows(listed, {
+    threaded, sortKey, sortDir, collapsed, collapsedByDefault, me,
     unreadThreadsOnly: threadsView === "unreadThreads",
     ctx: { sentLike, folderName: app.folderName, accountName: (id) => app.accountOf(id)?.name || "" },
-  }).filter((r) => threadsView !== "unread" || !r.m.read), [filtered, threaded, sortKey, sortDir, collapsed, collapsedByDefault, sentLike, threadsView, app.folderName, app.accountOf]);
+  }).filter((r) => threadsView !== "unread" || !r.m.read), [listed, me, threaded, sortKey, sortDir, collapsed, collapsedByDefault, sentLike, threadsView, app.folderName, app.accountOf]);
 
-  const byId = useMemo(() => new Map(msgs.map((m) => [m.id, m])), [msgs]);
+  const byId = useMemo(() => new Map([...msgs, ...extras].map((m) => [m.id, m])), [msgs, extras]);
   const selHeaders = useMemo(() => [...selected].map((id) => byId.get(id)).filter(Boolean) as MsgHeader[], [selected, byId]);
   // a collapsed thread root acts for its whole thread
   const actHeaders = useCallback(() => {

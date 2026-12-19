@@ -10,14 +10,14 @@ import { Logo } from "./Logo";
 
 export const SHORTCUTS: [string, [string, string][]][] = [
   ["General", [
-    ["Ctrl+N", "Write a new message"], ["F5", "Get new messages"], ["Ctrl+K", "Search everywhere"], ["Ctrl+Shift+K", "Quick filter"],
+    ["Ctrl+N", "Write a new message"], ["F5", "Get new messages"], ["Ctrl+K", "Command palette: actions, folders and emails"], ["/", "Search everywhere"], ["Ctrl+Shift+K", "Quick filter"],
     ["Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"], ["Ctrl+W", "Close tab"], ["Ctrl+Z", "Undo move or delete"], ["Alt", "Show the menu bar"],
     ["Ctrl+1 ... Ctrl+5", "Mail, Address Book, Calendar, Tasks, Settings"], ["Ctrl+Shift+B", "Address Book"], ["Ctrl+Shift+C", "Calendar"], ["Ctrl+Shift+D", "Tasks"],
     ["F8", "Show / hide the message pane"], ["F9", "Show / hide the Today pane (contacts sidebar in compose)"], ["Ctrl+Shift+O", "Toggle offline mode"], ["F1", "Keyboard shortcuts"],
   ]],
   ["Reading mail", [
     ["Up / Down", "Previous / next message"], ["F / B", "Next / previous message"], ["N / P", "Next / previous unread message"], ["T", "Next unread thread"],
-    ["Enter", "Open message in a new tab"], ["M", "Mark read / unread"], ["R", "Mark thread as read"], ["Shift+C", "Mark folder as read"], ["S", "Star / unstar"],
+    ["Enter", "Open message in a new tab"], ["M", "Mark read / unread"], ["R", "Mark thread as read"], ["Shift+C", "Mark folder as read"], ["S", "Star / unstar"], ["Z", "Snooze"],
     ["1 ... 9", "Toggle tag"], ["0", "Remove all tags"], ["J / Shift+J", "Mark as junk / not junk"], ["A", "Archive"], ["Delete", "Delete (Shift+Delete: permanently)"],
     ["* / \\", "Expand / collapse all threads"], ["Left / Right", "Collapse / expand thread"], ["Ctrl+A", "Select all"], ["Ctrl+F", "Find in this message"],
     ["Ctrl+U", "View message source"], ["Ctrl+S", "Save message as file"], ["Ctrl+P", "Print"], ["Ctrl+E", "Edit as new message"],

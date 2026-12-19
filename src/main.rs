@@ -87,11 +87,12 @@ fn main() {
                 eprintln!("Tamurt: could not remove sample data: {e}");
             }
             db::ensure_defaults(&conn)?;
-            if db::get_setting(&conn, "app.threadsRepaired").is_none() {
+            // 0.6.2 regroups conversations once more, now also by subject (Gmail accounts then follow Gmail)
+            if db::get_setting(&conn, "app.threadsRepaired2").is_none() {
                 if let Err(e) = db::repair_threads(&conn) {
                     eprintln!("threads: {e}");
                 }
-                let _ = db::set_setting(&conn, "app.threadsRepaired", &serde_json::json!(true));
+                let _ = db::set_setting(&conn, "app.threadsRepaired2", &serde_json::json!(true));
             }
             if db::get_setting(&conn, "app.junkReset").is_none() {
                 match junk::reset_and_restore(&conn) {
@@ -163,6 +164,7 @@ fn main() {
             commands::list_folders,
             commands::thunderbird_scan,
             commands::pgp_list,
+            commands::list_conversations,
             commands::snooze,
             commands::list_snoozed,
             commands::unsubscribe,

@@ -799,3 +799,5 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .notice.remote-bar .split-btn { display: inline-flex; }
 .notice.remote-bar .split-btn .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .notice.remote-bar .split-btn .split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 6px; margin-left: 1px; }
+
+.card-date.sched { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-weight: 600; }

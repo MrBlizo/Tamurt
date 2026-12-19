@@ -106,6 +106,30 @@ pub fn list_messages(state: State<AppState>, folder_ids: Vec<i64>) -> R<Vec<MsgH
     db::headers_where(&c, &format!("folder_id IN ({}) AND snooze_until=0 ORDER BY max(date, resurfaced) DESC", id_list(&folder_ids)), &[])
 }
 
+/// A folder's emails plus, like Gmail's conversations, your own sent replies that belong
+/// to the same conversations (they stay in Sent; the list only shows them in the thread).
+#[tauri::command]
+pub fn list_conversations(state: State<AppState>, folder_ids: Vec<i64>) -> R<Vec<MsgHeader>> {
+    conversations(&*conn!(state), &folder_ids)
+}
+
+pub fn conversations(c: &Connection, folder_ids: &[i64]) -> R<Vec<MsgHeader>> {
+    let ids = id_list(folder_ids);
+    let mut out = db::headers_where(c, &format!("folder_id IN ({ids}) AND snooze_until=0 ORDER BY max(date, resurfaced) DESC"), &[])?;
+    let extra = db::headers_where(
+        c,
+        &format!(
+            "folder_id IN (SELECT id FROM folders WHERE role='sent' AND account_id IN (SELECT account_id FROM folders WHERE id IN ({ids})))
+             AND folder_id NOT IN ({ids})
+             AND thread_id IN (SELECT thread_id FROM messages WHERE folder_id IN ({ids}) AND snooze_until=0)
+             AND message_id NOT IN (SELECT message_id FROM messages WHERE folder_id IN ({ids}))"
+        ),
+        &[],
+    )?;
+    out.extend(extra);
+    Ok(out)
+}
+
 /// Opens a message. If only its headers are stored so far, the full message
 /// is downloaded first (the background download had not reached it yet).
 #[tauri::command]
@@ -887,8 +911,8 @@ pub fn list_attachments(state: State<AppState>, text: String, limit: i64) -> R<V
              ORDER BY m.date DESC LIMIT ?2",
         )
         .map_err(err)?;
-    let v = st
-        .query_map(params![like, limit.clamp(1, 5000)], |r| {
+    let rows = st
+        .query_map(params![like, (limit.clamp(1, 5000)) * 4], |r| {
             Ok(FileRow {
                 id: r.get(0)?,
                 filename: r.get(1)?,
@@ -902,9 +926,25 @@ pub fn list_attachments(state: State<AppState>, text: String, limit: i64) -> R<V
             })
         })
         .map_err(err)?
-        .flatten()
+        .flatten();
+    // each file once (replies carry the same files again), and no small signature pictures
+    let mut seen = std::collections::HashSet::new();
+    let v: Vec<FileRow> = rows
+        .filter(|f: &FileRow| !is_signature_picture(&f.filename, &f.mime, f.size))
+        .filter(|f| seen.insert((f.filename.to_lowercase(), f.size)))
+        .take(limit.clamp(1, 5000) as usize)
         .collect();
     Ok(v)
+}
+
+/// Logos in email signatures: small pictures with names mail programs make up (image001.png, Outlook-abc.jpg).
+fn is_signature_picture(name: &str, mime: &str, size: i64) -> bool {
+    if !mime.starts_with("image/") || size > 30_000 {
+        return false;
+    }
+    let n = name.to_lowercase();
+    let stem = n.rsplit_once('.').map(|(a, _)| a).unwrap_or(&n);
+    stem.starts_with("image0") || stem.starts_with("outlook-") || stem.starts_with("~wrd") || stem == "attachment" || stem.starts_with("logo") || size < 3_000
 }
 
 fn pin_hash(salt: &str, pin: &str) -> String {
@@ -952,4 +992,39 @@ pub async fn check_app_pin(state: State<'_, AppState>, pin: String) -> R<bool> {
         Ok(pin_hash(salt.as_str().unwrap_or(""), &pin) == h.as_str().unwrap_or(""))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn conversations_include_my_sent_replies_once() {
+        use crate::db;
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        c.execute("INSERT INTO accounts(id,name,kind) VALUES(1,'a','imap')", []).unwrap();
+        c.execute("INSERT INTO folders(id,account_id,name,role) VALUES(1,1,'Inbox','inbox'),(2,1,'Sent','sent'),(3,1,'All Mail','archive')", []).unwrap();
+        let add = |folder: i64, mid: &str, irt: &str, from: &str| {
+            db::insert_message(&c, &db::NewMessage { folder_id: folder, account_id: 1, message_id: mid.into(), in_reply_to: irt.into(), subject: "Room".into(), from_addr: from.into(), date: 1, ..Default::default() }).unwrap()
+        };
+        let a = add(1, "<a@x>", "", "lodge@x");
+        let mine = add(2, "<b@me>", "<a@x>", "me@x");
+        add(3, "<b@me>", "<a@x>", "me@x"); // Gmail's All Mail copy is not shown twice
+        let both = add(2, "<c@me>", "<a@x>", "me@x");
+        add(1, "<c@me>", "<a@x>", "me@x"); // a copy that is in the Inbox already counts once
+        add(2, "<z@me>", "", "me@x"); // an unrelated sent email stays out
+        let ids: Vec<i64> = super::conversations(&c, &[1]).unwrap().iter().map(|h| h.id).collect();
+        assert!(ids.contains(&a) && ids.contains(&mine));
+        assert!(!ids.contains(&both), "the Inbox copy of that one is listed instead");
+        assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn signature_pictures_are_left_out_of_files() {
+        use super::is_signature_picture as sig;
+        assert!(sig("image001.png", "image/png", 5_600));
+        assert!(sig("Outlook-x1y2.jpg", "image/jpeg", 12_000));
+        assert!(!sig("photo.jpg", "image/jpeg", 1_200_000), "real photos stay");
+        assert!(!sig("image001.png", "image/png", 400_000), "a big picture named image001 stays");
+        assert!(!sig("contract.pdf", "application/pdf", 2_000), "documents always stay");
+    }
 }

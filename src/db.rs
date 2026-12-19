@@ -142,6 +142,29 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         )
         .map_err(err)?;
     }
+    if !has("messages", "gm_thrid")? {
+        // 0.6.2: conversations like Gmail's (Gmail's own number, and subjects without Re:/AW:/WG:)
+        conn.execute_batch(
+            "ALTER TABLE messages ADD COLUMN gm_thrid INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN subject_key TEXT NOT NULL DEFAULT '';",
+        )
+        .map_err(err)?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = conn.prepare("SELECT id, subject FROM messages").map_err(err)?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
+            v
+        };
+        let tx = conn.unchecked_transaction().map_err(err)?;
+        for (id, subj) in rows {
+            tx.execute("UPDATE messages SET subject_key=?2 WHERE id=?1", params![id, subject_key(&subj)]).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_msg_gmthr ON messages(account_id, gm_thrid);
+         CREATE INDEX IF NOT EXISTS idx_msg_subj ON messages(account_id, subject_key);",
+    )
+    .map_err(err)?;
     if !has("messages", "security")? {
         conn.execute_batch("ALTER TABLE messages ADD COLUMN security TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
@@ -407,9 +430,11 @@ pub struct MsgHeader {
     pub resurfaced: i64,
     /// the email's own unsubscribe link, as JSON, empty when it has none
     pub unsub: String,
+    /// for an email waiting in the Outbox: when it goes out (ms), 0 = when you send the Outbox
+    pub send_at: i64,
 }
 
-pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state,security,snooze_until,resurfaced,unsub";
+pub const HEADER_COLS: &str = "id,folder_id,account_id,message_id,in_reply_to,thread_id,from_name,from_addr,to_addrs,cc_addrs,subject,date,received,snippet,is_read,starred,replied,forwarded,junk,junk_score,has_attachments,size,priority,tags,category,body_state,security,snooze_until,resurfaced,unsub,CASE WHEN compose_meta<>'' AND json_valid(compose_meta) THEN CAST(COALESCE(json_extract(compose_meta,'$.sendAt'),0) AS INTEGER) ELSE 0 END";
 
 pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
     let tags: String = r.get(23)?;
@@ -444,6 +469,7 @@ pub fn header_from_row(r: &Row) -> rusqlite::Result<MsgHeader> {
         snooze_until: r.get(27)?,
         resurfaced: r.get(28)?,
         unsub: r.get(29)?,
+        send_at: r.get::<_, Option<i64>>(30)?.unwrap_or(0),
     })
 }
 
@@ -603,16 +629,39 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
             break;
         }
     }
+    let skey = subject_key(&m.subject);
+    if thread_id == 0 && skey.chars().count() >= 4 {
+        // no link in the headers: a reply joins the earlier email with the same subject,
+        // and an email that arrives after its replies (history comes newest first) joins them
+        let q = if is_reply_subject(&m.subject) {
+            "SELECT thread_id FROM messages WHERE account_id=?1 AND subject_key=?2 AND date BETWEEN ?3 - ?4 AND ?3 + ?4
+               AND (date <= ?3 OR lower(trim(subject)) <> subject_key) AND (lower(from_addr)=?5 OR instr(lower(to_addrs||' '||cc_addrs), ?5)>0 OR (from_addr<>'' AND instr(?6, lower(from_addr))>0)) ORDER BY abs(date - ?3) LIMIT 1"
+        } else {
+            "SELECT thread_id FROM messages WHERE account_id=?1 AND subject_key=?2 AND date BETWEEN ?3 AND ?3 + ?4
+               AND lower(trim(subject)) <> subject_key AND (lower(from_addr)=?5 OR instr(lower(to_addrs||' '||cc_addrs), ?5)>0 OR (from_addr<>'' AND instr(?6, lower(from_addr))>0)) ORDER BY date LIMIT 1"
+        };
+        // ...and only between emails that share a person, so two different "Re: Hello" stay apart
+        let from = m.from_addr.trim().to_lowercase();
+        let others = format!("{} {}", m.to, m.cc).to_lowercase();
+        if let Some(t) = conn
+            .query_row(q, params![m.account_id, skey, m.date, SUBJECT_WINDOW, if from.is_empty() { "\u{1}".to_string() } else { from }, others], |r| r.get::<_, i64>(0))
+            .optional()
+            .map_err(err)?
+        {
+            thread_id = t;
+        }
+    }
     conn.execute(
-        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category,security,unsub)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)",
+        "INSERT INTO messages(folder_id,account_id,message_id,in_reply_to,refs,thread_id,from_name,from_addr,to_addrs,cc_addrs,bcc_addrs,reply_to,subject,date,received,body_html,body_text,snippet,is_read,starred,has_attachments,size,priority,tags,remote_uid,raw,compose_meta,category,security,unsub,subject_key)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
         params![
             m.folder_id, m.account_id, message_id, m.in_reply_to, m.refs, thread_id, m.from_name, m.from_addr, m.to, m.cc, m.bcc,
             m.reply_to, m.subject, m.date, now_ms(), m.body_html, text, snippet_of(&text), m.read as i64, m.starred as i64,
             (!m.attachments.is_empty()) as i64, size.max(200), m.priority, m.tags.join(","), m.remote_uid, m.raw, m.compose_meta,
             m.raw.as_deref().map(crate::category::classify).unwrap_or(""),
             m.security,
-            m.unsub
+            m.unsub,
+            skey
         ],
     )
     .map_err(err)?;
@@ -662,6 +711,44 @@ pub fn fill_body(conn: &Connection, id: i64, m: &NewMessage) -> R<()> {
 
 /// Puts every copy of a message and every reply into one conversation again.
 /// Before 0.3 each Gmail copy (Inbox, Sent, All Mail) started its own conversation.
+/// A subject without the reply and forward marks mail programs add in many languages
+/// (Re:, AW:, WG:, Fwd:, TR:, SV:, Antw:, Re[2]: ...), the way Gmail compares them.
+pub fn subject_key(subject: &str) -> String {
+    const MARKS: &[&str] = &["re", "aw", "wg", "fw", "fwd", "tr", "sv", "vs", "antw", "rif", "r", "enc", "odp", "res", "ref", "rv", "atb", "vl", "ynt", "πρθ", "回复", "转发", "답장"];
+    let mut s = subject.trim().to_lowercase();
+    loop {
+        let t = s.trim_start();
+        let Some(colon) = t.find(|c| c == ':' || c == '：') else { break };
+        let head = t[..colon].trim();
+        // Re[2]: and Re(2): count as Re:
+        let word = head.split(|c| c == '[' || c == '(').next().unwrap_or("").trim();
+        if head.chars().count() <= 8 && MARKS.contains(&word) {
+            s = t[colon + t[colon..].chars().next().map(|c| c.len_utf8()).unwrap_or(1)..].to_string();
+        } else {
+            break;
+        }
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a subject carries a reply or forward mark.
+pub fn is_reply_subject(subject: &str) -> bool {
+    subject_key(subject) != subject.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Gmail's own conversations (X-GM-THRID) decide the threads of a Gmail account.
+pub fn apply_gmail_threads(conn: &Connection, account_id: i64) -> R<usize> {
+    conn.execute(
+        "UPDATE messages SET thread_id = (SELECT MIN(m2.id) FROM messages m2 WHERE m2.account_id=messages.account_id AND m2.gm_thrid=messages.gm_thrid)
+         WHERE account_id=?1 AND gm_thrid<>0
+           AND thread_id <> (SELECT MIN(m2.id) FROM messages m2 WHERE m2.account_id=messages.account_id AND m2.gm_thrid=messages.gm_thrid)",
+        [account_id],
+    )
+    .map_err(err)
+}
+
+const SUBJECT_WINDOW: i64 = 90 * 86_400_000;
+
 pub fn repair_threads(conn: &Connection) -> R<usize> {
     let rows: Vec<(i64, i64, String, String, String)> = {
         let mut st = conn
@@ -692,6 +779,44 @@ pub fn repair_threads(conn: &Connection) -> R<usize> {
             if let Some(&f) = first.get(&(r.1, l.to_string())) {
                 let (a, b) = (find(&mut parent, i), find(&mut parent, f));
                 parent[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    // a reply joins the newest earlier email with the same subject (without Re:/AW:/WG:), within 90 days
+    {
+        let extra: Vec<(i64, String, i64, String, String, String)> = {
+            let mut st = conn
+                .prepare("SELECT id, subject_key, date, subject, lower(from_addr), lower(to_addrs||' '||cc_addrs) FROM messages ORDER BY id")
+                .map_err(err)?;
+            let v = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+                .map_err(err)?
+                .flatten()
+                .collect();
+            v
+        };
+        let share = |a: usize, b: usize| {
+            let (x, y) = (&extra[a], &extra[b]);
+            (!x.4.is_empty() && (x.4 == y.4 || y.5.contains(&x.4))) || (!y.4.is_empty() && x.5.contains(&y.4))
+        };
+        let mut by_key: std::collections::HashMap<(i64, String), Vec<(i64, usize)>> = Default::default();
+        for (i, (_, k, d, ..)) in extra.iter().enumerate() {
+            if k.chars().count() >= 4 {
+                by_key.entry((rows[i].1, k.clone())).or_default().push((*d, i));
+            }
+        }
+        for list in by_key.values_mut() {
+            list.sort();
+            for j in 1..list.len() {
+                let (d, i) = list[j];
+                if !is_reply_subject(&extra[i].3) {
+                    continue;
+                }
+                let Some(&(pd, pi)) = list[..j].iter().rev().find(|(_, pi)| share(i, *pi)) else { continue };
+                if d - pd <= SUBJECT_WINDOW {
+                    let (a, b) = (find(&mut parent, i), find(&mut parent, pi));
+                    parent[a.max(b)] = a.min(b);
+                }
             }
         }
     }
@@ -934,6 +1059,63 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         c
+    }
+
+    #[test]
+    fn subjects_compare_without_reply_marks() {
+        assert_eq!(subject_key("AW: WG: Welcome to Studentlodge Bolligen"), "welcome to studentlodge bolligen");
+        assert_eq!(subject_key("Re[2]: Fwd:  Payment   successful"), "payment successful");
+        assert_eq!(subject_key("TR : Facture"), "facture");
+        assert_eq!(subject_key("Meeting: 10:00 tomorrow"), "meeting: 10:00 tomorrow", "a colon in the subject itself stays");
+        assert!(is_reply_subject("AW: Shipment enrolment confirmation"));
+        assert!(!is_reply_subject("Shipment enrolment confirmation"));
+    }
+
+    fn mail(c: &Connection, mid: &str, subject: &str, date: i64, irt: &str) -> i64 {
+        mail_from(c, mid, subject, date, irt, "lodge@x.example")
+    }
+    fn mail_from(c: &Connection, mid: &str, subject: &str, date: i64, irt: &str, from: &str) -> i64 {
+        insert_message(c, &NewMessage { folder_id: 1, account_id: 1, message_id: mid.into(), in_reply_to: irt.into(), subject: subject.into(), date,
+            from_addr: from.into(), to: "me@x.example".into(), ..Default::default() }).unwrap()
+    }
+    fn thread(c: &Connection, id: i64) -> i64 {
+        c.query_row("SELECT thread_id FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn conversations_follow_subjects_like_gmail() {
+        let c = mem();
+        c.execute("INSERT INTO accounts(id,name,kind) VALUES(1,'a','imap')", []).unwrap();
+        c.execute("INSERT INTO folders(id,account_id,name,role) VALUES(1,1,'Inbox','inbox')", []).unwrap();
+        let day = 86_400_000;
+        // history arrives newest first: the replies come before the first email
+        let r2 = mail(&c, "<r2@x>", "AW: WG: Welcome to Studentlodge", 10 * day, "");
+        let r1 = mail(&c, "<r1@x>", "WG: Welcome to Studentlodge", 9 * day, "");
+        let first = mail(&c, "<w@x>", "Welcome to Studentlodge", 8 * day, "");
+        assert_eq!(thread(&c, r1), thread(&c, r2));
+        assert_eq!(thread(&c, first), thread(&c, r2), "the first email joins its replies");
+        // a new email with the same subject (not a reply) stays on its own, and so does a reply a year later
+        let again = mail(&c, "<n@x>", "Welcome to Studentlodge", 20 * day, "");
+        assert_ne!(thread(&c, again), thread(&c, first));
+        let late = mail(&c, "<l@x>", "Re: Welcome to Studentlodge", 400 * day, "");
+        assert_ne!(thread(&c, late), thread(&c, first));
+        // same subject, but nobody in common: two separate conversations
+        let h1 = mail_from(&c, "<h1@x>", "Re: Hello", 30 * day, "", "ana@a.example");
+        let h2 = mail_from(&c, "<h2@x>", "Re: Hello", 31 * day, "", "bo@b.example");
+        c.execute("UPDATE messages SET to_addrs='' WHERE id IN (?1,?2)", params![h1, h2]).unwrap();
+        assert_ne!(thread(&c, h1), thread(&c, h2));
+        // the same grouping comes out of the repair pass
+        c.execute("UPDATE messages SET thread_id=id", []).unwrap();
+        repair_threads(&c).unwrap();
+        assert_eq!(thread(&c, first), thread(&c, r2));
+        assert_ne!(thread(&c, late), thread(&c, first));
+        assert_ne!(thread(&c, h1), thread(&c, h2));
+        // a Gmail account follows Gmail's own conversation numbers in the end
+        c.execute("UPDATE messages SET gm_thrid=CASE WHEN id IN (?1,?2) THEN 77 ELSE 88 END", params![first, again]).unwrap();
+        apply_gmail_threads(&c, 1).unwrap();
+        assert_eq!(thread(&c, first), thread(&c, again), "Gmail put these two together");
+        assert_eq!(thread(&c, r1), thread(&c, late));
+        assert_ne!(thread(&c, first), thread(&c, r1));
     }
 
     #[test]

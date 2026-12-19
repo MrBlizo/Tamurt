@@ -237,6 +237,15 @@ def main():
         page.wait_for_timeout(300)
         check(page.locator(".toast", has_text="No reply yet from bern@example.org").count() == 1, "a follow-up reminder shows when nobody answered")
         check(page.locator(".toast", has_text="Back from snooze").count() == 1, "snoozed mail coming back is announced")
+        # it comes back on top of the list, without reopening the folder
+        page.locator(".tab", has_text="Mail").first.click()
+        page.locator(".folder-row", has_text="Inbox").first.click()
+        page.wait_for_timeout(300)
+        page.evaluate(f"""() => {{ const m = window.__mock.msgs.find((x) => x.id === {rid}); m.snoozeUntil = 0; m.resurfaced = Date.now(); m.read = false;
+          window.__mock.emit('snooze-back', [{{id: {rid}, subject: m.subject, from: m.fromName}}]); }}""")
+        page.wait_for_timeout(700)
+        first = page.locator(".card-row").first.get_attribute("data-id")
+        check(first == rid, f"a snoozed email comes back at the top of the list by itself ({first} vs {rid})")
 
         # pictures: inside-the-text pictures show, internet pictures stay hidden without broken boxes
         page.locator(".tab", has_text="Mail").first.click()
@@ -262,6 +271,16 @@ def main():
         page.wait_for_timeout(400)
         check(page.frame_locator(".msg-frame").locator("#banner").get_attribute("src") == "https://cdn.example.org/banner.png", "Show pictures loads them")
         check(page.locator(".remote-bar").count() == 0, "and the bar goes away")
+
+        # Gmail-style conversations: my reply from Sent shows inside the Inbox conversation
+        page.locator(".tab", has_text="Mail").first.click()
+        page.locator(".folder-row", has_text="Inbox").first.click()
+        page.wait_for_timeout(500)
+        conv = page.locator(".card-row", has_text="Studentlodge, me")
+        check(conv.count() == 1, "an Inbox conversation names its people like Gmail (Studentlodge, me)")
+        check(conv.locator(".thread-count").inner_text().strip().startswith("2"), "and counts my reply from Sent")
+        check(page.locator(".msg-list").inner_text().count("Re: Message number 3") <= 1, "my reply is not listed twice")
+        shot(page, "15-conversations")
 
         check(not errors, f"no script errors ({errors[:3]})")
 

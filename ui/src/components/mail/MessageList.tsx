@@ -1,11 +1,12 @@
 import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock,
+  ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock, AlarmClock,
 } from "lucide-react";
 import { Folder, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { fmtDate, fmtSize, initials, avatarColor, nameOf, accountColor } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
+import { whenText } from "../Productivity";
 
 export interface QuickFilter {
   open: boolean; sticky: boolean; unread: boolean; starred: boolean; contact: boolean; attachment: boolean; tags: string[];
@@ -13,7 +14,7 @@ export interface QuickFilter {
 }
 export const emptyQF: QuickFilter = { open: false, sticky: false, unread: false, starred: false, contact: false, attachment: false, tags: [], text: "", fields: { sender: true, recipients: true, subject: true, body: false } };
 
-export interface Row { m: MsgHeader; depth: number; root: boolean; count: number; unreadInThread: number; collapsed: boolean; hidden?: boolean; latest: number }
+export interface Row { m: MsgHeader; depth: number; root: boolean; count: number; unreadInThread: number; collapsed: boolean; hidden?: boolean; latest: number; people?: string; lead?: string }
 
 export const COLUMNS: { key: string; label: string; icon?: React.ReactNode; width: number; flex?: boolean; sortKey?: string }[] = [
   { key: "thread", label: "Thread", icon: <Layers size={13} />, width: 28 },
@@ -34,9 +35,31 @@ export const COLUMNS: { key: string; label: string; icon?: React.ReactNode; widt
   { key: "location", label: "Location", width: 120, sortKey: "location" },
 ];
 
+/** Who is in a conversation, the way Gmail writes it: "Studentlodge .. me", "me, Bern". */
+export function peopleOf(list: MsgHeader[], me?: Set<string>) {
+  const seen = new Map<string, string>();
+  for (const m of [...list].sort((a, b) => a.date - b.date)) {
+    const a = m.fromAddr.toLowerCase();
+    if (!seen.has(a)) seen.set(a, me?.has(a) ? "me" : (m.fromName || m.fromAddr));
+  }
+  const names = [...seen.values()];
+  if (names.length === 1) return names[0];
+  const short = names.map((n) => (n === "me" || n.includes("@") ? n : n.split(/\s+/)[0]));
+  return short.length === 2 ? short.join(", ") : `${short[0]} .. ${short[short.length - 1]}`;
+}
+
+/** The other person in a conversation (for its picture), not you. */
+export function leadOf(list: MsgHeader[], me?: Set<string>) {
+  const other = [...list].sort((a, b) => a.date - b.date).find((m) => !me?.has(m.fromAddr.toLowerCase()));
+  return other ? other.fromName || other.fromAddr : undefined;
+}
+
+/** When an email counts as arrived: a snoozed one counts from when it came back. */
+export const arrived = (m: MsgHeader) => Math.max(m.date, m.resurfaced || 0);
+
 export function sortValue(m: MsgHeader, key: string, ctx: { sentLike: boolean; folderName: (id: number) => string; accountName: (id: number) => string }): string | number {
   switch (key) {
-    case "date": return m.date;
+    case "date": return arrived(m);
     case "received": return m.received;
     case "subject": return m.subject.replace(/^((re|fwd?)\s*:\s*)+/i, "").toLowerCase();
     case "from": return (m.fromName || m.fromAddr).toLowerCase();
@@ -55,15 +78,15 @@ export function sortValue(m: MsgHeader, key: string, ctx: { sentLike: boolean; f
   }
 }
 
-export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey: string; sortDir: string; collapsed: Set<number>; ctx: Parameters<typeof sortValue>[2]; unreadThreadsOnly?: boolean; collapsedByDefault?: boolean }): Row[] {
+export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey: string; sortDir: string; collapsed: Set<number>; ctx: Parameters<typeof sortValue>[2]; unreadThreadsOnly?: boolean; collapsedByDefault?: boolean; me?: Set<string> }): Row[] {
   const dir = opts.sortDir === "asc" ? 1 : -1;
   const cmp = (a: MsgHeader, b: MsgHeader) => {
     const va = sortValue(a, opts.sortKey, opts.ctx), vb = sortValue(b, opts.sortKey, opts.ctx);
     if (va < vb) return -dir;
     if (va > vb) return dir;
-    return (a.date - b.date) * dir;
+    return (arrived(a) - arrived(b)) * dir;
   };
-  if (!opts.threaded) return [...msgs].sort(cmp).map((m) => ({ m, depth: 0, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest: m.date }));
+  if (!opts.threaded) return [...msgs].sort(cmp).map((m) => ({ m, depth: 0, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest: arrived(m) }));
   const groups = new Map<number, MsgHeader[]>();
   for (const m of msgs) {
     if (!groups.has(m.threadId)) groups.set(m.threadId, []);
@@ -72,7 +95,7 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
   const threads = [...groups.values()].map((list) => {
     list.sort((a, b) => a.date - b.date);
     // representative for sorting: newest message for dates, root otherwise
-    const rep = opts.sortKey === "date" || opts.sortKey === "received" ? list.reduce((a, b) => (b.date > a.date ? b : a)) : list[0];
+    const rep = opts.sortKey === "date" || opts.sortKey === "received" ? list.reduce((a, b) => (arrived(b) > arrived(a) ? b : a)) : list[0];
     return { list, rep };
   });
   threads.sort((a, b) => cmp(a.rep, b.rep));
@@ -101,10 +124,12 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
     if (opts.unreadThreadsOnly && !unread) continue;
     const flipped = opts.collapsed.has(root.threadId);
     const isCollapsed = list.length > 1 && (opts.collapsedByDefault ? !flipped : flipped);
-    const latest = list.reduce((a, b) => Math.max(a, b.date), 0);
+    const latest = list.reduce((a, b) => Math.max(a, arrived(b)), 0);
     // a closed conversation shows (and opens) its newest message, like Outlook and Gmail
     const newest = list.reduce((a, b) => (b.date >= a.date ? b : a));
-    rows.push({ m: isCollapsed && opts.collapsedByDefault ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest });
+    rows.push({ m: isCollapsed && opts.collapsedByDefault ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest,
+      people: list.length > 1 ? peopleOf(list, opts.me) : undefined,
+      lead: list.length > 1 ? leadOf(list, opts.me) : undefined });
     if (!isCollapsed) for (const m of ordered.slice(1)) rows.push({ m, depth: depth.get(m.id) || 1, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest });
   }
   return rows;
@@ -287,7 +312,7 @@ export function MessageList(props: {
       case "recipient": return <span className="ellipsis">{m.to.split(",").map((s) => nameOf(s)).join(", ")}</span>;
       case "junk":
         return <span className={"cell-icon clickable" + (m.junk ? " junk" : " dim")} title={m.junk ? "Junk" : "Not junk"} onClick={(e) => { e.stopPropagation(); props.onJunk(m); }}><Flame size={14} /></span>;
-      case "date": return <span className="ellipsis date-cell">{fmtDate(m.date)}</span>;
+      case "date": return <span className="ellipsis date-cell">{m.sendAt > 0 ? `Goes out ${whenText(m.sendAt)}` : fmtDate(m.date)}</span>;
       case "received": return <span className="ellipsis date-cell">{fmtDate(m.received)}</span>;
       case "size": return <span className="ellipsis num">{fmtSize(m.size)}</span>;
       case "tags": return <span className="ellipsis">{m.tags.map((t) => tagMap.get(t)?.name || t).join(", ")}</span>;
@@ -401,7 +426,7 @@ export function MessageList(props: {
             if (it.kind === "g") return <div key={"g" + it.label + it.top} className="ol-group">{it.label}</div>;
             const r = it.r;
             const m = r.m;
-            const who = props.sentLike ? m.to.split(",").map((s) => nameOf(s)).join(", ") : m.fromName || m.fromAddr;
+            const who = props.sentLike ? m.to.split(",").map((s) => nameOf(s)).join(", ") : (r.root && r.collapsed && r.people) || m.fromName || m.fromAddr;
             const unread = !m.read || (r.root && r.collapsed && r.unreadInThread > 0);
             const sel = props.selected.has(m.id);
             return (
@@ -411,7 +436,7 @@ export function MessageList(props: {
                   style={{ paddingLeft: 14 + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}) }}
                   onClick={(e) => props.onRowClick(r, e)} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
                   <div className="ol-pick">
-                    <div className="avatar" style={{ background: avatarColor(who) }}>{initials(who)}</div>
+                    <div className="avatar" style={{ background: avatarColor((r.root && r.collapsed && r.lead) || who) }}>{initials((r.root && r.collapsed && r.lead) || who)}</div>
                     {rowBox(r)}
                   </div>
                   <div className="card-main">
@@ -434,7 +459,9 @@ export function MessageList(props: {
                       {(m.security || "").includes('"encrypted":true') && <Lock size={12} className="cell-icon" aria-label="Encrypted" />}
                       {m.junk && <Flame size={13} className="cell-icon junk" />}
                       {multiAccount && (() => { const a = app.accountOf(m.accountId); return a ? <i className="acc-dot" style={{ background: accountColor(a.sortOrder, a.id) }} title={a.name} /> : null; })()}
-                      <span className="card-date">{fmtDate(m.date, "compact")}</span>
+                      {m.sendAt > 0
+                        ? <span className="card-date sched" title={`Goes out ${new Date(m.sendAt).toLocaleString()}`}><AlarmClock size={12} /> {whenText(m.sendAt)}</span>
+                        : <span className="card-date">{fmtDate(m.date, "compact")}</span>}
                     </div>
                     <div className="card-snippet ellipsis">
                       {m.tags.map((t) => tagMap.get(t) && <span key={t} className="tag-chip small" style={{ background: tagMap.get(t)!.color }}>{tagMap.get(t)!.name}</span>)}

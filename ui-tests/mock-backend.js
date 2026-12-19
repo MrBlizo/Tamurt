@@ -35,6 +35,8 @@
   for (let i = 0; i < 3; i++) msgs.push({ ...msgs[i], id: N + 1 + i, folderId: 9, accountId: 7, subject: `Outlook mail ${i + 1}`, messageId: `<o${i}@x>`, threadId: N + 1 + i, date: now - i * 1000 - 500 });
   msgs.push({ ...msgs[1], id: N + 11, folderId: 9, accountId: 7, subject: "Encrypted hello", messageId: "<e@x>", threadId: N + 11, date: now + 1000, security: JSON.stringify({ encrypted: true, signature: "good", signer: "amina@example.org", error: "" }) });
   msgs.push({ ...msgs[0], id: N + 10, folderId: 10, subject: "Thanks {{first name}}", messageId: "<t@x>", threadId: N + 10, category: "" });
+  // my reply to message 3, kept in Sent: Inbox conversations show it like Gmail
+  msgs.push({ ...msgs[2], id: N + 20, folderId: 3, fromName: "Test", fromAddr: "test@gmail.com", to: msgs[2].fromAddr, subject: "Re: Message number 3", messageId: "<r3@me>", inReplyTo: "<m2@x>", threadId: 3, date: now - 60 * 60 * 1000, read: true });
   const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
   if (new URLSearchParams(location.search).get("lock")) settings["lock.enabled"] = true;
   let lastSent = null;
@@ -47,6 +49,11 @@
     list_folders: () => folders,
     list_accounts: () => [account, outlook],
     list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil),
+    list_conversations: ({ folderIds }) => {
+      const own = msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil);
+      const threads = new Set(own.map((m) => m.threadId));
+      return [...own, ...msgs.filter((m) => m.folderId === 3 && !folderIds.includes(3) && threads.has(m.threadId))];
+    },
     search_messages: ({ q }) => msgs.filter((m) => m.subject.toLowerCase().includes(q.text.toLowerCase())).slice(0, q.limit || 50),
     send_message: ({ m }) => { lastSent = m; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
     cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),

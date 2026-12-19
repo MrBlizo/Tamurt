@@ -166,10 +166,52 @@ pub fn list(conn: &Connection) -> R<Vec<Subscription>> {
         })
         .map_err(err)?;
     let mut out: Vec<Subscription> = rows.flatten().collect();
+    // the name each sender uses most; senders like TikTok or GitHub put a different
+    // person in the name of every email, and then the company (from the address) is shown
+    let mut names: std::collections::HashMap<String, Vec<(String, i64)>> = Default::default();
+    {
+        let mut st = conn
+            .prepare(
+                "SELECT lower(m.from_addr), m.from_name, COUNT(*) FROM messages m JOIN folders f ON f.id = m.folder_id
+                 WHERE m.unsub <> '' AND f.role NOT IN ('trash','sent','drafts','outbox','templates') GROUP BY lower(m.from_addr), m.from_name",
+            )
+            .map_err(err)?;
+        for (a, n, c) in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(err)?.flatten() {
+            names.entry(a).or_default().push((n, c));
+        }
+    }
     for s in out.iter_mut() {
         s.unsubscribed = done.get(&s.sender).copied().unwrap_or(0);
+        s.name = sender_name(&s.sender, names.get(&s.sender).map(|v| v.as_slice()).unwrap_or(&[]), s.count);
     }
     Ok(out)
+}
+
+/// The name to show for a sender: the one most of its emails carry, else the company
+/// taken from the address (notifications@github.com -> GitHub).
+fn sender_name(addr: &str, names: &[(String, i64)], total: i64) -> String {
+    if let Some((n, c)) = names.iter().filter(|(n, _)| !n.trim().is_empty()).max_by_key(|(_, c)| *c) {
+        if names.len() == 1 || *c * 4 >= total * 3 {
+            return n.trim().to_string();
+        }
+    }
+    let domain = addr.rsplit('@').next().unwrap_or("");
+    let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
+    let base = match labels.len() {
+        0 => return addr.to_string(),
+        1 => labels[0],
+        n if n >= 3 && labels[n - 2].len() <= 3 && labels[n - 1].len() == 2 => labels[n - 3], // shop.co.uk
+        n => labels[n - 2],
+    };
+    const KNOWN: &[(&str, &str)] = &[
+        ("github", "GitHub"), ("tiktok", "TikTok"), ("linkedin", "LinkedIn"), ("youtube", "YouTube"), ("paypal", "PayPal"),
+        ("gitlab", "GitLab"), ("facebookmail", "Facebook"), ("instagram", "Instagram"), ("x", "X"), ("ebay", "eBay"),
+    ];
+    if let Some((_, k)) = KNOWN.iter().find(|(d, _)| *d == base) {
+        return k.to_string();
+    }
+    let mut c = base.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// Ids of every stored email from a sender (for "delete all").
@@ -206,6 +248,15 @@ pub fn backfill(conn: &Connection) -> R<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn senders_get_a_sensible_name() {
+        assert_eq!(sender_name("news@shop.example", &[("Shop News".into(), 5)], 5), "Shop News");
+        assert_eq!(sender_name("newsletter@service.tiktok.com", &[("ana on TikTok".into(), 1), ("bo on TikTok".into(), 1), ("cy on TikTok".into(), 2)], 4), "TikTok");
+        assert_eq!(sender_name("notifications@github.com", &[("Jan".into(), 1), ("Eva".into(), 2)], 3), "GitHub");
+        assert_eq!(sender_name("deals@mail.boots.co.uk", &[], 2), "Boots");
+        assert_eq!(sender_name("a@swisspass.ch", &[("SwissPass".into(), 3), ("SwissPass Team".into(), 1)], 4), "SwissPass");
+    }
 
     #[test]
     fn reads_unsubscribe_headers() {
