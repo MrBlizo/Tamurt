@@ -236,6 +236,7 @@ export function About() {
       <h2>Tamurt</h2>
       <p>Version {app.boot?.version} · Published by MrBlizo</p>
       <p className="muted">Mail, contacts, calendar and tasks in one window.</p>
+      <p className="muted small">Help and feedback: <a href="mailto:welcome.tamurt@proton.me" onClick={(e) => { e.preventDefault(); api.openExternal("mailto:welcome.tamurt@proton.me"); }}>welcome.tamurt@proton.me</a></p>
       <UpdatePanel />
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>
       <p className="muted small">Built with Tauri, React, SQLite and the Lucide icon set (ISC licence).</p>

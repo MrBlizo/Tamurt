@@ -41,6 +41,10 @@ npx tauri build --config tauri.ci.conf.json   # installer in target/release/bund
 
 Official builds include Tamurt's own Google sign-in key, so Gmail users click **Sign in with Google** and approve Tamurt in their browser. The key is added at build time from the repository secrets `TAMURT_GOOGLE_CLIENT_ID` and `TAMURT_GOOGLE_CLIENT_SECRET` (and `TAMURT_MS_CLIENT_ID` for Microsoft). If you build Tamurt yourself without them, add your own key in **Settings > Privacy & Security > Sign-in app keys**, or use an app password.
 
+## Support
+
+Email [welcome.tamurt@proton.me](mailto:welcome.tamurt@proton.me), or report a bug in [Issues](https://github.com/MrBlizo/tamurt/issues).
+
 ## Credits
 
 See [CREDITS.md](CREDITS.md). Made by MrBlizo. Licensed under the [MIT License](LICENSE).
