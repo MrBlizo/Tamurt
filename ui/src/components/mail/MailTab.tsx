@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ChevronDown, Download, Filter, Flame, Forward, Pencil, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, SlidersHorizontal, RefreshCw,
+  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, SlidersHorizontal, RefreshCw,
 } from "lucide-react";
+import { usePhone } from "../../util";
 import { api, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { current, useMailActions } from "../../mailActions";
@@ -195,6 +196,19 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   }, [selHeaders, rows, msgs]);
 
   const single = selHeaders.length === 1 ? selHeaders[0] : null;
+  // phones: one screen at a time (folders, the list, one email); the phone's Back goes back
+  const phone = usePhone();
+  const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
+  const setPhonePane = (p: "folders" | "list" | "message") => {
+    if (p !== "list") window.history.pushState({ tamurtPane: p }, "");
+    setPhonePaneState(p);
+  };
+  useEffect(() => {
+    if (!phone) return;
+    const back = () => setPhonePaneState("list");
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [phone]);
 
   useEffect(() => {
     if (!active) return;
@@ -460,7 +474,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       )}
       <MessageList
         rows={rows} selected={selected} focusId={focusId} folder={folder} sentLike={sentLike} mode={listMode}
-        onRowClick={(r, e) => selectRow(r.m.id, e)} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
+        onRowClick={(r, e) => { selectRow(r.m.id, e); if (phone && !e.ctrlKey && !e.shiftKey && !e.metaKey) setPhonePane("message"); }} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
         listKey={`${folderKey}|${activeCat}`}
@@ -556,6 +570,46 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         <div style={{ height: showMsgPane ? `${listH}%` : "100%" }} className="split-cell">{list}</div>
         {showMsgPane && <div className="splitter h" onMouseDown={(e) => dragSplit("listH", e)} />}
         {showMsgPane && <div className="split-cell grow">{reader}</div>}
+      </div>
+    );
+  }
+
+  if (phone) {
+    const back = () => window.history.back();
+    if (phonePane === "folders") {
+      return (
+        <div className="mail-tab phone">
+          <div className="phone-head">
+            <button className="icon-btn" title="Back" onClick={back}><ArrowLeft size={20} /></button>
+            <span className="phone-title">Folders</span>
+          </div>
+          <div className="phone-body">
+            <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
+          </div>
+        </div>
+      );
+    }
+    if (phonePane === "message" && single) {
+      return (
+        <div className="mail-tab phone">
+          <div className="phone-head">
+            <button className="icon-btn" title="Back" onClick={back}><ArrowLeft size={20} /></button>
+            <span className="phone-title">{title}</span>
+          </div>
+          <div className="phone-body"><MessageView id={single.id} /></div>
+        </div>
+      );
+    }
+    return (
+      <div className="mail-tab phone">
+        <div className="phone-head">
+          <button className="icon-btn" title="Folders" onClick={() => setPhonePane("folders")}><MenuIcon size={20} /></button>
+          <span className="phone-title">{title}</span>
+          <span className="grow" />
+          <button className="icon-btn" title="Get new messages" onClick={() => app.getNewMail(null)} disabled={app.checking}><RefreshCw size={18} className={app.checking ? "spin" : ""} /></button>
+        </div>
+        <div className="phone-body">{list}</div>
+        <button className="phone-fab" title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)}><Pencil size={22} /></button>
       </div>
     );
   }

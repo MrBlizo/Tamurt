@@ -1,6 +1,20 @@
+import { useEffect, useState } from "react";
 export const DAY = 86_400_000;
 
 /** Tamurt on a phone (the Android app): no tray, no Windows startup, no desktop updater. */
+/** True on narrow screens (phones): one screen at a time instead of panes side by side. */
+export function usePhone(): boolean {
+  const q = "(max-width: 700px)";
+  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => setOn(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return on;
+}
+
 export const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 export function startOfDay(t: number | Date): Date {

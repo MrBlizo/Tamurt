@@ -801,3 +801,27 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .notice.remote-bar .split-btn .split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 6px; margin-left: 1px; }
 
 .card-date.sched { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-weight: 600; }
+
+/* ---------------------------------------------------------------- phones (the Android app, narrow windows) */
+.phone-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; min-height: 52px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+.phone-head .icon-btn { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 20px; }
+.phone-title { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.phone-body > * { flex: 1; min-height: 0; }
+.mail-tab.phone { position: relative; }
+.mail-tab.phone .thread-head { display: none; }
+.phone-fab { position: absolute; right: 18px; bottom: 18px; width: 56px; height: 56px; border-radius: 18px; border: 0; background: var(--accent); color: var(--accent-text); display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(10, 20, 40, .28); cursor: pointer; z-index: 5; }
+@media (max-width: 700px) {
+  .menubar, .statusbar, .today-pane, .tabbar .brand, .global-search, .thread-tools, .thread-count-label, .splitter { display: none !important; }
+  .tabbar { height: 40px; padding: 4px 6px 0; }
+  .tabs { overflow-x: auto; }
+  .main { flex-direction: column; }
+  .content { order: 1; }
+  .spaces { order: 2; width: 100%; height: 58px; flex-direction: row; justify-content: space-around; padding: 4px 8px; border-right: 0; border-top: 1px solid var(--border); }
+  .spaces .grow { display: none; }
+  .space-btn { width: 52px; height: 44px; }
+  .compose-win, .compose-win.maximized { top: 0; left: 0; transform: none; width: 100vw; height: 100%; border-radius: 0; border: 0; }
+  .thread-head { padding: 8px 12px; }
+  .msg-pane { min-width: 0; }
+  body { font-size: 15px; }
+}

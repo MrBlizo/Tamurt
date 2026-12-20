@@ -31,15 +31,19 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           # OpenSSL's build asks for target-named tools; newer NDKs only have llvm-* ones
           BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          ln -sf "$BIN/llvm-ranlib" "$BIN/aarch64-linux-android-ranlib"
-          ln -sf "$BIN/llvm-ar" "$BIN/aarch64-linux-android-ar"
+          for t in aarch64-linux-android x86_64-linux-android; do
+            ln -sf "$BIN/llvm-ranlib" "$BIN/$t-ranlib"
+            ln -sf "$BIN/llvm-ar" "$BIN/$t-ar"
+          done
           echo "$BIN" >> "$GITHUB_PATH"
           echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$BIN/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB_x86_64_linux_android=$BIN/llvm-ranlib" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$BIN/llvm-ar" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -56,7 +60,7 @@ jobs:
         run: python3 android/apply.py
 
       - name: Build the APK
-        run: npx tauri android build --debug --apk --target aarch64
+        run: npx tauri android build --debug --apk --target aarch64 x86_64
 
       - name: Collect the APK
         run: |
@@ -70,3 +74,40 @@ jobs:
           name: tamurt-android-test
           path: out/*.apk
           retention-days: 14
+
+  # Starts the APK in an Android 14 emulator: it must open without crashing, get its
+  # Keystore key and keep its background mail service running.
+  emulator:
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamurt-android-test
+          path: apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r apk/*.apk
+            adb shell pm grant com.mrblizo.tamurt android.permission.POST_NOTIFICATIONS || true
+            adb logcat -c
+            adb shell am start -W -n com.mrblizo.tamurt/.MainActivity
+            sleep 40
+            echo "== running:"; adb shell pidof com.mrblizo.tamurt || echo "NOT RUNNING"
+            echo "== services:"; adb shell dumpsys activity services com.mrblizo.tamurt | grep -E "MailService|isForeground" || echo "no MailService"
+            echo "== keystore key saved:"; adb shell run-as com.mrblizo.tamurt ls shared_prefs || true
+            echo "== crashes:"; adb logcat -d -b crash | tail -40
+            echo "== log:"; adb logcat -d | grep -iE "tamurt|AndroidRuntime|RustStdoutStderr|FATAL" | tail -80
+            adb exec-out screencap -p > shot.png
+            python3 -c "from PIL import Image; im=Image.open('shot.png').convert('RGB'); im.thumbnail((360,800)); im.save('s.jpg', quality=60)" 2>/dev/null || (pip install pillow -q && python3 -c "from PIL import Image; im=Image.open('shot.png').convert('RGB'); im.thumbnail((360,800)); im.save('s.jpg', quality=60)")
+            echo "== screenshot (base64 jpeg):"; base64 -w0 s.jpg; echo; echo "== end screenshot"
+            adb shell pidof com.mrblizo.tamurt
