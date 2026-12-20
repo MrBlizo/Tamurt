@@ -28,6 +28,13 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" > /dev/null
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          # OpenSSL's build asks for target-named tools; newer NDKs only have llvm-* ones
+          BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ln -sf "$BIN/llvm-ranlib" "$BIN/aarch64-linux-android-ranlib"
+          ln -sf "$BIN/llvm-ar" "$BIN/aarch64-linux-android-ar"
+          echo "$BIN" >> "$GITHUB_PATH"
+          echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$BIN/llvm-ar" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
