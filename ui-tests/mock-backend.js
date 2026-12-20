@@ -39,6 +39,7 @@
   msgs.push({ ...msgs[2], id: N + 20, folderId: 3, fromName: "Test", fromAddr: "test@gmail.com", to: msgs[2].fromAddr, subject: "Re: Message number 3", messageId: "<r3@me>", inReplyTo: "<m2@x>", threadId: 3, date: now - 60 * 60 * 1000, read: true });
   const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
   if (new URLSearchParams(location.search).get("lock")) settings["lock.enabled"] = true;
+  if (new URLSearchParams(location.search).get("hello")) settings["lock.hello"] = true;
   let lastSent = null;
   const callbacks = new Map();
   const listeners = new Map();
@@ -70,6 +71,8 @@
       { id: 2, filename: "photo.jpg", mime: "image/jpeg", size: 1200000, messageId: 10, subject: "Pictures", from: "Amina Haddad", date: now - 86400000, accountId: 1 },
     ].filter((f) => !text || f.filename.includes(text)),
     check_app_pin: ({ pin }) => pin === "1234",
+    hello_available: () => !!new URLSearchParams(location.search).get("hello"),
+    hello_verify: () => { window.__helloCalls = (window.__helloCalls || 0) + 1; return !!window.__helloOk; },
     set_app_pin: () => null,
     get_message: ({ id }) => {
       const m = msgs.find((x) => x.id === id); m.downloaded = true;

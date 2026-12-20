@@ -3,13 +3,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
-  AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, ShieldCheck, Undo2,
+  AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, ScanFace, ShieldCheck, Undo2,
 } from "lucide-react";
 import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
 import { useApp } from "../store";
 import { useMailActions } from "../mailActions";
 import { MenuItem } from "./Menu";
-import { Dialog, Field } from "./Dialog";
+import { Dialog, Field, Toggle } from "./Dialog";
 import { fmtDate, fmtSize } from "../util";
 
 // ------------------------------------------------------------------ times
@@ -332,12 +332,38 @@ export function AppLock() {
     const t = setInterval(() => { if (Date.now() - last.current > minutes * 60_000) setLocked(true); }, 15_000);
     return () => { evs.forEach((e) => window.removeEventListener(e, seen)); clearInterval(t); };
   }, [enabled, minutes]);
+  // Windows Hello: offered when it's turned on and set up on this computer
+  const helloOn = !!app.setting<boolean>("lock.hello");
+  const [hello, setHello] = useState(false);
+  const asked = useRef(false);
+  useEffect(() => { if (helloOn) api.helloAvailable().then(setHello).catch(() => setHello(false)); }, [helloOn]);
+  const unlock = () => { setLocked(false); setPin(""); setErr(""); last.current = Date.now(); asked.current = false; };
+  const tryHello = async () => {
+    setBusy(true);
+    try { if (await api.helloVerify()) unlock(); }
+    catch (e) { setErr(errText(e)); }
+    finally { setBusy(false); }
+  };
+  // ask once by itself when the lock shows, but only while Tamurt is in front
+  // (not when it starts hidden in the tray at sign-in)
+  useEffect(() => {
+    if (!enabled || !locked || !hello || asked.current) return;
+    const go = () => {
+      if (asked.current || document.visibilityState !== "visible" || !document.hasFocus()) return;
+      asked.current = true;
+      tryHello();
+    };
+    go();
+    window.addEventListener("focus", go);
+    document.addEventListener("visibilitychange", go);
+    return () => { window.removeEventListener("focus", go); document.removeEventListener("visibilitychange", go); };
+  }, [enabled, locked, hello]);
   if (!enabled || !locked) return null;
   const tryPin = async () => {
     if (!pin) return;
     setBusy(true);
     try {
-      if (await api.checkAppPin(pin)) { setLocked(false); setPin(""); setErr(""); last.current = Date.now(); }
+      if (await api.checkAppPin(pin)) unlock();
       else { setErr("That PIN is not right."); setPin(""); }
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
@@ -346,10 +372,11 @@ export function AppLock() {
       <div className="app-lock-box">
         <Lock size={34} />
         <h2>Tamurt is locked</h2>
-        <p className="muted">Enter your PIN to open your email.</p>
+        <p className="muted">{hello ? "Use Windows Hello or your PIN to open your email." : "Enter your PIN to open your email."}</p>
+        {hello && <button className="btn primary" disabled={busy} onClick={tryHello}><ScanFace size={15} /> Use Windows Hello</button>}
         <input type="password" inputMode="numeric" autoComplete="off" autoFocus value={pin} maxLength={12} aria-label="PIN"
           onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={(e) => { if (e.key === "Enter") tryPin(); }} />
-        <button className="btn primary" disabled={busy || pin.length < 4} onClick={tryPin}>{busy ? "Checking..." : "Unlock"}</button>
+        <button className={hello ? "btn" : "btn primary"} disabled={busy || pin.length < 4} onClick={tryPin}>{busy ? "Checking..." : "Unlock"}</button>
         {err && <div className="error-text" role="alert">{err}</div>}
       </div>
     </div>
@@ -383,6 +410,7 @@ export function LockSettings() {
         {enabled && <button className="btn" disabled={cur.length < 4} onClick={() => save("")}>Turn off</button>}
         {enabled && <button className="btn" onClick={() => window.dispatchEvent(new Event("tamurt-lock"))}><Lock size={13} /> Lock now</button>}
       </div>
+      {enabled && <HelloToggle />}
       {enabled && (
         <Field label="Lock after being away">
           <select value={app.setting<number>("lock.minutes")} onChange={(e) => app.setSetting("lock.minutes", Number(e.target.value))}>
@@ -392,6 +420,23 @@ export function LockSettings() {
       )}
     </div>
   );
+}
+
+/** Windows Hello for the app lock; shown only where Windows Hello is set up. */
+function HelloToggle() {
+  const app = useApp();
+  const [can, setCan] = useState<boolean | null>(null);
+  useEffect(() => { api.helloAvailable().then(setCan).catch(() => setCan(false)); }, []);
+  if (!can) return null;
+  const on = !!app.setting<boolean>("lock.hello");
+  const flip = async () => {
+    if (on) { app.setSetting("lock.hello", false); return; }
+    try {
+      // confirm once, so it's only turned on by someone who can pass it
+      if (await api.helloVerify()) { app.setSetting("lock.hello", true); app.toast("Windows Hello unlocks Tamurt now.", "ok"); }
+    } catch (e) { app.toast(errText(e), "error"); }
+  };
+  return <Toggle checked={on} onChange={flip} label="Unlock with Windows Hello (face, fingerprint or Windows PIN); your Tamurt PIN still works" />;
 }
 
 // ------------------------------------------------------------------ what the scheduler reports

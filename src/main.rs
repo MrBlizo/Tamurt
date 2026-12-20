@@ -7,6 +7,7 @@ mod db;
 mod e2e;
 mod engine;
 mod tray;
+mod hello;
 mod filters;
 mod junk;
 mod net;
@@ -215,6 +216,8 @@ fn main() {
             send::cancel_send,
             send::wake_mail,
             tray::set_tray_unread,
+            hello::hello_available,
+            hello::hello_verify,
             commands::pgp_generate,
             commands::pgp_import,
             commands::pgp_export,
