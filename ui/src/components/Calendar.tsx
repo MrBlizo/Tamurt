@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search } from "lucide-react";
 import { api, Rec } from "../api";
 import { useApp } from "../store";
 import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, parseIcs, pickFile, sameDay, startOfDay, toIcs, toLocalInput, usePhone, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
-import { showMenu } from "./Menu";
+import { menuAt, showMenu } from "./Menu";
+import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
+import { motion } from "motion/react";
 
 export interface CalData { name: string; color: string; visible: boolean; readOnly?: boolean }
 export interface TaskData { title: string; due: number | null; start?: number | null; priority: number; percent: number; completed: boolean; completedAt?: number | null; description: string; category?: string }
@@ -223,8 +225,11 @@ export function CalendarTab() {
   const [date, setDate] = useState(startOfDay(Date.now()));
   const phone = usePhone();
   const savedView = app.setting<string>("cal.view");
-  // a phone shows one day where a desktop shows a week
-  const view = phone && (savedView === "week" || savedView === "multiweek") ? "day" : savedView;
+  // a phone shows a day (with the week above it) or the month; the desktop's choice stays as it is
+  const [phoneView, setPhoneView] = useState<"day" | "month">("day");
+  const view = phone ? phoneView : savedView;
+  const mainRef = useRef<HTMLDivElement>(null);
+  const slide = useRef(0);
   const weekStart = app.setting<number>("cal.weekStart");
   const [q, setQ] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
@@ -244,7 +249,8 @@ export function CalendarTab() {
   }, [view, date, weekStart]);
   const dayList = Array.from({ length: range.days }, (_, i) => { const d = new Date(range.from); d.setDate(d.getDate() + i); return d; });
   const occ = useMemo(() => expandEvents(events, range.from - DAY, dayList[dayList.length - 1].getTime() + 2 * DAY), [events, range]);
-  const shownOcc = q ? occ.filter((o) => `${o.data.title} ${o.data.location}`.toLowerCase().includes(q.toLowerCase())) : occ;
+  const qq = q.trim();
+  const shownOcc = qq ? occ.filter((o) => `${o.data.title} ${o.data.location}`.toLowerCase().includes(qq.toLowerCase())) : occ;
   const monthOcc = useMemo(() => expandEvents(events, date.getTime() - 45 * DAY, date.getTime() + 45 * DAY), [events, date]);
 
   useEffect(() => {
@@ -252,6 +258,7 @@ export function CalendarTab() {
   }, [view]);
 
   const step = (dir: number) => {
+    slide.current = dir;
     const d = new Date(date);
     if (view === "day") d.setDate(d.getDate() + dir);
     else if (view === "week") d.setDate(d.getDate() + 7 * dir);
@@ -259,6 +266,60 @@ export function CalendarTab() {
     else d.setMonth(d.getMonth() + dir);
     setDate(startOfDay(d));
   };
+  // phone: swipe the day or month sideways to go back and forth; it slides in from that side
+  useEffect(() => {
+    const el = mainRef.current?.querySelector(".cal-grid-host") as HTMLElement | null;
+    if (!el || !slide.current) return;
+    el.animate([{ transform: `translateX(${slide.current * 40}%)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration: 320, easing: "cubic-bezier(.2,0,0,1)" });
+    slide.current = 0;
+  }, [date, view]);
+  const swipe = useRef({ x: 0, y: 0, on: false });
+  const touchStart = (e: React.TouchEvent) => { swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, on: true }; };
+  const touchEnd = (e: React.TouchEvent) => {
+    const t = swipe.current; if (!t.on) return; t.on = false;
+    const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y;
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 50) step(dx < 0 ? 1 : -1);
+  };
+  const weekDays = (() => {
+    const shift = (date.getDay() - weekStart + 7) % 7;
+    return Array.from({ length: 7 }, (_, i) => { const d = new Date(date); d.setDate(d.getDate() - shift + i); return startOfDay(d); });
+  })();
+  const busyDays = useMemo(() => new Set(monthOcc.map((o) => startOfDay(o.start).getTime())), [monthOcc]);
+  const goWeek = (dir: number) => { slide.current = dir; const d = new Date(date); d.setDate(d.getDate() + 7 * dir); setDate(startOfDay(d)); };
+  const today = startOfDay(Date.now());
+  const phoneHead = phone && (
+    <div className="m3-cal-head">
+      <PhoneTopBar
+        title={<button className="m3-month" onClick={() => setPhoneView((v) => (v === "month" ? "day" : "month"))}>
+          {date.toLocaleDateString(undefined, { month: "long", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric" })}
+          <motion.span animate={{ rotate: view === "month" ? 180 : 0 }} transition={SPRING} style={{ display: "inline-flex" }}><ChevronDown size={20} /></motion.span>
+        </button>}
+        actions={<>
+          <button className="m3-icon" title="Search events" onClick={() => setQ((x) => (x ? "" : " "))}><Search size={21} /></button>
+          <button className="m3-icon m3-today" title="Today" onClick={() => { slide.current = date < today ? 1 : -1; setDate(today); }}><span>{today.getDate()}</span></button>
+        </>}
+      />
+      {q !== "" && <div className="m3-pill-search typing slim"><span className="m3-icon"><Search size={18} /></span><input autoFocus placeholder="Search events" value={q.trimStart()} onChange={(e) => setQ(e.target.value || " ")} /></div>}
+      {view === "day" && (
+        <div className="m3-week" onTouchStart={(e) => { swipe.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, on: true }; }}
+          onTouchEnd={(e) => { const t = swipe.current; if (!t.on) return; t.on = false; const dx = e.changedTouches[0].clientX - t.x; if (Math.abs(dx) > 50) goWeek(dx < 0 ? 1 : -1); }}>
+          {weekDays.map((d) => {
+            const on = sameDay(d, date), isToday = sameDay(d, today);
+            return (
+              <button key={d.getTime()} className={"m3-day" + (on ? " on" : "") + (isToday ? " today" : "")} onClick={() => { slide.current = d > date ? 1 : -1; setDate(d); }}>
+                <span className="m3-day-name">{d.toLocaleDateString(undefined, { weekday: "narrow" })}</span>
+                <span className="m3-day-num">
+                  {on && <motion.span layoutId="m3-day-sel" className="m3-day-sel" transition={SPRING} />}
+                  <span>{d.getDate()}</span>
+                </span>
+                <i className={busyDays.has(d.getTime()) ? "dot" : ""} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
   const title = view === "month" ? date.toLocaleDateString(undefined, { month: "long", year: "numeric" })
     : view === "day" ? date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
     : `${dayList[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} - ${dayList[dayList.length - 1].toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
@@ -349,7 +410,7 @@ export function CalendarTab() {
           const dayOcc = shownOcc.filter((o) => o.start < d.getTime() + DAY && o.end > d.getTime());
           return (
             <div key={d.getTime()} className={"mv-cell" + (view === "month" && d.getMonth() !== date.getMonth() ? " other" : "") + (sameDay(d, Date.now()) ? " today" : "") + (sameDay(d, date) ? " sel" : "")}
-              onClick={() => setDate(d)} onDoubleClick={() => newAt(d.getTime() + 9 * 3600_000)}>
+              onClick={() => { setDate(d); if (phone) { slide.current = 0; setPhoneView("day"); } }} onDoubleClick={() => newAt(d.getTime() + 9 * 3600_000)}>
               <div className="mv-date">{d.getDate() === 1 ? d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) : d.getDate()}{app.setting("cal.weekNumbers") && d.getDay() === weekStart && <span className="wk">W{weekNumber(d)}</span>}</div>
               {dayOcc.slice(0, 4).map((o) => evChip(o))}
               {dayOcc.length > 4 && <div className="more muted small">+{dayOcc.length - 4} more</div>}
@@ -363,7 +424,9 @@ export function CalendarTab() {
   return (
     <div className="cal-tab">
       <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={monthOcc} />
-      <div className="cal-main">
+      <div className="cal-main" ref={mainRef}>
+        {phoneHead}
+        {phone && <Fab icon={<CalendarPlus size={22} />} label="New event" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000))} />}
         <div className="cal-toolbar">
           <button className="btn primary" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000))}><CalendarPlus size={15} /> New Event</button>
           <button className="btn" onClick={() => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } })}><ListTodo size={15} /> New Task</button>
@@ -380,7 +443,9 @@ export function CalendarTab() {
             ))}
           </div>
         </div>
-        {view === "month" || view === "multiweek" ? monthView : timeGrid}
+        <div className="cal-grid-host" onTouchStart={phone ? touchStart : undefined} onTouchEnd={phone ? touchEnd : undefined}>
+          {view === "month" || view === "multiweek" ? monthView : timeGrid}
+        </div>
       </div>
     </div>
   );
@@ -400,7 +465,7 @@ export function TasksTab() {
   const endToday = startOfDay(now).getTime() + DAY;
   const list = tasks.filter((t) => {
     const d = t.data;
-    if (q && !d.title.toLowerCase().includes(q.toLowerCase())) return false;
+    if (q.trim() && !d.title.toLowerCase().includes(q.trim().toLowerCase())) return false;
     switch (filter) {
       case "today": return !d.completed && (!d.due || d.due < endToday);
       case "next7": return !d.completed && d.due != null && d.due < endToday + 7 * DAY;
@@ -422,10 +487,24 @@ export function TasksTab() {
     setQuick("");
     load();
   };
+  const phone = usePhone();
+  const newTask = () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } });
   return (
     <div className="cal-tab tasks-tab">
       <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={[]} />
       <div className="cal-main">
+        {phone && (
+          <>
+            <PhoneTopBar title="Tasks" actions={<button className="m3-icon" title="Search tasks" onClick={() => setQ((x) => (x ? "" : " "))}><Search size={21} /></button>} />
+            {q !== "" && <div className="m3-pill-search typing slim"><span className="m3-icon"><Search size={18} /></span><input autoFocus placeholder="Search tasks" value={q.trimStart()} onChange={(e) => setQ(e.target.value || " ")} /></div>}
+            <div className="m3-chips">
+              {([["notCompleted", "To do"], ["today", "Today"], ["next7", "Next 7 days"], ["overdue", "Overdue"], ["completed", "Done"], ["all", "All"]] as const).map(([k, l]) => (
+                <Chip key={k} on={filter === k} onClick={() => app.setSetting("tasks.filter", k)}>{l}</Chip>
+              ))}
+            </div>
+            <Fab icon={<Plus size={24} />} label="New task" onClick={newTask} />
+          </>
+        )}
         <div className="cal-toolbar">
           <button className="btn primary" onClick={() => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } })}><ListTodo size={15} /> New Task</button>
           <span className="tb-sep" />
@@ -436,13 +515,14 @@ export function TasksTab() {
           <div className="grow" />
           <div className="ab-search small"><Search size={13} /><input placeholder="Filter tasks" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         </div>
-        <div className="task-quick"><Plus size={15} /><input placeholder="Click here to add a new task" value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addQuick()} /></div>
+        <div className="task-quick"><Plus size={15} /><input placeholder={phone ? "Add a task" : "Click here to add a new task"} value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addQuick()} /></div>
         <div className="task-table">
           <div className="task-row head"><span className="tc-done">Done</span><span className="tc-prio">!</span><span className="tc-title">Title</span><span className="tc-date">Due</span><span className="tc-pct">%</span><span className="tc-cal">Calendar</span></div>
-          {list.length === 0 && <div className="empty-note">No tasks here.</div>}
-          {list.map((t) => (
-            <div key={t.id} className={"task-row" + (sel === t.id ? " selected" : "") + (t.data.completed ? " done" : "") + (!t.data.completed && t.data.due && t.data.due < now ? " overdue" : "")}
-              onClick={() => setSel(t.id)} onDoubleClick={() => app.openDialog("task", { task: t })}
+          {list.length === 0 && (phone ? <EmptyState title={filter === "completed" ? "Nothing done yet" : "All clear"} text={filter === "completed" ? undefined : "Add a task above, or tap New task."} /> : <div className="empty-note">No tasks here.</div>)}
+          {list.map((t, i) => (
+            <div key={t.id} className={"task-row" + (sel === t.id && !phone ? " selected" : "") + (t.data.completed ? " done" : "") + (!t.data.completed && t.data.due && t.data.due < now ? " overdue" : "") + (phone && i < 16 ? " row-in" : "")}
+              style={phone && i < 16 ? { animationDelay: `${i * 30}ms` } : undefined}
+              onClick={() => (phone ? app.openDialog("task", { task: t }) : setSel(t.id))} onDoubleClick={() => app.openDialog("task", { task: t })}
               onContextMenu={(e) => { e.preventDefault(); setSel(t.id); showMenu(e.clientX, e.clientY, [
                 { label: "Edit...", onClick: () => app.openDialog("task", { task: t }) },
                 { label: t.data.completed ? "Mark Not Completed" : "Mark Completed", onClick: () => toggleDone(t) },
@@ -451,7 +531,11 @@ export function TasksTab() {
                 { separator: true },
                 { label: "Delete", onClick: async () => { await api.deleteRecord(t.id); setSel(null); load(); } },
               ]); }}>
-              <span className="tc-done" onClick={(e) => { e.stopPropagation(); toggleDone(t); }}>{t.data.completed ? <CheckCircle2 size={16} className="ok-icon" /> : <Circle size={16} />}</span>
+              <motion.span className="tc-done" whileTap={{ scale: 0.7 }} onClick={(e) => { e.stopPropagation(); try { navigator.vibrate?.(8); } catch {} toggleDone(t); }}>
+                {t.data.completed
+                  ? <motion.span key="d" initial={{ scale: 0.3, rotate: -30 }} animate={{ scale: 1, rotate: 0 }} transition={SPRING} style={{ display: "inline-flex" }}><CheckCircle2 size={phone ? 24 : 16} className="ok-icon" /></motion.span>
+                  : <Circle size={phone ? 24 : 16} />}
+              </motion.span>
               <span className="tc-prio">{t.data.priority <= 3 ? "!" : t.data.priority >= 7 ? "↓" : ""}</span>
               <span className="tc-title ellipsis">{t.data.title}</span>
               <span className="tc-date">{t.data.due ? new Date(t.data.due).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span>
@@ -460,7 +544,7 @@ export function TasksTab() {
             </div>
           ))}
         </div>
-        {cur && (
+        {cur && !phone && (
           <div className="task-detail">
             <h3>{cur.data.title}</h3>
             <div className="task-meta">

@@ -284,12 +284,12 @@ function ApkUpdatePanel() {
     : u.phase === "none" ? "You have the latest version."
     : u.phase === "found" ? `Tamurt ${u.update?.version} is available.`
     : u.phase === "downloading" ? `Downloading Tamurt ${u.update?.version}... ${u.pct ?? 0}%`
-    : u.phase === "ready" ? `Tamurt ${u.update?.version} is downloaded; confirm the install.`
+    : u.phase === "ready" ? `Tamurt ${u.update?.version} is downloading in your browser. When it's done, tap the download to install it.`
     : u.phase === "error" ? u.error : "";
   return (
     <div className="update-panel">
       {u.phase === "found" || u.phase === "ready"
-        ? <button className="btn primary" onClick={installApkUpdate}>{u.phase === "ready" ? "Install" : "Update now"}</button>
+        ? <button className="btn primary" onClick={installApkUpdate}>{u.phase === "ready" ? "Download again" : "Get the update"}</button>
         : <button className="btn" disabled={busy} onClick={() => checkApkUpdate(false)}><RefreshCw size={14} className={busy ? "spin" : ""} /> Check for updates</button>}
       <span className="muted small">{note}</span>
     </div>

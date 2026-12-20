@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, SlidersHorizontal, RefreshCw,
+  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X,
 } from "lucide-react";
-import { usePhone } from "../../util";
-import { PhoneTopBar } from "../Phone";
+import { accountColor, initials, usePhone } from "../../util";
+import { Drawer, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
+import { AnimatePresence, motion } from "motion/react";
+import { Logo } from "../Logo";
 import { api, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { current, useMailActions } from "../../mailActions";
@@ -201,16 +203,27 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const phone = usePhone();
   const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
   const [searching, setSearching] = useState(false);
+  // long-press a row to pick several (Gmail's selection mode)
+  const [picking, setPicking] = useState(false);
   const setPhonePane = (p: "folders" | "list" | "message") => {
     if (p !== "list") window.history.pushState({ tamurtPane: p }, "");
     setPhonePaneState(p);
   };
+  const startPicking = (id: number) => {
+    if (!picking) window.history.pushState({ tamurtPane: "pick" }, "");
+    setPicking(true);
+    setSelected(new Set([id]));
+  };
   useEffect(() => {
     if (!phone) return;
-    const back = () => setPhonePaneState("list");
+    const back = () => { setPhonePaneState("list"); setPicking(false); };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, [phone]);
+  useEffect(() => { if (picking && selected.size === 0) { setPicking(false); window.history.back(); } }, [picking, selected.size]);
+  const phoneRef = useRef<HTMLDivElement>(null);
+  const barAway = useScrollingDown(phoneRef, ".msg-list", `${folderKey}|${phone}`);
+  const refreshNow = useCallback(() => app.getNewMail(null), [app]);
 
   useEffect(() => {
     if (!active) return;
@@ -476,7 +489,11 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       )}
       <MessageList
         rows={rows} selected={selected} focusId={focusId} folder={folder} sentLike={sentLike} mode={listMode}
-        onRowClick={(r, e) => { selectRow(r.m.id, e); if (phone && !e.ctrlKey && !e.shiftKey && !e.metaKey) setPhonePane("message"); }} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
+        onRowClick={(r, e) => {
+          if (phone && picking) { selectRow(r.m.id, { ctrlKey: true }); return; }
+          selectRow(r.m.id, e); if (phone && !e.ctrlKey && !e.shiftKey && !e.metaKey) setPhonePane("message");
+        }} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
+        phone={phone ? { title, picking, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
         listKey={`${folderKey}|${activeCat}`}
@@ -578,52 +595,77 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   if (phone) {
     const back = () => window.history.back();
-    if (phonePane === "message" && single) {
-      return (
-        <div className="mail-tab phone m3-enter" key={"m" + single.id}>
-          <PhoneTopBar
-            title=""
-            onBack={back}
-            actions={<>
-              <button className="m3-icon" title="Archive" onClick={() => { actions.archive([single]); back(); }}><Archive size={21} /></button>
-              <button className="m3-icon" title="Delete" onClick={() => { actions.del([single]); back(); }}><Trash2 size={21} /></button>
-              <button className="m3-icon" title={single.read ? "Mark as unread" : "Mark as read"} onClick={() => actions.read([single])}><Mail size={21} /></button>
-              <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
-                { label: "Reply", onClick: () => actions.reply(single.id) },
-                { label: "Reply all", onClick: () => actions.reply(single.id, "all") },
-                { label: "Forward", onClick: () => actions.forward(single.id) },
-                { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
-              ])}><MoreHorizontal size={21} /></button>
-            </>}
-          />
-          <div className="phone-body"><MessageView id={single.id} /></div>
-        </div>
-      );
-    }
+    const picked = actHeaders();
+    const anyUnread = picked.some((m) => !m.read);
+    const me = folder ? app.accountOf(folder.accountId) : app.accounts.find((a) => a.kind !== "local");
     return (
-      <div className="mail-tab phone">
-        {searching ? (
-          <header className="m3-topbar m3-search">
-            <button className="m3-icon" title="Close search" onClick={() => { setSearching(false); setQf((q) => ({ ...q, text: "" })); }}><ArrowLeft size={22} /></button>
-            <input autoFocus placeholder={`Search in ${title}`} value={qf.text} onChange={(e) => setQf((q) => ({ ...q, text: e.target.value }))} />
-          </header>
-        ) : (
-          <PhoneTopBar
-            title={title}
-            lead={<button className="m3-icon" title="Folders" onClick={() => setPhonePane("folders")}><MenuIcon size={22} /></button>}
-            actions={<>
-              <button className="m3-icon" title="Search" onClick={() => setSearching(true)}><Search size={21} /></button>
-              <button className="m3-icon" title="Get new messages" onClick={() => app.getNewMail(null)} disabled={app.checking}><RefreshCw size={20} className={app.checking ? "spin" : ""} /></button>
-            </>}
-          />
-        )}
-        <div className="phone-body">{list}</div>
-        <button className="m3-fab" title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)}><Pencil size={20} /><span>Compose</span></button>
-        <div className={"m3-scrim" + (phonePane === "folders" ? " on" : "")} onClick={back} />
-        <aside className={"m3-drawer" + (phonePane === "folders" ? " on" : "")} aria-hidden={phonePane !== "folders"}>
-          <div className="m3-drawer-head">Tamurt</div>
+      <div className="mail-tab phone" ref={phoneRef}>
+        <motion.div className="m3-headwrap" animate={{ marginTop: barAway && !searching && !picking ? -76 : 0, opacity: barAway && !searching && !picking ? 0 : 1 }} transition={SPRING}>
+          <AnimatePresence mode="popLayout" initial={false}>
+            {picking ? (
+              <motion.header key="pick" className="m3-topbar m3-pickbar" initial={{ y: -24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -24, opacity: 0 }} transition={SPRING}>
+                <button className="m3-icon" title="Stop selecting" onClick={() => setSelected(new Set())}><X size={22} /></button>
+                <motion.h1 key={picked.length} className="m3-title" initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={SPRING}>{picked.length}</motion.h1>
+                <span className="grow" />
+                <button className="m3-icon" title="Archive" onClick={() => { actions.archive(picked); setSelected(new Set()); }}><Archive size={21} /></button>
+                <button className="m3-icon" title="Delete" onClick={() => { actions.del(picked); setSelected(new Set()); }}><Trash2 size={21} /></button>
+                <button className="m3-icon" title={anyUnread ? "Mark as read" : "Mark as unread"} onClick={() => { actions.read(picked); setSelected(new Set()); }}>{anyUnread ? <MailOpen size={21} /> : <Mail size={21} />}</button>
+                <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
+                  { label: "Select all", onClick: () => setSelected(new Set(rows.map((r) => r.m.id))) },
+                  { label: "Star", onClick: () => { actions.star(picked); setSelected(new Set()); } },
+                  { label: "Move to junk", onClick: () => { actions.junk(picked, true); setSelected(new Set()); } },
+                ])}><MoreVertical size={21} /></button>
+              </motion.header>
+            ) : (
+              <motion.div key="search" className={"m3-pill-search" + (searching ? " typing" : "")} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={SPRING}
+                onClick={() => { if (!searching) setSearching(true); }}>
+                {searching
+                  ? <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); setSearching(false); setQf((q) => ({ ...q, text: "" })); }}><ArrowLeft size={22} /></button>
+                  : <button className="m3-icon" title="Folders" onClick={(e) => { e.stopPropagation(); setPhonePane("folders"); }}><MenuIcon size={22} /></button>}
+                {searching
+                  ? <input autoFocus placeholder={`Search in ${title}`} value={qf.text} onChange={(e) => setQf((q) => ({ ...q, text: e.target.value }))} />
+                  : <span className="m3-pill-text">Search in mail</span>}
+                {searching
+                  ? qf.text && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQf((q) => ({ ...q, text: "" })); }}><X size={20} /></button>
+                  : <span className="m3-me" title={me?.email || "Tamurt"} style={{ background: me ? accountColor(me.sortOrder, me.id) : "var(--accent)" }}>{initials(me?.fullName || me?.email || "T")}</span>}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+        <div className="phone-body">
+          <PullToRefresh busy={app.checking} onRefresh={refreshNow}>{list}</PullToRefresh>
+        </div>
+        {!picking && <Fab icon={<Pencil size={22} />} label="Compose" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
+        <Drawer open={phonePane === "folders"} onClose={back}>
+          <div className="m3-drawer-head"><Logo size={30} /><span>Tamurt</span></div>
           <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
-        </aside>
+        </Drawer>
+        <Sheet show={phonePane === "message" && !!single} id={single?.id ?? 0}>
+          {single && (
+            <>
+              <PhoneTopBar
+                title=""
+                onBack={back}
+                actions={<>
+                  <button className="m3-icon" title="Archive" onClick={() => { actions.archive([single]); back(); }}><Archive size={21} /></button>
+                  <button className="m3-icon" title="Delete" onClick={() => { actions.del([single]); back(); }}><Trash2 size={21} /></button>
+                  <button className="m3-icon" title={single.read ? "Mark as unread" : "Mark as read"} onClick={() => { actions.read([single]); if (single.read) back(); }}><Mail size={21} /></button>
+                  <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
+                    { label: single.starred ? "Remove star" : "Star", onClick: () => actions.star([single]) },
+                    { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
+                    { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },
+                  ])}><MoreVertical size={21} /></button>
+                </>}
+              />
+              <div className="phone-body m3-reader"><MessageView id={single.id} /></div>
+              <motion.div className="m3-replybar" initial={{ y: 80, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...SPRING, delay: 0.12 }}>
+                <button className="m3-reply" onClick={() => actions.reply(single.id)}><Reply size={18} /> Reply</button>
+                <button className="m3-reply" onClick={() => actions.reply(single.id, "all")}><ReplyAll size={18} /> Reply all</button>
+                <button className="m3-reply" onClick={() => actions.forward(single.id)}><Forward size={18} /> Forward</button>
+              </motion.div>
+            </>
+          )}
+        </Sheet>
       </div>
     );
   }

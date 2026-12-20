@@ -22,7 +22,8 @@ import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
-import { PhoneTopBar } from "./components/Phone";
+import { PhoneTopBar, SPRING, useRipple } from "./components/Phone";
+import { AnimatePresence, motion } from "motion/react";
 import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
 
@@ -159,6 +160,17 @@ export default function App() {
   const actions = useMailActions();
   const openSpace = useSpaces();
   const phone = usePhone();
+  const phoneRoot = useRef<HTMLDivElement>(null);
+  const phoneContent = useRef<HTMLDivElement>(null);
+  useRipple(phoneRoot, phone);
+  // switching screens: the new one rises and fades in
+  const lastActive = useRef(app.active);
+  useEffect(() => {
+    if (!phone || lastActive.current === app.active) return;
+    lastActive.current = app.active;
+    const el = phoneContent.current?.querySelector(`[data-tab="${CSS.escape(app.active)}"]`) as HTMLElement | null;
+    el?.animate([{ opacity: 0, transform: "translateY(18px) scale(.99)" }, { opacity: 1, transform: "none" }], { duration: 360, easing: "cubic-bezier(.2,0,0,1)" });
+  }, [app.active, phone]);
   setAccountColors(app.accounts, app.setting<Record<string, string>>("accounts.colors"));
   const searchRef = useRef<HTMLInputElement>(null);
   const [altMenu, setAltMenu] = useState(false);
@@ -503,19 +515,18 @@ export default function App() {
 
   if (phone) {
     // Android and narrow windows: one screen at a time, Android's bottom navigation bar
-    const PHONE_BAR: Record<string, string> = { addressbook: "Contacts", calendar: "Calendar", tasks: "Tasks", accountSettings: "Email accounts" };
     const tabs: [string, string, React.ReactNode][] = [
       ["mail", "Mail", <Mail size={22} />], ["addressbook", "Contacts", <BookUser size={22} />], ["calendar", "Calendar", <CalendarDays size={22} />],
       ["tasks", "Tasks", <ListTodo size={22} />], ["settings", "Settings", <Gear size={22} />],
     ];
     const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "snoozed" || space === "files" || space === "subscriptions")) || (k === "settings" && space === "accountSettings");
     return (
-      <div className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }}>
-        <div className="m3-content">
+      <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }}>
+        <div className="m3-content" ref={phoneContent}>
           {app.tabs.map((t) => (
-            <div key={t.id} className={"tab-panel" + (t.id === app.active ? " m3-fade" : "")} style={{ display: t.id === app.active ? "flex" : "none" }}>
-              {PHONE_BAR[t.kind] && (
-                <PhoneTopBar title={PHONE_BAR[t.kind]} onBack={t.kind === "accountSettings" ? () => { app.closeTab(t.id); openSpace("settings"); } : undefined} />
+            <div key={t.id} data-tab={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
+              {t.kind === "accountSettings" && (
+                <PhoneTopBar title="Email accounts" onBack={() => { app.closeTab(t.id); openSpace("settings"); }} />
               )}
               <TabContent tab={t} active={t.id === app.active} />
             </div>
@@ -523,10 +534,17 @@ export default function App() {
         </div>
         <nav className="m3-navbar">
           {tabs.map(([k, l, ic]) => (
-            <button key={k} className={"m3-nav-item" + (isOn(k) ? " on" : "")} onClick={() => openSpace(k)}>
+            <button key={k} className={"m3-nav-item" + (isOn(k) ? " on" : "")} onClick={() => { if (!isOn(k)) { try { navigator.vibrate?.(6); } catch {} } openSpace(k); }}>
               <span className="m3-nav-pill">
-                {ic}
-                {k === "mail" && inboxUnread > 0 && <span className="m3-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
+                {isOn(k) && <motion.span layoutId="m3-nav-ind" className="m3-nav-ind" transition={SPRING} />}
+                <motion.span className="m3-nav-ic" animate={isOn(k) ? { scale: [0.82, 1.08, 1], y: [2, -1, 0] } : { scale: 1, y: 0 }} transition={{ duration: 0.36, ease: [0.2, 0, 0, 1] }}>{ic}</motion.span>
+                <AnimatePresence>
+                  {k === "mail" && inboxUnread > 0 && (
+                    <motion.span key={inboxUnread} className="m3-badge" initial={{ scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.3, opacity: 0 }} transition={SPRING}>
+                      {inboxUnread > 99 ? "99+" : inboxUnread}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
               </span>
               <span className="m3-nav-label">{l}</span>
             </button>

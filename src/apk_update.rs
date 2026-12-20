@@ -4,8 +4,7 @@
 //! when it is signed with the same key as the installed app.
 
 use serde::Serialize;
-use std::io::Read;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::AppHandle;
 
 type R<T> = Result<T, String>;
 
@@ -75,47 +74,17 @@ pub async fn apk_update_check(app: AppHandle) -> R<Option<ApkUpdate>> {
 /// then opens Android's installer for it.
 #[tauri::command]
 pub async fn apk_update_install(app: AppHandle, url: String) -> R<()> {
+    // The browser downloads the APK and Android installs it from there. Tamurt itself
+    // doesn't ask for the "install other apps" permission: Play Protect treats unknown
+    // apps that hold it as risky and blocks them.
     if !url.starts_with("https://github.com/MrBlizo/Tamurt/releases/download/") || !url.ends_with(".apk") {
         return Err("That isn't a Tamurt download.".into());
     }
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
-    tauri::async_runtime::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let file = dir.join("Tamurt-update.apk");
-        let resp = crate::net::agent()?.get(&url).set("User-Agent", "Tamurt").call().map_err(|e| format!("The download failed: {e}"))?;
-        let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let mut reader = resp.into_reader();
-        let mut out = std::fs::File::create(&file).map_err(|e| e.to_string())?;
-        let (mut got, mut buf, mut last) = (0u64, vec![0u8; 64 * 1024], 0u64);
-        loop {
-            let n = reader.read(&mut buf).map_err(|e| format!("The download stopped: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            std::io::Write::write_all(&mut out, &buf[..n]).map_err(|e| e.to_string())?;
-            got += n as u64;
-            if total > 0 {
-                let pct = got * 100 / total;
-                if pct != last {
-                    last = pct;
-                    let _ = app.emit("apk-update-progress", pct);
-                }
-            }
-        }
-        drop(out);
-        if total > 0 && got != total {
-            return Err("The download was cut short. Try again.".into());
-        }
-        #[cfg(target_os = "android")]
-        return crate::android::install_apk(&file.to_string_lossy());
-        #[cfg(not(target_os = "android"))]
-        {
-            let _ = file;
-            Err("Only the Android app installs APK updates.".into())
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let _ = &app;
+    #[cfg(target_os = "android")]
+    return crate::android::open_url(&url);
+    #[cfg(not(target_os = "android"))]
+    Err("Only the Android app installs APK updates.".into())
 }
 
 #[cfg(test)]

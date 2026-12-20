@@ -1,12 +1,14 @@
 import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock, AlarmClock,
+  Check, ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock, AlarmClock,
 } from "lucide-react";
 import { Folder, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { fmtDate, fmtSize, initials, avatarColor, nameOf, accountColor } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { whenText } from "../Productivity";
+import { Chip, EmptyState, SPRING, SwipeRow } from "../Phone";
+import { motion } from "motion/react";
 
 export interface QuickFilter {
   open: boolean; sticky: boolean; unread: boolean; starred: boolean; contact: boolean; attachment: boolean; tags: string[];
@@ -211,6 +213,8 @@ export function MessageList(props: {
   /** changes when another folder or tab is shown: the list starts again at the top */
   listKey: string;
   categories: { key: string; label: string; count: number; unread: number }[]; category: string; onCategory: (c: string) => void;
+  /** on a phone: the folder's name, selection mode, and the swipe actions */
+  phone?: { title: string; picking: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
 }) {
   const app = useApp();
   const columns = app.setting<string[]>("view.columns");
@@ -259,6 +263,10 @@ export function MessageList(props: {
     if (el) el.scrollTop = 0;
     setWin((w) => ({ ...w, top: 0 }));
   }, [props.listKey]);
+  // rows drawn just after the list changes come in one after another
+  const enterUntil = useRef(0);
+  const lastKey = useRef("");
+  if (lastKey.current !== props.listKey) { lastKey.current = props.listKey; enterUntil.current = Date.now() + 650; }
 
   const sortBy = (k?: string) => {
     if (!k) return;
@@ -403,6 +411,14 @@ export function MessageList(props: {
     const lead = shown[0]?.kind === "r" ? [...items.slice(0, first)].reverse().find((it) => it.kind === "g") : undefined;
     return (
       <div className="ol-list">
+        {props.phone ? (
+          <div className="ol-head m3-listhead">
+            <motion.span key={props.phone.title} className="m3-folder-label" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={SPRING}>{props.phone.title}</motion.span>
+            <span className="ol-spacer" />
+            <Chip on={filter === "unread"} icon={<Mail size={15} />} onClick={() => app.setSetting("view.threadsFilter", filter === "unread" ? "all" : "unread")}>Unread</Chip>
+            <button className="m3-chip" title="Sort" onClick={(e) => menuAt(e.currentTarget, sortMenu())}>{sortDir === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />} {sortLabel}</button>
+          </div>
+        ) : (
         <div className="ol-head">
           {selectAllBox}
           {catTabs ? <span className="ol-spacer" /> : (
@@ -421,9 +437,12 @@ export function MessageList(props: {
             {sortDir === "asc" ? <ArrowUp size={14} /> : <ArrowDown size={14} />} By {sortLabel}
           </button>
         </div>
+        )}
         {catTabs}
         <div className="msg-list cards" ref={bodyRef} tabIndex={0} role="listbox" aria-label="Messages" aria-multiselectable>
-          {props.rows.length === 0 && <div className="empty-list">{props.emptyText}</div>}
+          {props.rows.length === 0 && (props.phone
+            ? <EmptyState title={props.emptyText.startsWith("No messages match") ? "No matches" : `Nothing in ${props.phone.title}`} text={props.emptyText.startsWith("No messages match") ? "Try other words or clear the filter." : "Pull down to check for new mail."} />
+            : <div className="empty-list">{props.emptyText}</div>)}
           <div style={{ height: padTop }} />
           {lead && lead.kind === "g" && <div className="ol-group floating" style={{ marginBottom: -sizes.group }}>{lead.label}</div>}
           {shown.map((it) => {
@@ -433,14 +452,19 @@ export function MessageList(props: {
             const who = props.sentLike ? m.to.split(",").map((s) => nameOf(s)).join(", ") : (r.root && r.collapsed && r.people) || m.fromName || m.fromAddr;
             const unread = !m.read || (r.root && r.collapsed && r.unreadInThread > 0);
             const sel = props.selected.has(m.id);
-            return (
-              <React.Fragment key={m.id}>
-                <div data-id={m.id} draggable onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
-                  className={"card-row" + (sel ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "")}
-                  style={{ paddingLeft: 14 + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}) }}
+            const ph = props.phone;
+            const picked = !!ph && ph.picking && sel;
+            const entering = Date.now() < enterUntil.current;
+            const idx = shown.indexOf(it);
+            const rowEl = (
+                <div data-id={m.id} draggable={!ph} onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
+                  className={"card-row" + (sel && (!ph || ph.picking) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
+                  style={{ paddingLeft: 14 + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
                   onClick={(e) => props.onRowClick(r, e)} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
                   <div className="ol-pick">
-                    <div className="avatar" style={{ background: avatarColor((r.root && r.collapsed && r.lead) || who) }}>{initials((r.root && r.collapsed && r.lead) || who)}</div>
+                    {picked
+                      ? <motion.div className="avatar picked-check" initial={{ rotateY: 90 }} animate={{ rotateY: 0 }} transition={SPRING}><Check size={20} /></motion.div>
+                      : <div className="avatar" style={{ background: avatarColor((r.root && r.collapsed && r.lead) || who) }}>{initials((r.root && r.collapsed && r.lead) || who)}</div>}
                     {rowBox(r)}
                   </div>
                   <div className="card-main">
@@ -473,6 +497,10 @@ export function MessageList(props: {
                     </div>
                   </div>
                 </div>
+            );
+            return (
+              <React.Fragment key={m.id}>
+                {ph ? <SwipeRow disabled={ph.picking} onArchive={() => ph.onArchive(m)} onDelete={() => props.onDelete(m)} onLongPress={() => ph.onLongPress(m.id)}>{rowEl}</SwipeRow> : rowEl}
               </React.Fragment>
             );
           })}

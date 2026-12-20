@@ -39,7 +39,7 @@ perms = [
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
-    "android.permission.REQUEST_INSTALL_PACKAGES",
+    "android.permission.VIBRATE",
 ]
 lines = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in m)
 if lines:

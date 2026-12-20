@@ -48,7 +48,7 @@ object Notifier {
       ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) return
     val n = NotificationCompat.Builder(c, MAIL)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_tamurt)
       .setContentTitle(title)
       .setContentText(body.lineSequence().firstOrNull() ?: "")
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -74,15 +74,6 @@ object Notifier {
   }
 
   /** Hands a downloaded Tamurt update to Android's installer, which asks to confirm. */
-  @JvmStatic
-  fun installApk(path: String) {
-    val c = app ?: return
-    val uri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".fileprovider", java.io.File(path))
-    val i = Intent(Intent.ACTION_VIEW)
-      .setDataAndType(uri, "application/vnd.android.package-archive")
-      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    c.startActivity(i)
-  }
 
   fun backgroundOn(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true)
 
@@ -103,7 +94,7 @@ object Notifier {
 
   fun checkingNotification(c: Context) =
     NotificationCompat.Builder(c, CHECKING)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_tamurt)
       .setContentTitle("Tamurt is checking for new mail")
       .setContentText("You can turn this off in Tamurt's settings.")
       .setPriority(NotificationCompat.PRIORITY_MIN)

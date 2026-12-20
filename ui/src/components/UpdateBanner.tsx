@@ -1,6 +1,6 @@
+import React from "react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { Download, X } from "lucide-react";
 import { useApp } from "../store";
 import { hideBanner, installAndRestart, useBannerHidden, useUpdate } from "../updater";
@@ -53,19 +53,15 @@ export async function checkApkUpdate(download: boolean) {
   }
 }
 
-/** Downloads the APK and opens Android's installer (the person confirms there). */
+/** Opens the new APK in the browser, which downloads it; tapping the download installs it. */
 export async function installApkUpdate() {
   const u = apk.update;
   if (!u) return;
-  const off = await listen<number>("apk-update-progress", (e) => setApk({ ...apk, phase: "downloading", pct: e.payload }));
   try {
-    setApk({ phase: "downloading", update: u, pct: 0 });
     await invoke("apk_update_install", { url: u.url });
     setApk({ phase: "ready", update: u });
   } catch (e) {
     setApk({ phase: "error", update: u, error: String(e) });
-  } finally {
-    off();
   }
 }
 
@@ -76,21 +72,18 @@ export function ApkUpdateBanner() {
   const auto = app.setting<boolean>("app.autoUpdate") !== false;
   useEffect(() => {
     if (!auto) return;
-    const t = setTimeout(() => checkApkUpdate(true), 8000);
-    const i = setInterval(() => checkApkUpdate(true), 12 * 3600_000);
+    const t = setTimeout(() => checkApkUpdate(false), 8000);
+    const i = setInterval(() => checkApkUpdate(false), 12 * 3600_000);
     return () => { clearTimeout(t); clearInterval(i); };
   }, [auto]);
-  if (!s.update || !["found", "downloading", "ready"].includes(s.phase)) return null;
+  const [hidden, setHidden] = React.useState("");
+  if (!s.update || s.phase !== "found" || hidden === s.update.version) return null;
   return (
     <div className="update-banner android" role="status">
       <Download size={18} />
-      <span>
-        {s.phase === "downloading" ? `Downloading Tamurt ${s.update.version}… ${s.pct ?? 0}%`
-          : s.phase === "ready" ? `Tamurt ${s.update.version} is downloaded.`
-          : `Tamurt ${s.update.version} is available.`}
-      </span>
-      {s.phase === "found" && <button className="btn primary small" onClick={installApkUpdate}>Update</button>}
-      {s.phase === "ready" && <button className="btn primary small" onClick={installApkUpdate}>Install</button>}
+      <span>Tamurt {s.update.version} is out</span>
+      <button className="btn small" onClick={() => setHidden(s.update!.version)}>Later</button>
+      <button className="btn primary small" onClick={installApkUpdate}>Get it</button>
     </div>
   );
 }

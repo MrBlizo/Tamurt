@@ -44,7 +44,8 @@
   msgs.push({ ...msgs[0], id: N + 10, folderId: 10, subject: "Thanks {{first name}}", messageId: "<t@x>", threadId: N + 10, category: "" });
   // my reply to message 3, kept in Sent: Inbox conversations show it like Gmail
   msgs.push({ ...msgs[2], id: N + 20, folderId: 3, fromName: "Test", fromAddr: "test@gmail.com", to: msgs[2].fromAddr, subject: "Re: Message number 3", messageId: "<r3@me>", inReplyTo: "<m2@x>", threadId: 3, date: now - 60 * 60 * 1000, read: true });
-  const settings = { "app.onboarded": true, "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
+  const themeParam = new URLSearchParams(location.search).get("theme");
+  const settings = { ...(themeParam ? { "app.theme": themeParam } : {}), "app.onboarded": !new URLSearchParams(location.search).get("welcome"), "view.outlookList": true, "view.listMode": "cards", "view.layout": "vertical", "app.autoUpdate": false };
   if (new URLSearchParams(location.search).get("lock")) settings["lock.enabled"] = true;
   if (new URLSearchParams(location.search).get("hello")) settings["lock.hello"] = true;
   let lastSent = null;
