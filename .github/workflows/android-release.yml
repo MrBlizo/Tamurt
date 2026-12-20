@@ -1,0 +1,86 @@
+# Tamurt for Android, release build: signed with Tamurt's own key (GitHub secrets
+# ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD, alias "tamurt") and attached
+# to the GitHub release of the same version. Every update must use the same key.
+name: Android release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "build-tools;35.0.0" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          # OpenSSL's build asks for target-named tools; newer NDKs only have llvm-* ones
+          BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ln -sf "$BIN/llvm-ranlib" "$BIN/aarch64-linux-android-ranlib"
+          ln -sf "$BIN/llvm-ar" "$BIN/aarch64-linux-android-ar"
+          echo "$BIN" >> "$GITHUB_PATH"
+          echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$BIN/llvm-ar" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: android-release
+
+      - run: npm ci
+
+      - name: Set up the Android project
+        run: |
+          npx tauri android init --ci
+          python3 android/apply.py
+
+      - name: Build the APK
+        env:
+          TAMURT_GOOGLE_CLIENT_ID: ${{ secrets.TAMURT_GOOGLE_CLIENT_ID }}
+          TAMURT_GOOGLE_CLIENT_SECRET: ${{ secrets.TAMURT_GOOGLE_CLIENT_SECRET }}
+          TAMURT_MS_CLIENT_ID: ${{ secrets.TAMURT_MS_CLIENT_ID }}
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Sign the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "The signing key is missing: set ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD." >&2; exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tamurt.jks"
+          UNSIGNED=$(find gen/android -name "*release-unsigned.apk" | head -1)
+          [ -n "$UNSIGNED" ] || { echo "No release APK was built." >&2; exit 1; }
+          VERSION=$(node -p "require('./package.json').version")
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          mkdir -p out
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/tamurt.jks" --ks-key-alias tamurt \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out "out/Tamurt-$VERSION-android.apk" "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" verify --print-certs "out/Tamurt-$VERSION-android.apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          rm -f "$RUNNER_TEMP/tamurt.jks"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Attach it to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" out/*.apk --clobber
