@@ -33,6 +33,16 @@ for src in OVERLAY.rglob("*"):
         shutil.copyfile(src, dst)
         print(f"copied {dst.relative_to(ROOT)}")
 
+# The launcher icon is the Tamurt logo as it is, with nothing behind it. An adaptive
+# icon always sits on a layer (white by default; launchers like HyperOS paint a
+# transparent one black), so the template's adaptive icon is taken out and Android
+# uses the plain PNGs from mipmap-*/ic_launcher.png.
+RES = GEN / "app" / "src" / "main" / "res"
+shutil.rmtree(RES / "mipmap-anydpi-v26", ignore_errors=True)
+for f in RES.glob("mipmap-*/ic_launcher_foreground.png"):
+    f.unlink()
+print("removed the adaptive launcher icon")
+
 manifest = GEN / "app" / "src" / "main" / "AndroidManifest.xml"
 m = manifest.read_text()
 perms = [

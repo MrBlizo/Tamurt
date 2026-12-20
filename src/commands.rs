@@ -1159,18 +1159,19 @@ pub fn mark_unsubscribed(state: State<AppState>, sender: String) -> R<()> {
 }
 
 #[tauri::command]
-pub fn list_subscriptions(state: State<AppState>) -> R<Vec<crate::unsub::Subscription>> {
-    crate::unsub::list(&*conn!(state))
+pub fn list_subscriptions(state: State<AppState>, account_id: Option<i64>) -> R<Vec<crate::unsub::Subscription>> {
+    crate::unsub::list(&*conn!(state), account_id)
 }
 
 #[tauri::command]
-pub fn messages_from(state: State<AppState>, sender: String) -> R<Vec<db::MsgHeader>> {
+pub fn messages_from(state: State<AppState>, sender: String, account_id: Option<i64>) -> R<Vec<db::MsgHeader>> {
     let c = conn!(state);
     let ids = crate::unsub::ids_from(&c, &sender)?;
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    db::headers_where(&c, &format!("id IN ({})", id_list(&ids)), &[])
+    let hs = db::headers_where(&c, &format!("id IN ({})", id_list(&ids)), &[])?;
+    Ok(hs.into_iter().filter(|h| account_id.map_or(true, |a| h.account_id == a)).collect())
 }
 
 #[derive(serde::Serialize)]

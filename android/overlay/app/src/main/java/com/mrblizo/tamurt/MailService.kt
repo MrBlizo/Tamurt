@@ -15,6 +15,11 @@ import androidx.core.app.ServiceCompat
 class MailService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
+  override fun onCreate() {
+    super.onCreate()
+    Notifier.init(this)
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
     ServiceCompat.startForeground(this, 1, Notifier.checkingNotification(this), type)

@@ -319,3 +319,18 @@
 .phone-ui .wv-allday { min-height: 28px; }
 .phone-ui .m3-reader .msg-frame { border-radius: 12px; }
 .phone-ui .welcome-card > .welcome-step { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+
+/* account setup on a phone: the side action gets its own line; server settings stack */
+.phone-ui .dialog-footer { flex-wrap: wrap; }
+.phone-ui .dialog-footer .grow { display: none; }
+.phone-ui .dialog-footer .wiz-alt { flex: 1 0 100%; order: 9; background: none !important; border: 0 !important; color: var(--accent); height: 40px; }
+.phone-ui .wizard-head { gap: 14px; }
+.phone-ui .wizard-head h2 { font-size: 20px; }
+.phone-ui .manual-table, .phone-ui .manual-table tbody, .phone-ui .manual-table tr, .phone-ui .manual-table td, .phone-ui .manual-table th { display: block; width: 100%; }
+.phone-ui .manual-table thead { display: none; }
+.phone-ui .manual-table tr { background: var(--m3-container); border-radius: 16px; padding: 4px 16px 12px; margin-bottom: 14px; }
+.phone-ui .manual-table th { font-size: 15px; font-weight: 600; color: var(--accent); padding: 10px 0 2px; text-align: left; }
+.phone-ui .manual-table td { padding: 6px 0; }
+.phone-ui .manual-table td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.phone-ui .manual-table td input, .phone-ui .manual-table td select { width: 100%; }
+.phone-ui .manual-table .port { width: 100% !important; }

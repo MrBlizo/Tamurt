@@ -11,7 +11,7 @@ import { useApp } from "../store";
 import { useMailActions } from "../mailActions";
 import { MenuItem } from "./Menu";
 import { Dialog, Field, Toggle } from "./Dialog";
-import { fmtDate, fmtSize } from "../util";
+import { accountColor, fmtDate, fmtSize } from "../util";
 
 // ------------------------------------------------------------------ times
 
@@ -144,6 +144,30 @@ export function useUnsubscribe() {
   };
 }
 
+/** "All accounts" or one email account; remembered between visits. */
+function useToolAccount(): [number | null, (id: number | null) => void] {
+  const app = useApp();
+  const v = app.setting<number | null>("tools.account") ?? null;
+  const ok = v === null || app.accounts.some((a) => a.id === v);
+  return [ok ? v : null, (id) => app.setSetting("tools.account", id)];
+}
+
+function AccountPicker({ value, onChange }: { value: number | null; onChange: (id: number | null) => void }) {
+  const app = useApp();
+  const mail = app.accounts.filter((a) => a.kind !== "local");
+  if (mail.length < 2) return null;
+  return (
+    <div className="account-picker" role="tablist" aria-label="Email account">
+      <button role="tab" aria-selected={value === null} className={"acc-chip" + (value === null ? " on" : "")} onClick={() => onChange(null)}>All accounts</button>
+      {mail.map((a) => (
+        <button key={a.id} role="tab" aria-selected={value === a.id} className={"acc-chip" + (value === a.id ? " on" : "")} onClick={() => onChange(a.id)} title={a.email || a.name}>
+          <i style={{ background: accountColor(a.sortOrder, a.id) }} />{a.email || a.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function SubscriptionsTab() {
   const app = useApp();
   const actions = useMailActions();
@@ -151,14 +175,15 @@ export function SubscriptionsTab() {
   const [list, setList] = useState<Subscription[] | null>(null);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"count" | "last" | "name">("count");
-  useEffect(() => { api.subscriptions().then(setList).catch(() => setList([])); }, [app.dataVersion]);
+  const [account, setAccount] = useToolAccount();
+  useEffect(() => { setList(null); api.subscriptions(account).then(setList).catch(() => setList([])); }, [app.dataVersion, account]);
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     const l = (list || []).filter((s) => !t || `${s.name} ${s.sender}`.toLowerCase().includes(t));
     return [...l].sort((a, b) => sort === "count" ? b.count - a.count : sort === "last" ? b.last - a.last : a.name.localeCompare(b.name));
   }, [list, q, sort]);
   const clean = async (s: Subscription) => {
-    const hs = await api.messagesFrom(s.sender);
+    const hs = await api.messagesFrom(s.sender, account);
     app.openDialog("confirm", {
       title: `Delete ${hs.length} emails?`, okLabel: "Move to Trash",
       text: `Move all ${hs.length} emails from ${s.name || s.sender} to the Trash? You can still get them back from the Trash.`,
@@ -168,6 +193,7 @@ export function SubscriptionsTab() {
   return (
     <div className="tool-page">
       <div className="tool-head"><MailMinus size={20} /><h2>Subscriptions</h2><span className="muted">Newsletters and mailing lists that send you email, and a way out of each.</span></div>
+      <AccountPicker value={account} onChange={setAccount} />
       <div className="tool-bar">
         <div className="tool-search"><Search size={14} /><input placeholder="Find a sender" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <select value={sort} onChange={(e) => setSort(e.target.value as any)} aria-label="Sort">
@@ -207,15 +233,17 @@ export function FilesTab() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | "images" | "docs" | "other">("all");
   const [list, setList] = useState<FileRow[] | null>(null);
+  const [account, setAccount] = useToolAccount();
   useEffect(() => {
     const t = setTimeout(() => api.attachmentsList(q, 2000).then(setList).catch(() => setList([])), 150);
     return () => clearTimeout(t);
   }, [q, app.dataVersion]);
   const docRe = /(pdf|word|document|sheet|excel|presentation|powerpoint|text|rtf|opendocument)/;
-  const shown = (list || []).filter((f) => kind === "all" || (kind === "images" ? isImage(f.mime) : kind === "docs" ? docRe.test(f.mime) || /\.(pdf|docx?|xlsx?|pptx?|txt|odt|ods|csv)$/i.test(f.filename) : !isImage(f.mime) && !docRe.test(f.mime)));
+  const shown = (list || []).filter((f) => account === null || f.accountId === account).filter((f) => kind === "all" || (kind === "images" ? isImage(f.mime) : kind === "docs" ? docRe.test(f.mime) || /\.(pdf|docx?|xlsx?|pptx?|txt|odt|ods|csv)$/i.test(f.filename) : !isImage(f.mime) && !docRe.test(f.mime)));
   return (
     <div className="tool-page">
       <div className="tool-head"><Paperclip size={20} /><h2>Files</h2><span className="muted">Every attachment in your email, newest first.</span></div>
+      <AccountPicker value={account} onChange={setAccount} />
       <div className="tool-bar">
         <div className="tool-search"><Search size={14} /><input placeholder="File name, sender or subject" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <div className="seg" role="tablist">

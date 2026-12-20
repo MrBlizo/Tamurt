@@ -127,26 +127,26 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
   const serverRow = (label: string, cfg: ServerCfg, set: (c: ServerCfg) => void, outgoingRow = false) => (
     <tr>
       <th>{label}</th>
-      <td>
+      <td data-label="Protocol">
         {outgoingRow ? <span className="proto">SMTP</span> : (
           <select value={cfg.protocol} onChange={(e) => set({ ...cfg, protocol: e.target.value, port: defaultPort(e.target.value, cfg.security) })}>
             <option value="imap">IMAP</option><option value="pop3">POP3</option>
           </select>
         )}
       </td>
-      <td><input value={cfg.host} onChange={(e) => set({ ...cfg, host: e.target.value })} placeholder={outgoingRow ? "smtp.example.com" : "imap.example.com"} /></td>
-      <td><input className="port" type="number" value={cfg.port} onChange={(e) => set({ ...cfg, port: Number(e.target.value) })} /></td>
-      <td>
+      <td data-label="Server"><input value={cfg.host} onChange={(e) => set({ ...cfg, host: e.target.value })} placeholder={outgoingRow ? "smtp.example.com" : "imap.example.com"} /></td>
+      <td data-label="Port"><input className="port" type="number" value={cfg.port} onChange={(e) => set({ ...cfg, port: Number(e.target.value) })} /></td>
+      <td data-label="Security">
         <select value={cfg.security} onChange={(e) => set({ ...cfg, security: e.target.value, port: defaultPort(outgoingRow ? "smtp" : cfg.protocol, e.target.value) })}>
           <option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">None</option>
         </select>
       </td>
-      <td>
+      <td data-label="Authentication">
         <select value={cfg.auth} onChange={(e) => set({ ...cfg, auth: e.target.value })}>
           <option value="password">Normal password</option><option value="oauth2">OAuth2 sign-in</option>
         </select>
       </td>
-      <td><input value={cfg.username} onChange={(e) => set({ ...cfg, username: e.target.value })} placeholder={email} /></td>
+      <td data-label="Username"><input value={cfg.username} onChange={(e) => set({ ...cfg, username: e.target.value })} placeholder={email} /></td>
     </tr>
   );
 
@@ -154,21 +154,21 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
     switch (step) {
       case "identity":
         return <>
-          <button className="btn" onClick={() => { const d = email.split("@")[1] || "example.com"; setIncoming({ protocol: "imap", host: `imap.${d}`, port: 993, security: "ssl", username: email, auth: "password" }); setOutgoing({ protocol: "smtp", host: `smtp.${d}`, port: 465, security: "ssl", username: email, auth: "password" }); setStep("manual"); }} disabled={!emailOk}>Configure manually</button>
+          <button className="btn wiz-alt" onClick={() => { const d = emailOk ? email.split("@")[1] : ""; setIncoming({ protocol: "imap", host: d ? `imap.${d}` : "", port: 993, security: "ssl", username: email, auth: "password" }); setOutgoing({ protocol: "smtp", host: d ? `smtp.${d}` : "", port: 465, security: "ssl", username: email, auth: "password" }); setStep("manual"); }}>Configure manually</button>
           <div className="grow" />
           <button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" disabled={!emailOk || !name.trim()} onClick={runDetect}>Continue</button>
         </>;
       case "found":
         return <>
-          <button className="btn" onClick={() => setStep("manual")}>Configure manually</button>
+          <button className="btn wiz-alt" onClick={() => setStep("manual")}>Configure manually</button>
           <div className="grow" />
           <button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" onClick={finish}>{incoming.auth === "oauth2" ? `Sign in with ${providerName}` : "Done"}</button>
         </>;
       case "manual":
         return <>
-          <button className="btn" onClick={retest} disabled={testing}>{testing ? "Testing..." : "Re-test"}</button>
+          <button className="btn wiz-alt" onClick={retest} disabled={testing}>{testing ? "Testing..." : "Re-test"}</button>
           <div className="grow" />
           <button className="btn" onClick={() => setStep(detect?.incoming.length ? "found" : "identity")}>Back</button>
           <button className="btn primary" onClick={finish} disabled={!incoming.host || !outgoing.host}>Done</button>

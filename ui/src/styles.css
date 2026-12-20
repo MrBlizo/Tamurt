@@ -852,3 +852,11 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
   .settings-nav .nav-item { white-space: nowrap; flex-shrink: 0; }
   .settings-main { padding: 14px 16px; }
 }
+/* the box around the day/week grid and the month (phones swipe on it) */
+.cal-grid-host { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* Files and Subscriptions: which email account */
+.account-picker { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 20px 10px; }
+.acc-chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; cursor: pointer; }
+.acc-chip i { width: 9px; height: 9px; border-radius: 50%; }
+.acc-chip.on { background: var(--accent-soft); border-color: transparent; font-weight: 600; }
+.acc-chip:hover:not(.on) { background: var(--hover); }

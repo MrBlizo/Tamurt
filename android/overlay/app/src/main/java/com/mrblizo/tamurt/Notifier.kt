@@ -17,6 +17,7 @@ object Notifier {
   const val MAIL = "mail"
   const val CHECKING = "checking"
   private const val PREFS = "tamurt.background"
+  private const val TAMURT_GREEN = 0xFF1B6E63.toInt()
   private var app: Context? = null
   private var next = 100
 
@@ -49,6 +50,7 @@ object Notifier {
     ) return
     val n = NotificationCompat.Builder(c, MAIL)
       .setSmallIcon(R.drawable.ic_stat_tamurt)
+      .setColor(TAMURT_GREEN)
       .setContentTitle(title)
       .setContentText(body.lineSequence().firstOrNull() ?: "")
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -95,6 +97,7 @@ object Notifier {
   fun checkingNotification(c: Context) =
     NotificationCompat.Builder(c, CHECKING)
       .setSmallIcon(R.drawable.ic_stat_tamurt)
+      .setColor(TAMURT_GREEN)
       .setContentTitle("Tamurt is checking for new mail")
       .setContentText("You can turn this off in Tamurt's settings.")
       .setPriority(NotificationCompat.PRIORITY_MIN)

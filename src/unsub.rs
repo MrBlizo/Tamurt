@@ -137,8 +137,9 @@ pub struct Subscription {
     pub unsubscribed: i64,
 }
 
-/// Every sender whose mail can be unsubscribed from, most mail first.
-pub fn list(conn: &Connection) -> R<Vec<Subscription>> {
+/// Every sender whose mail can be unsubscribed from, most mail first
+/// (only mail in one account when `account` is given).
+pub fn list(conn: &Connection, account: Option<i64>) -> R<Vec<Subscription>> {
     let done: std::collections::HashMap<String, i64> = db::records(conn, "unsubscribed")?
         .into_iter()
         .map(|r| (r.data["sender"].as_str().unwrap_or("").to_string(), r.data["date"].as_i64().unwrap_or(0)))
@@ -147,12 +148,12 @@ pub fn list(conn: &Connection) -> R<Vec<Subscription>> {
         .prepare(
             "SELECT lower(m.from_addr), MAX(m.from_name), COUNT(*), SUM(1 - m.is_read), MAX(m.date), MAX(m.id), MAX(m.unsub LIKE '%\"oneClick\":true%')
              FROM messages m JOIN folders f ON f.id = m.folder_id
-             WHERE m.unsub <> '' AND f.role NOT IN ('trash','sent','drafts','outbox','templates')
+             WHERE m.unsub <> '' AND f.role NOT IN ('trash','sent','drafts','outbox','templates') AND (?1 IS NULL OR m.account_id = ?1)
              GROUP BY lower(m.from_addr) ORDER BY COUNT(*) DESC, MAX(m.date) DESC",
         )
         .map_err(err)?;
     let rows = st
-        .query_map([], |r| {
+        .query_map([account], |r| {
             Ok(Subscription {
                 sender: r.get(0)?,
                 name: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
@@ -173,10 +174,10 @@ pub fn list(conn: &Connection) -> R<Vec<Subscription>> {
         let mut st = conn
             .prepare(
                 "SELECT lower(m.from_addr), m.from_name, COUNT(*) FROM messages m JOIN folders f ON f.id = m.folder_id
-                 WHERE m.unsub <> '' AND f.role NOT IN ('trash','sent','drafts','outbox','templates') GROUP BY lower(m.from_addr), m.from_name",
+                 WHERE m.unsub <> '' AND f.role NOT IN ('trash','sent','drafts','outbox','templates') AND (?1 IS NULL OR m.account_id = ?1) GROUP BY lower(m.from_addr), m.from_name",
             )
             .map_err(err)?;
-        for (a, n, c) in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(err)?.flatten() {
+        for (a, n, c) in st.query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(err)?.flatten() {
             names.entry(a).or_default().push((n, c));
         }
     }
@@ -330,8 +331,9 @@ mod tests {
         let req = got.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         assert!(req.starts_with("POST /unsub/42"), "{req}");
         assert!(req.contains("List-Unsubscribe=One-Click"), "{req}");
-        let subs = list(&c).unwrap();
+        let subs = list(&c, None).unwrap();
         assert_eq!(subs.len(), 1);
+        assert!(list(&c, Some(987_654)).unwrap().is_empty(), "another account has no subscriptions");
         assert!(subs[0].unsubscribed > 0, "remembered on the Subscriptions page");
         assert_eq!(subs[0].sender, "news@shop.example");
     }
@@ -342,7 +344,7 @@ mod tests {
         let (c, id) = db_with(&serde_json::json!({ "http": url, "mailto": "", "oneClick": true }).to_string());
         let e = unsubscribe(&c, id).err().unwrap();
         assert!(e.contains("500"), "{e}");
-        assert_eq!(list(&c).unwrap()[0].unsubscribed, 0);
+        assert_eq!(list(&c, None).unwrap()[0].unsubscribed, 0);
     }
 
     #[test]

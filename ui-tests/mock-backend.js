@@ -68,15 +68,15 @@
     cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),
     snooze: ({ ids, until }) => { ids.forEach((id) => { const m = msgs.find((x) => x.id === id); if (m) m.snoozeUntil = until; }); return null; },
     list_snoozed: () => msgs.filter((m) => m.snoozeUntil > 0),
-    list_subscriptions: () => [
-      { sender: "tiktok@example.org", name: "TikTok", count: 2500, unread: 600, last: now, latestId: 7, oneClick: true, unsubscribed: 0 },
-      { sender: "milesmore@example.org", name: "Miles & More", count: 2500, unread: 620, last: now - 3600000, latestId: 8, oneClick: false, unsubscribed: 0 },
-    ],
+    list_subscriptions: ({ accountId } = {}) => [
+      { sender: "tiktok@example.org", name: "TikTok", count: 2500, unread: 600, last: now, latestId: 7, oneClick: true, unsubscribed: 0, acc: 1 },
+      { sender: "milesmore@example.org", name: "Miles & More", count: 2500, unread: 620, last: now - 3600000, latestId: 8, oneClick: false, unsubscribed: 0, acc: 7 },
+    ].filter((s) => accountId == null || s.acc === accountId),
     unsubscribe: () => ({ kind: "done", url: "", to: "", subject: "", sender: "tiktok@example.org" }),
     messages_from: ({ sender }) => msgs.filter((m) => m.fromAddr === sender).slice(0, 5),
     list_attachments: ({ text }) => [
       { id: 1, filename: "rental-contract.pdf", mime: "application/pdf", size: 240000, messageId: 1, subject: "Your room", from: "Studentlodge Bolligen", date: now, accountId: 1 },
-      { id: 2, filename: "photo.jpg", mime: "image/jpeg", size: 1200000, messageId: 10, subject: "Pictures", from: "Amina Haddad", date: now - 86400000, accountId: 1 },
+      { id: 2, filename: "photo.jpg", mime: "image/jpeg", size: 1200000, messageId: 10, subject: "Pictures", from: "Amina Haddad", date: now - 86400000, accountId: 7 },
     ].filter((f) => !text || f.filename.includes(text)),
     check_app_pin: ({ pin }) => pin === "1234",
     hello_available: () => !!new URLSearchParams(location.search).get("hello"),
