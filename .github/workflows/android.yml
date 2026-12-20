@@ -1,0 +1,60 @@
+# Tamurt for Android: builds an installable test APK (debug-signed) for 64-bit phones.
+# Started by hand for now (Actions > Android > Run workflow); the APK is kept as an
+# artifact of the run for 14 days.
+name: Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat-android]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - run: npm ci
+
+      # the Android project is made fresh from tauri.conf.json on every run
+      - name: Set up the Android project
+        run: npx tauri android init --ci
+
+      - name: Build the APK
+        run: npx tauri android build --debug --apk --target aarch64
+
+      - name: Collect the APK
+        run: |
+          mkdir -p out
+          find gen/android -name "*.apk" -path "*debug*" -exec cp {} out/ \;
+          ls -la out
+          for f in out/*.apk; do mv "$f" "out/Tamurt-$(node -p "require('./package.json').version")-android-test.apk"; break; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tamurt-android-test
+          path: out/*.apk
+          retention-days: 14

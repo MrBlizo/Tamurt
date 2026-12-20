@@ -1,0 +1,41 @@
+//! Phones have no notification-area icon: these stand in for tray.rs.
+
+use crate::commands::AppState;
+use crate::db;
+use crate::send::NewMailItem;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+pub fn show(_app: &AppHandle) {}
+
+pub fn close_to_tray(_app: &AppHandle) -> bool {
+    false
+}
+
+pub fn build(_app: &AppHandle) -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_tray_unread(_unread: i64) {}
+
+/// A phone notification for new mail (Primary/Focused only when that's chosen).
+pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
+    let (alert, primary_only) = app
+        .try_state::<AppState>()
+        .and_then(|s| s.db.lock().ok().map(|c| (db::setting_bool(&c, "notify.alert", true), db::setting_bool(&c, "notify.primaryOnly", true))))
+        .unwrap_or((true, true));
+    if !alert {
+        return;
+    }
+    let shown: Vec<&NewMailItem> = items
+        .iter()
+        .filter(|m| !m.junk && (!primary_only || m.category.is_empty() || m.category == "primary" || m.category == "focused"))
+        .collect();
+    let (title, body) = match shown.as_slice() {
+        [] => return,
+        [m] => (m.from.clone(), m.subject.clone()),
+        many => (format!("{} new emails", many.len()), many.iter().take(4).map(|m| format!("{}: {}", m.from, m.subject)).collect::<Vec<_>>().join("\n")),
+    };
+    let _ = app.notification().builder().title(title).body(body).show();
+}
