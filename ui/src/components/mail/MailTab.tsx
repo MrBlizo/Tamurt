@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, SlidersHorizontal, RefreshCw,
+  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, SlidersHorizontal, RefreshCw,
 } from "lucide-react";
 import { usePhone } from "../../util";
+import { PhoneTopBar } from "../Phone";
 import { api, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { current, useMailActions } from "../../mailActions";
@@ -199,6 +200,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   // phones: one screen at a time (folders, the list, one email); the phone's Back goes back
   const phone = usePhone();
   const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
+  const [searching, setSearching] = useState(false);
   const setPhonePane = (p: "folders" | "list" | "message") => {
     if (p !== "list") window.history.pushState({ tamurtPane: p }, "");
     setPhonePaneState(p);
@@ -576,40 +578,52 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   if (phone) {
     const back = () => window.history.back();
-    if (phonePane === "folders") {
-      return (
-        <div className="mail-tab phone">
-          <div className="phone-head">
-            <button className="icon-btn" title="Back" onClick={back}><ArrowLeft size={20} /></button>
-            <span className="phone-title">Folders</span>
-          </div>
-          <div className="phone-body">
-            <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
-          </div>
-        </div>
-      );
-    }
     if (phonePane === "message" && single) {
       return (
-        <div className="mail-tab phone">
-          <div className="phone-head">
-            <button className="icon-btn" title="Back" onClick={back}><ArrowLeft size={20} /></button>
-            <span className="phone-title">{title}</span>
-          </div>
+        <div className="mail-tab phone m3-enter" key={"m" + single.id}>
+          <PhoneTopBar
+            title=""
+            onBack={back}
+            actions={<>
+              <button className="m3-icon" title="Archive" onClick={() => { actions.archive([single]); back(); }}><Archive size={21} /></button>
+              <button className="m3-icon" title="Delete" onClick={() => { actions.del([single]); back(); }}><Trash2 size={21} /></button>
+              <button className="m3-icon" title={single.read ? "Mark as unread" : "Mark as read"} onClick={() => actions.read([single])}><Mail size={21} /></button>
+              <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
+                { label: "Reply", onClick: () => actions.reply(single.id) },
+                { label: "Reply all", onClick: () => actions.reply(single.id, "all") },
+                { label: "Forward", onClick: () => actions.forward(single.id) },
+                { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
+              ])}><MoreHorizontal size={21} /></button>
+            </>}
+          />
           <div className="phone-body"><MessageView id={single.id} /></div>
         </div>
       );
     }
     return (
       <div className="mail-tab phone">
-        <div className="phone-head">
-          <button className="icon-btn" title="Folders" onClick={() => setPhonePane("folders")}><MenuIcon size={20} /></button>
-          <span className="phone-title">{title}</span>
-          <span className="grow" />
-          <button className="icon-btn" title="Get new messages" onClick={() => app.getNewMail(null)} disabled={app.checking}><RefreshCw size={18} className={app.checking ? "spin" : ""} /></button>
-        </div>
+        {searching ? (
+          <header className="m3-topbar m3-search">
+            <button className="m3-icon" title="Close search" onClick={() => { setSearching(false); setQf((q) => ({ ...q, text: "" })); }}><ArrowLeft size={22} /></button>
+            <input autoFocus placeholder={`Search in ${title}`} value={qf.text} onChange={(e) => setQf((q) => ({ ...q, text: e.target.value }))} />
+          </header>
+        ) : (
+          <PhoneTopBar
+            title={title}
+            lead={<button className="m3-icon" title="Folders" onClick={() => setPhonePane("folders")}><MenuIcon size={22} /></button>}
+            actions={<>
+              <button className="m3-icon" title="Search" onClick={() => setSearching(true)}><Search size={21} /></button>
+              <button className="m3-icon" title="Get new messages" onClick={() => app.getNewMail(null)} disabled={app.checking}><RefreshCw size={20} className={app.checking ? "spin" : ""} /></button>
+            </>}
+          />
+        )}
         <div className="phone-body">{list}</div>
-        <button className="phone-fab" title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)}><Pencil size={22} /></button>
+        <button className="m3-fab" title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)}><Pencil size={20} /><span>Compose</span></button>
+        <div className={"m3-scrim" + (phonePane === "folders" ? " on" : "")} onClick={back} />
+        <aside className={"m3-drawer" + (phonePane === "folders" ? " on" : "")} aria-hidden={phonePane !== "folders"}>
+          <div className="m3-drawer-head">Tamurt</div>
+          <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
+        </aside>
       </div>
     );
   }

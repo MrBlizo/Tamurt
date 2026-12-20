@@ -85,3 +85,12 @@ pub fn open_url(url: &str) -> Result<(), String> {
         Ok(())
     })
 }
+
+/// Opens Android's installer for a downloaded Tamurt update (the person confirms it).
+pub fn install_apk(path: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let p = env.new_string(path)?;
+        env.call_static_method(class, "installApk", "(Ljava/lang/String;)V", &[JValue::Object(&p)])?;
+        Ok(())
+    })
+}

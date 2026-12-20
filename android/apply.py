@@ -39,6 +39,7 @@ perms = [
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    "android.permission.REQUEST_INSTALL_PACKAGES",
 ]
 lines = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in m)
 if lines:
@@ -52,6 +53,10 @@ service = """        <service
                 android:value="Keeps the email app's own mail connection open so new email arrives and is announced while the app is closed; the person can turn it off in the app's settings." />
         </service>
 """
+# Updates are shared with Android's installer through the FileProvider Tauri's
+# template already declares (authority <app id>.fileprovider, cache folder included).
+if "${applicationId}.fileprovider" not in m:
+    fail("the Android template has no FileProvider any more; Tamurt's updates need one.")
 if ".MailService" not in m:
     if "</application>" not in m:
         fail("AndroidManifest.xml has no </application>.")

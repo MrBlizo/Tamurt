@@ -1,3 +1,4 @@
+import { isAndroid } from "../util";
 // 0.6 "beyond Thunderbird": snooze, undo / scheduled send, follow-up reminders,
 // unsubscribe and Subscriptions, Files, the Ctrl+K command palette and the app lock.
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -401,7 +402,7 @@ export function LockSettings() {
   return (
     <div className="settings-group">
       <h3><ShieldCheck size={16} /> App lock</h3>
-      <p className="muted small">A PIN screen in front of Tamurt, asked when it starts and after a time away. It keeps people who use your computer out of your email; it does not encrypt the email stored on your disk (Windows BitLocker does that).</p>
+      <p className="muted small">A PIN screen in front of Tamurt, asked when it starts and after a time away. It keeps people who use your {isAndroid ? "phone" : "computer"} out of your email; it does not encrypt the email stored on your disk (Windows BitLocker does that).</p>
       {enabled && <Field label="Current PIN"><input type="password" inputMode="numeric" value={cur} onChange={(e) => setCur(digits(e.target.value))} /></Field>}
       <Field label={enabled ? "New PIN" : "PIN (4 to 12 digits)"}><input type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(digits(e.target.value))} /></Field>
       <Field label="PIN again" hint={pin2 && pin !== pin2 ? "The two PINs are not the same." : undefined}><input type="password" inputMode="numeric" value={pin2} onChange={(e) => setPin2(digits(e.target.value))} /></Field>

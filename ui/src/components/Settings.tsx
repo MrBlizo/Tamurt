@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw } from "lucide-react";
+import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw, UserCog, UserPlus } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
 import { invoke } from "@tauri-apps/api/core";
 import { api, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
-import { isAndroid } from "../util";
+import { isAndroid, usePhone } from "../util";
+import { ListRow, PhoneTopBar } from "./Phone";
 import { Field, Toggle } from "./Dialog";
 import { Logo } from "./Logo";
+import { checkApkUpdate, installApkUpdate, useApkUpdate } from "./UpdateBanner";
 
 export const SHORTCUTS: [string, [string, string][]][] = [
   ["General", [
@@ -31,11 +33,22 @@ export const SHORTCUTS: [string, [string, string][]][] = [
   ]],
 ];
 
+const PHONE_HINT: Record<string, string> = {
+  general: "Theme, text size, new mail",
+  reading: "Opening and marking mail",
+  composition: "Writing, replies, signature",
+  privacy: "Pictures, junk, lock, encryption",
+  calendar: "Week start, day hours, reminders",
+  tags: "Names and colours",
+  about: "Version and updates",
+};
+
 type Sec = "general" | "reading" | "composition" | "privacy" | "calendar" | "tags" | "shortcuts" | "about";
 
 export function SettingsTab({ params }: { params?: any }) {
   const app = useApp();
-  const [sec, setSec] = useState<Sec>(params?.section || "general");
+  const phone = usePhone();
+  const [sec, setSec] = useState<Sec | null>(params?.section || (phone ? null : "general"));
   const [q, setQ] = useState("");
   const s = (k: string) => app.setting<any>(k);
   const set = app.setSetting;
@@ -52,18 +65,11 @@ export function SettingsTab({ params }: { params?: any }) {
     ["shortcuts", "Keyboard Shortcuts", <Keyboard size={16} />, "keys keyboard shortcuts"],
     ["about", "About Tamurt", <Info size={16} />, "version about data folder"],
   ];
+  if (phone) nav.splice(nav.findIndex(([k]) => k === "shortcuts"), 1);
   const matches = q ? nav.filter(([, l, , kw]) => `${l} ${kw}`.toLowerCase().includes(q.toLowerCase())) : nav;
 
-  return (
-    <div className="settings-page">
-      <aside className="settings-nav">
-        <div className="settings-search"><Search size={14} /><input placeholder="Find in Settings" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        {matches.map(([k, l, ic]) => <div key={k} className={"nav-item" + (sec === k ? " on" : "")} onClick={() => setSec(k)}>{ic} {l}</div>)}
-        <div className="nav-actions">
-          <button className="btn" onClick={() => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" })}>Account Settings</button>
-        </div>
-      </aside>
-      <main className="settings-main">
+  const sections = (
+    <>
         {sec === "general" && (
           <section>
             <h2>General</h2>
@@ -77,11 +83,15 @@ export function SettingsTab({ params }: { params?: any }) {
             <Field label="Font size"><input type="range" min={11} max={17} value={s("app.fontSize")} onChange={(e) => set("app.fontSize", Number(e.target.value))} /> <span className="muted">{s("app.fontSize")} px</span></Field>
             <h3>{isAndroid ? "New mail" : "Startup"}</h3>
             {isAndroid ? <BackgroundToggle /> : <AutostartToggle />}
-            <h3>Layout</h3>
-            <Toggle checked={s("view.menuBar")} onChange={(v) => set("view.menuBar", v)} label="Always show the menu bar (Alt shows it temporarily)" />
-            <Toggle checked={s("view.spaces")} onChange={(v) => set("view.spaces", v)} label="Show the spaces toolbar" />
-            <Toggle checked={s("view.statusBar")} onChange={(v) => set("view.statusBar", v)} label="Show the status bar" />
-            <Toggle checked={s("view.todayPane")} onChange={(v) => set("view.todayPane", v)} label="Show the Today pane" />
+            {!phone && (
+              <>
+                <h3>Layout</h3>
+                <Toggle checked={s("view.menuBar")} onChange={(v) => set("view.menuBar", v)} label="Always show the menu bar (Alt shows it temporarily)" />
+                <Toggle checked={s("view.spaces")} onChange={(v) => set("view.spaces", v)} label="Show the spaces toolbar" />
+                <Toggle checked={s("view.statusBar")} onChange={(v) => set("view.statusBar", v)} label="Show the status bar" />
+                <Toggle checked={s("view.todayPane")} onChange={(v) => set("view.todayPane", v)} label="Show the Today pane" />
+              </>
+            )}
             <h3><Bell size={15} /> Incoming mail</h3>
             <Toggle checked={s("notify.alert")} onChange={(v) => set("notify.alert", v)} label="Show an alert when new messages arrive" />
             <div className="inline-field indent">Show the alert for <input type="number" className="tiny-input" min={2} max={60} value={s("notify.seconds")} onChange={(e) => set("notify.seconds", Number(e.target.value))} /> seconds</div>
@@ -225,7 +235,63 @@ export function SettingsTab({ params }: { params?: any }) {
           </section>
         )}
         {sec === "about" && <About />}
+    </>
+  );
+
+  if (phone) {
+    if (!sec) {
+      return (
+        <div className="m3-page">
+          <PhoneTopBar title="Settings" />
+          <div className="m3-list">
+            {nav.map(([k, l, ic]) => <ListRow key={k} icon={ic} title={l} text={PHONE_HINT[k]} onClick={() => setSec(k)} />)}
+            <ListRow icon={<UserCog size={20} />} title="Email accounts" text="Server settings, sign-in, Focused Inbox" onClick={() => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" })} />
+            <ListRow icon={<UserPlus size={20} />} title="Add an email account" onClick={() => app.openDialog("accountWizard")} />
+          </div>
+        </div>
+      );
+    }
+    const label = nav.find(([k]) => k === sec)?.[1] ?? "Settings";
+    return (
+      <div className="m3-page m3-enter" key={sec}>
+        <PhoneTopBar title={label} onBack={() => setSec(null)} />
+        <main className="settings-main">{sections}</main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="settings-page">
+      <aside className="settings-nav">
+        <div className="settings-search"><Search size={14} /><input placeholder="Find in Settings" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        {matches.map(([k, l, ic]) => <div key={k} className={"nav-item" + (sec === k ? " on" : "")} onClick={() => setSec(k)}>{ic} {l}</div>)}
+        <div className="nav-actions">
+          <button className="btn" onClick={() => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" })}>Account Settings</button>
+        </div>
+      </aside>
+      <main className="settings-main">
+        {sections}
       </main>
+    </div>
+  );
+}
+
+/** Android: look for a newer APK on GitHub, download it and open the installer. */
+function ApkUpdatePanel() {
+  const u = useApkUpdate();
+  const busy = u.phase === "checking" || u.phase === "downloading";
+  const note = u.phase === "checking" ? "Looking for a new version..."
+    : u.phase === "none" ? "You have the latest version."
+    : u.phase === "found" ? `Tamurt ${u.update?.version} is available.`
+    : u.phase === "downloading" ? `Downloading Tamurt ${u.update?.version}... ${u.pct ?? 0}%`
+    : u.phase === "ready" ? `Tamurt ${u.update?.version} is downloaded; confirm the install.`
+    : u.phase === "error" ? u.error : "";
+  return (
+    <div className="update-panel">
+      {u.phase === "found" || u.phase === "ready"
+        ? <button className="btn primary" onClick={installApkUpdate}>{u.phase === "ready" ? "Install" : "Update now"}</button>
+        : <button className="btn" disabled={busy} onClick={() => checkApkUpdate(false)}><RefreshCw size={14} className={busy ? "spin" : ""} /> Check for updates</button>}
+      <span className="muted small">{note}</span>
     </div>
   );
 }
@@ -239,7 +305,7 @@ export function About() {
       <p>Version {app.boot?.version} · Published by MrBlizo</p>
       <p className="muted">Mail, contacts, calendar and tasks in one window.</p>
       <p className="muted small">Help and feedback: <a href="mailto:welcome.tamurt@proton.me" onClick={(e) => { e.preventDefault(); api.openExternal("mailto:welcome.tamurt@proton.me"); }}>welcome.tamurt@proton.me</a></p>
-      {!isAndroid && <UpdatePanel />}
+      {isAndroid ? <ApkUpdatePanel /> : <UpdatePanel />}
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>
       <p className="muted small">Built with Tauri, React, SQLite and the Lucide icon set (ISC licence).</p>
     </section>
@@ -308,7 +374,7 @@ function PgpSettings() {
             }}>Import</button>
             <button className="btn" onClick={() => setPaste(null)}>Cancel</button>
           </div>
-          <p className="muted small">A secret key you import is locked with your Windows account, like your passwords. Tamurt never sends it anywhere.</p>
+          <p className="muted small">A secret key you import is locked {isAndroid ? "with this phone's secure storage" : "with your Windows account"}, like your passwords. Tamurt never sends it anywhere.</p>
         </div>
       )}
       <h4 className="small">Other people's keys ({others.length})</h4>

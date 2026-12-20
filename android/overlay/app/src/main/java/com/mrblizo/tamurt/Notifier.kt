@@ -73,6 +73,17 @@ object Notifier {
     }
   }
 
+  /** Hands a downloaded Tamurt update to Android's installer, which asks to confirm. */
+  @JvmStatic
+  fun installApk(path: String) {
+    val c = app ?: return
+    val uri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".fileprovider", java.io.File(path))
+    val i = Intent(Intent.ACTION_VIEW)
+      .setDataAndType(uri, "application/vnd.android.package-archive")
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    c.startActivity(i)
+  }
+
   fun backgroundOn(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true)
 
   @JvmStatic

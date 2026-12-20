@@ -5,9 +5,14 @@ name: Android release
 
 on:
   workflow_dispatch:
+  # every desktop release gets its APK too, so installed phones can update
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
 
 jobs:
   apk:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -49,6 +54,7 @@ jobs:
       - name: Set up the Android project
         run: |
           npx tauri android init --ci
+          npx tauri icon icons/icon.png
           python3 android/apply.py
 
       - name: Build the APK

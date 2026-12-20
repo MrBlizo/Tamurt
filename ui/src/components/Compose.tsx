@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Lock, LockOpen, PenLine } from "lucide-react";
 import {
-  Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
+  MoreHorizontal, Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
   AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette,
 } from "lucide-react";
 import { api, Compose as ComposeData, ComposeAttachment, errText, Rec } from "../api";
 import { timeChoices, whenText } from "./Productivity";
+import { PhoneTopBar } from "./Phone";
+import { usePhone } from "../util";
 import { ComposeWin, useApp } from "../store";
 import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate } from "../util";
 import { menuAt } from "./Menu";
@@ -147,6 +149,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const phone = usePhone();
   const [confirmClose, setConfirmClose] = useState(false);
   const [reminder, setReminder] = useState<string | null>(null);
   const [reminderOff, setReminderOff] = useState(false);
@@ -345,14 +348,33 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragOver(true); } }}
       onDragLeave={() => setDragOver(false)}
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragOver(false); addFiles(Array.from(e.dataTransfer.files)); } }}>
-      <div className="compose-titlebar" onDoubleClick={() => setMaximized((m) => !m)}>
+      {phone && (
+        <PhoneTopBar
+          title={data.subject || "Compose"}
+          lead={<button className="m3-icon" title="Close" onClick={tryClose}><X size={22} /></button>}
+          actions={<>
+            <button className="m3-icon" title="Attach files" onClick={attach}><Paperclip size={21} /></button>
+            <button className="m3-icon m3-send" title="Send" disabled={busy} onClick={() => send(false)}><Send size={21} /></button>
+            <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
+              { label: "Send later (to Outbox)", onClick: () => send(true) },
+              ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, onClick: () => send(false, t.at) })),
+              { label: "Schedule: pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Send at", okLabel: "Schedule", onPick: (t: number) => send(false, t) }) },
+              { separator: true },
+              { label: "Save draft", onClick: () => saveDraft() },
+              { label: data.followUpDays ? "No reply reminder" : "Remind me if nobody replies in 3 days", onClick: () => update({ followUpDays: data.followUpDays ? 0 : 3 }) },
+              ...(pgp.ownKey ? [{ label: data.pgpEncrypt ? "Don't encrypt" : "Encrypt", onClick: () => update({ pgpEncrypt: !data.pgpEncrypt }) }] : []),
+            ])}><MoreHorizontal size={21} /></button>
+          </>}
+        />
+      )}
+      {!phone && <div className="compose-titlebar" onDoubleClick={() => setMaximized((m) => !m)}>
         <span className="ellipsis">Write: {data.subject || "(no subject)"} - Tamurt</span>
         <div className="win-btns">
           <button className="icon-btn tiny" title="Minimize" onClick={() => app.setComposeMin(win.id, true)}><Minimize2 size={13} /></button>
           <button className="icon-btn tiny" title={maximized ? "Restore" : "Maximize"} onClick={() => setMaximized((m) => !m)}>{maximized ? <Square size={12} /> : <Maximize2 size={13} />}</button>
           <button className="icon-btn tiny" title="Close" onClick={tryClose}><X size={14} /></button>
         </div>
-      </div>
+      </div>}
       <div className="compose-toolbar">
         <div className="split-btn">
           <button className="btn primary" disabled={busy} onClick={() => send(false)} title="Send (Ctrl+Enter)"><Send size={15} /> {busy ? "Sending..." : "Send"}</button>

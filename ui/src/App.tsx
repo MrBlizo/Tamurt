@@ -17,11 +17,12 @@ import { SettingsTab, About } from "./components/Settings";
 import { AdvancedSearchDialog, FolderPropsDialog, MessageTab, SearchTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
-import { UpdateBanner } from "./components/UpdateBanner";
+import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
-import { pickFile, fileToB64, isAndroid } from "./util";
+import { pickFile, fileToB64, isAndroid, usePhone } from "./util";
+import { PhoneTopBar } from "./components/Phone";
 import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
 
@@ -157,6 +158,7 @@ export default function App() {
   const app = useApp();
   const actions = useMailActions();
   const openSpace = useSpaces();
+  const phone = usePhone();
   const searchRef = useRef<HTMLInputElement>(null);
   const [altMenu, setAltMenu] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -498,6 +500,51 @@ export default function App() {
     { label: "About Tamurt", onClick: () => app.openDialog("about") },
   ];
 
+  if (phone) {
+    // Android and narrow windows: one screen at a time, Android's bottom navigation bar
+    const PHONE_BAR: Record<string, string> = { addressbook: "Contacts", calendar: "Calendar", tasks: "Tasks", accountSettings: "Email accounts" };
+    const tabs: [string, string, React.ReactNode][] = [
+      ["mail", "Mail", <Mail size={22} />], ["addressbook", "Contacts", <BookUser size={22} />], ["calendar", "Calendar", <CalendarDays size={22} />],
+      ["tasks", "Tasks", <ListTodo size={22} />], ["settings", "Settings", <Gear size={22} />],
+    ];
+    const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "snoozed" || space === "files" || space === "subscriptions")) || (k === "settings" && space === "accountSettings");
+    return (
+      <div className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }}>
+        <div className="m3-content">
+          {app.tabs.map((t) => (
+            <div key={t.id} className={"tab-panel" + (t.id === app.active ? " m3-fade" : "")} style={{ display: t.id === app.active ? "flex" : "none" }}>
+              {PHONE_BAR[t.kind] && (
+                <PhoneTopBar title={PHONE_BAR[t.kind]} onBack={t.kind === "accountSettings" ? () => { app.closeTab(t.id); openSpace("settings"); } : undefined} />
+              )}
+              <TabContent tab={t} active={t.id === app.active} />
+            </div>
+          ))}
+        </div>
+        <nav className="m3-navbar">
+          {tabs.map(([k, l, ic]) => (
+            <button key={k} className={"m3-nav-item" + (isOn(k) ? " on" : "")} onClick={() => openSpace(k)}>
+              <span className="m3-nav-pill">
+                {ic}
+                {k === "mail" && inboxUnread > 0 && <span className="m3-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
+              </span>
+              <span className="m3-nav-label">{l}</span>
+            </button>
+          ))}
+        </nav>
+        <ComposeHost />
+        <DialogHost />
+        <ReminderWatcher />
+        <TimedEvents />
+        <MailAlerts />
+        <Toasts />
+        {isAndroid ? <ApkUpdateBanner /> : <UpdateBanner />}
+        {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}
+        <MenuHost />
+        <AppLock />
+      </div>
+    );
+  }
+
   return (
     <div className={`app theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }} onContextMenu={(e) => { if (!(e.target as HTMLElement).closest("input,textarea,[contenteditable]")) e.preventDefault(); }}>
       {showMenuBar && (
@@ -570,7 +617,7 @@ export default function App() {
       {palette && <CommandPalette commands={paletteCommands()} onClose={() => setPalette(false)} />}
       <MailAlerts />
       <Toasts />
-      <UpdateBanner />
+      {isAndroid ? <ApkUpdateBanner /> : <UpdateBanner />}
       {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}
       <MenuHost />
       <AppLock />

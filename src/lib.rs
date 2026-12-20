@@ -14,6 +14,7 @@ mod tray;
 mod tray;
 mod hello;
 mod focused;
+mod apk_update;
 #[cfg(target_os = "android")]
 mod android;
 mod filters;
@@ -243,6 +244,8 @@ pub fn run() {
             send::wake_mail,
             tray::set_tray_unread,
             tray::set_background_checks,
+            apk_update::apk_update_check,
+            apk_update::apk_update_install,
             hello::hello_available,
             hello::hello_verify,
             send::focused_on,

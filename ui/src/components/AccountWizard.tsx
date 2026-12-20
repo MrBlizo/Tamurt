@@ -1,3 +1,4 @@
+import { isAndroid } from "../util";
 import React, { useState } from "react";
 import { CheckCircle2, Eye, EyeOff, Loader2, Mail, Server, ShieldCheck, AlertCircle } from "lucide-react";
 import { api, DetectResult, errText, ServerCfg } from "../api";
@@ -185,7 +186,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         <Logo size={40} />
         <div>
           <h2>Set up your existing email address</h2>
-          <p className="muted">Tamurt finds your server settings automatically. Your password stays on this computer.</p>
+          <p className="muted">Tamurt finds your server settings automatically. Your password stays on this {isAndroid ? "phone" : "computer"}.</p>
         </div>
       </div>
       {error && <div className="notice error"><AlertCircle size={16} /> {error}</div>}
@@ -226,7 +227,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
             {detect.incoming.some((i) => i.protocol === "pop3") && (
               <label className={"proto-card" + (protocol === "pop3" ? " on" : "")}>
                 <input type="radio" checked={protocol === "pop3"} onChange={() => chooseProtocol("pop3")} />
-                <div><b>POP3 (keep mail on your computer)</b><div className="muted small">Download messages to this computer.</div></div>
+                <div><b>POP3 (keep mail on your {isAndroid ? "phone" : "computer"})</b><div className="muted small">Download messages to this {isAndroid ? "phone" : "computer"}.</div></div>
               </label>
             )}
           </div>

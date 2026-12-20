@@ -57,7 +57,9 @@ jobs:
 
       # Tamurt's own Kotlin (Keystore key, notifications, background service) and manifest entries
       - name: Add Tamurt's Android parts
-        run: python3 android/apply.py
+        run: |
+          npx tauri icon icons/icon.png
+          python3 android/apply.py
 
       - name: Build the APK
         run: npx tauri android build --debug --apk --target aarch64 x86_64

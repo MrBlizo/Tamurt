@@ -15,7 +15,7 @@ export function Welcome() {
   const hasAccount = app.accounts.some((a) => a.kind !== "local");
 
   useEffect(() => {
-    autostartIsOn().then(setAutostart).catch(() => {});
+    if (!isAndroid) autostartIsOn().then(setAutostart).catch(() => {});
   }, []);
 
   const toggleAutostart = async (on: boolean) => {
@@ -36,7 +36,7 @@ export function Welcome() {
   const themes: [string, string, JSX.Element][] = [
     ["light", "Light", <Sun size={18} />],
     ["dark", "Dark", <Moon size={18} />],
-    ["system", "Same as Windows", <Monitor size={18} />],
+    ["system", isAndroid ? "Same as phone" : "Same as Windows", <Monitor size={18} />],
   ];
 
   return (
@@ -50,7 +50,7 @@ export function Welcome() {
             <ul className="welcome-points">
               <li><Mail size={20} /><div><b>All your accounts in one place</b><span>Gmail, Outlook, Yahoo and any IMAP or POP3 address.</span></div></li>
               <li><ShieldCheck size={20} /><div><b>Private by design</b><span>Passwords are encrypted on this {isAndroid ? "phone" : "PC"}, remote images are blocked until you allow them, and nothing is tracked.</span></div></li>
-              <li><RefreshCw size={20} /><div><b>Always up to date</b><span>{isAndroid ? "New versions are published on Tamurt's download page." : "New versions download in the background and install when you restart."}</span></div></li>
+              <li><RefreshCw size={20} /><div><b>Always up to date</b><span>{isAndroid ? "New versions download by themselves; you confirm the install." : "New versions download in the background and install when you restart."}</span></div></li>
             </ul>
           </section>
         )}
@@ -68,9 +68,9 @@ export function Welcome() {
               ))}
             </div>
             <div className="welcome-options">
-              <Toggle checked={autostart} onChange={toggleAutostart} label="Start Tamurt when I sign in to Windows (in the notification area)" />
+              {!isAndroid && <Toggle checked={autostart} onChange={toggleAutostart} label="Start Tamurt when I sign in to Windows (in the notification area)" />}
               <Toggle checked={app.setting<boolean>("notify.alert")} onChange={(v) => app.setSetting("notify.alert", v)} label="Show a notification when new mail arrives" />
-              <Toggle checked={app.setting<boolean>("app.autoUpdate")} onChange={(v) => app.setSetting("app.autoUpdate", v)} label="Download and install updates automatically" />
+              <Toggle checked={app.setting<boolean>("app.autoUpdate")} onChange={(v) => app.setSetting("app.autoUpdate", v)} label={isAndroid ? "Check for new versions automatically" : "Download and install updates automatically"} />
             </div>
           </section>
         )}
@@ -87,7 +87,7 @@ export function Welcome() {
               {hasAccount ? "Start using Tamurt" : <><Mail size={16} /> Add an email account</>}
             </button>
             {hasAccount && <button className="link-btn" onClick={() => finish(true)}>Add another account</button>}
-            <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("thunderbirdImport"); }}>Coming from Thunderbird? Import your accounts, contacts and calendar</button>
+            {!isAndroid && <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("thunderbirdImport"); }}>Coming from Thunderbird? Import your accounts, contacts and calendar</button>}
             <div className="welcome-tip">
               <b>Gmail, Yahoo or iCloud?</b> Use an <i>app password</i> instead of your normal password. For Gmail: Google Account → Security → 2-Step Verification → App passwords.
               <button className="link-btn" onClick={() => api.openExternal("https://myaccount.google.com/apppasswords")}>Open Google app passwords</button>

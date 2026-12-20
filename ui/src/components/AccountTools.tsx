@@ -1,3 +1,4 @@
+import { isAndroid } from "../util";
 import React, { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Minus, Trash2, Mail, HardDrive, Server, Filter, ShieldAlert, PenLine, Users, KeyRound, FolderTree } from "lucide-react";
 import { api, Account, errText, Identity, Rec } from "../api";
@@ -234,7 +235,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
         {form.kind === "local" ? (
           <section>
             <h2>On This Computer</h2>
-            <p className="muted">These folders hold the Outbox (messages waiting to be sent) and anything you keep only on this computer.</p>
+            <p className="muted">These folders hold the Outbox (messages waiting to be sent) and anything you keep only on this {isAndroid ? "phone" : "computer"}.</p>
             <Field label="Account name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
             <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
           </section>
