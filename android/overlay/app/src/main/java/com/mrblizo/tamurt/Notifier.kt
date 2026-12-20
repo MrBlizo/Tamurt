@@ -63,6 +63,16 @@ object Notifier {
     }
   }
 
+  /** Opens a link in the phone's browser (sign-in pages, links in emails). */
+  @JvmStatic
+  fun openUrl(url: String) {
+    val c = app ?: return
+    try {
+      c.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+    }
+  }
+
   fun backgroundOn(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true)
 
   @JvmStatic

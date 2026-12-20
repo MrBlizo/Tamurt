@@ -1,3 +1,4 @@
+import { isAndroid } from "../util";
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Mail, Monitor, Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
@@ -45,11 +46,11 @@ export function Welcome() {
           <section className="welcome-step">
             <Logo size={96} />
             <h1>Welcome to Tamurt</h1>
-            <p className="lead">Your email, contacts, calendar and tasks, together on your PC.</p>
+            <p className="lead">Your email, contacts, calendar and tasks, together on your {isAndroid ? "phone" : "PC"}.</p>
             <ul className="welcome-points">
               <li><Mail size={20} /><div><b>All your accounts in one place</b><span>Gmail, Outlook, Yahoo and any IMAP or POP3 address.</span></div></li>
-              <li><ShieldCheck size={20} /><div><b>Private by design</b><span>Passwords are encrypted on this PC, remote images are blocked until you allow them, and nothing is tracked.</span></div></li>
-              <li><RefreshCw size={20} /><div><b>Always up to date</b><span>New versions download in the background and install when you restart.</span></div></li>
+              <li><ShieldCheck size={20} /><div><b>Private by design</b><span>Passwords are encrypted on this {isAndroid ? "phone" : "PC"}, remote images are blocked until you allow them, and nothing is tracked.</span></div></li>
+              <li><RefreshCw size={20} /><div><b>Always up to date</b><span>{isAndroid ? "New versions are published on Tamurt's download page." : "New versions download in the background and install when you restart."}</span></div></li>
             </ul>
           </section>
         )}

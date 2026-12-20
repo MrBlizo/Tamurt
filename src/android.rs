@@ -76,3 +76,12 @@ pub fn set_background(on: bool) -> Result<(), String> {
         Ok(())
     })
 }
+
+/// Opens a web page (or a mailto: link) in the phone's browser; used for sign-in.
+pub fn open_url(url: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let u = env.new_string(url)?;
+        env.call_static_method(class, "openUrl", "(Ljava/lang/String;)V", &[JValue::Object(&u)])?;
+        Ok(())
+    })
+}

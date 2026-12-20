@@ -209,7 +209,13 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       )}
       {step === "found" && detect && (
         <div className="wizard-found">
-          <div className="notice ok"><CheckCircle2 size={16} /> {detect.source === "provider" ? "Configuration found in Tamurt's provider list" : detect.source === "autoconfig" ? "Configuration found at your email provider" : "Configuration found by trying common server names"}</div>
+          <div className="notice ok"><CheckCircle2 size={16} /> {({
+            provider: "Configuration found in Tamurt's provider list",
+            autoconfig: "Configuration found at your email provider",
+            ispdb: "Configuration found in Thunderbird's provider database",
+            mx: "Found who hosts this address's mail",
+            microsoft365: "This work or school address uses Microsoft 365",
+          } as Record<string, string>)[detect.source] ?? "Configuration found by trying common server names"}</div>
           <div className="proto-choice">
             {detect.incoming.some((i) => i.protocol === "imap") && (
               <label className={"proto-card" + (protocol === "imap" ? " on" : "")}>

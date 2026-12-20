@@ -1055,6 +1055,10 @@ pub fn open_external(url: String) -> R<()> {
     {
         let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
     }
+    #[cfg(target_os = "android")]
+    {
+        crate::android::open_url(&url)?;
+    }
     Ok(())
 }
 

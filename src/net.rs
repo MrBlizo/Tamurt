@@ -67,6 +67,112 @@ fn known_provider(domain: &str, email: &str) -> Option<DetectResult> {
     })
 }
 
+
+/// Who hosts a domain's mail, read from its MX servers.
+enum Host {
+    /// a provider Tamurt knows, and a domain of the built-in list with its settings
+    Known(&'static str, &'static str),
+    /// a host that ordinary mail apps can't reach directly
+    Unsupported(&'static str),
+}
+
+fn hosted_by(mx: &[String]) -> Option<Host> {
+    let any = |pat: &str| mx.iter().any(|h| h.ends_with(pat));
+    if any(".mail.protection.outlook.com") || any(".olc.protection.outlook.com") {
+        return Some(Host::Known("Microsoft 365", "outlook.com"));
+    }
+    if any("google.com") || any("googlemail.com") {
+        return Some(Host::Known("Google Workspace", "gmail.com"));
+    }
+    if any(".zoho.com") || any(".zoho.eu") || any(".zoho.in") {
+        return Some(Host::Known("Zoho Mail", "zoho.com"));
+    }
+    if any(".mail.icloud.com") {
+        return Some(Host::Known("iCloud Mail", "icloud.com"));
+    }
+    if any(".messagingengine.com") {
+        return Some(Host::Known("Fastmail", "fastmail.com"));
+    }
+    if any(".yandex.net") || any(".yandex.ru") {
+        return Some(Host::Known("Yandex Mail", "yandex.com"));
+    }
+    if any(".protonmail.ch") || any(".proton.me") {
+        return Some(Host::Unsupported(
+            "This address is on Proton Mail. Proton only lets mail apps in through its Proton Mail Bridge app (paid plans); with Bridge running, enter the server settings Bridge shows.",
+        ));
+    }
+    None
+}
+
+/// The registrable domain of a host, roughly: "mx1.mail.hostpoint.ch" -> "hostpoint.ch",
+/// "mx00.ionos.co.uk" -> "ionos.co.uk".
+fn base_domain(host: &str) -> String {
+    let parts: Vec<&str> = host.trim_end_matches('.').split('.').filter(|p| !p.is_empty()).collect();
+    let n = parts.len();
+    if n <= 2 {
+        return parts.join(".");
+    }
+    let second = parts[n - 2];
+    let take = if parts[n - 1].len() == 2 && matches!(second, "co" | "com" | "ac" | "org" | "net" | "gov" | "edu") { 3 } else { 2 };
+    parts[n - take..].join(".")
+}
+
+/// MX servers of a domain, best first, through DNS-over-HTTPS (no system DNS library needed).
+fn mx_hosts(a: &ureq::Agent, domain: &str) -> Vec<String> {
+    for url in [
+        format!("https://cloudflare-dns.com/dns-query?name={domain}&type=MX"),
+        format!("https://dns.google/resolve?name={domain}&type=MX"),
+    ] {
+        if let Ok(text) = a.get(&url).set("Accept", "application/dns-json").call().and_then(|r| r.into_string().map_err(ureq::Error::from)) {
+            let hosts = parse_mx(&text);
+            if !hosts.is_empty() {
+                return hosts;
+            }
+        }
+    }
+    vec![]
+}
+
+fn parse_mx(json: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return vec![] };
+    let mut out: Vec<(i64, String)> = v["Answer"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|r| r["type"].as_i64() == Some(15))
+                .filter_map(|r| {
+                    let data = r["data"].as_str()?;
+                    let mut it = data.split_whitespace();
+                    let pref = it.next()?.parse::<i64>().ok()?;
+                    let host = it.next()?.trim_end_matches('.').to_lowercase();
+                    (!host.is_empty()).then_some((pref, host))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out.dedup_by(|a, b| a.1 == b.1);
+    out.into_iter().map(|(_, h)| h).collect()
+}
+
+/// Thunderbird's provider database (the same one Thunderbird's own setup uses).
+fn ispdb(a: &ureq::Agent, domain: &str, email: &str) -> Option<DetectResult> {
+    let text = a.get(&format!("https://autoconfig.thunderbird.net/v1.1/{domain}")).call().ok()?.into_string().ok()?;
+    let mut r = parse_autoconfig(&text, email)?;
+    r.source = "ispdb".into();
+    Some(r)
+}
+
+/// Reads Microsoft's realm answer: Some(organisation name) when the address belongs to a
+/// Microsoft 365 organisation ("Managed" or "Federated"), None for anything else.
+fn microsoft_365_org(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    match v["NameSpaceType"].as_str()? {
+        "Managed" | "Federated" => Some(v["FederationBrandName"].as_str().unwrap_or("").trim().to_string()),
+        _ => None,
+    }
+}
+
 pub(crate) fn agent() -> R<ureq::Agent> {
     let tls = native_tls::TlsConnector::new().map_err(err)?;
     Ok(ureq::AgentBuilder::new()
@@ -148,6 +254,62 @@ pub fn autodetect(email: &str) -> R<DetectResult> {
                         r.log = log;
                         return Ok(r);
                     }
+                }
+            }
+        }
+    }
+    // Work and university addresses: who really hosts the mail?
+    if let Ok(a) = agent() {
+        // Thunderbird's public provider database knows many hosts by domain
+        log.push(format!("Looking in Thunderbird's provider database for {domain}..."));
+        if let Some(mut r) = ispdb(&a, &domain, email) {
+            log.push(format!("Found {domain} in Thunderbird's provider database."));
+            r.log = log;
+            return Ok(r);
+        }
+        // the domain's mail servers (MX) show Google Workspace, Microsoft 365, Zoho...
+        log.push(format!("Looking up the mail servers of {domain}..."));
+        let mx = mx_hosts(&a, &domain);
+        if !mx.is_empty() {
+            log.push(format!("Mail for {domain} goes to {}.", mx.join(", ")));
+            match hosted_by(&mx) {
+                Some(Host::Known(name, like)) => {
+                    if let Some(mut r) = known_provider(like, email) {
+                        log.push(format!("{domain} uses {name}.{}", if r.oauth_provider.is_empty() { "" } else { " Sign in with your work or school account." }));
+                        r.source = "mx".into();
+                        r.log = log;
+                        return Ok(r);
+                    }
+                }
+                Some(Host::Unsupported(why)) => {
+                    log.push(why.to_string());
+
+                }
+                None => {
+                    // a hosting company: ask the database about the mail server's own domain
+                    let base = base_domain(&mx[0]);
+                    if base != domain {
+                        log.push(format!("Looking in Thunderbird's provider database for {base}..."));
+                        if let Some(mut r) = ispdb(&a, &base, email) {
+                            log.push(format!("Found the mail host {base} in Thunderbird's provider database."));
+                            r.source = "mx".into();
+                            r.log = log;
+                            return Ok(r);
+                        }
+                    }
+                }
+            }
+        }
+        // Microsoft 365 organisations whose mail passes through their own filter first
+        log.push("Asking Microsoft whether this address uses Microsoft 365...".into());
+        let url = format!("https://login.microsoftonline.com/getuserrealm.srf?login={}&json=1", urlenc(email));
+        if let Ok(text) = a.get(&url).call().and_then(|r| r.into_string().map_err(ureq::Error::from)) {
+            if let Some(org) = microsoft_365_org(&text) {
+                if let Some(mut r) = known_provider("outlook.com", email) {
+                    log.push(format!("{domain} uses Microsoft 365{}. Sign in with your work or school account.", if org.is_empty() { String::new() } else { format!(" ({org})") }));
+                    r.source = "microsoft365".into();
+                    r.log = log;
+                    return Ok(r);
                 }
             }
         }
@@ -270,7 +432,11 @@ fn open_browser(url: &str) {
     {
         let _ = std::process::Command::new("open").arg(url).spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = crate::android::open_url(url);
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
@@ -1917,6 +2083,38 @@ mod sign_in_tests {
         assert_eq!(urldec("4%2F0AbC-d_e.f"), "4/0AbC-d_e.f");
         assert_eq!(urldec("a+b%3D%3D"), "a b==");
         assert_eq!(urldec("100%"), "100%");
+    }
+
+    #[test]
+    fn mail_hosts_are_read_from_mx_records() {
+        let ws = r#"{"Status":0,"Answer":[{"name":"uni.example.","type":15,"TTL":300,"data":"5 alt1.aspmx.l.google.com."},{"name":"uni.example.","type":15,"TTL":300,"data":"1 aspmx.l.google.com."},{"type":5,"data":"cname.example."}]}"#;
+        let mx = parse_mx(ws);
+        assert_eq!(mx, vec!["aspmx.l.google.com", "alt1.aspmx.l.google.com"]);
+        assert!(matches!(hosted_by(&mx), Some(Host::Known("Google Workspace", "gmail.com"))));
+        let m365 = parse_mx(r#"{"Answer":[{"type":15,"data":"0 company-com.mail.protection.outlook.com."}]}"#);
+        assert!(matches!(hosted_by(&m365), Some(Host::Known("Microsoft 365", "outlook.com"))));
+        let new_google = parse_mx(r#"{"Answer":[{"type":15,"data":"1 smtp.google.com."}]}"#);
+        assert!(matches!(hosted_by(&new_google), Some(Host::Known("Google Workspace", _))));
+        assert!(matches!(hosted_by(&["mail.protonmail.ch".to_string()]), Some(Host::Unsupported(_))));
+        assert!(hosted_by(&["mx1.mail.hostpoint.ch".to_string()]).is_none());
+        assert!(parse_mx("{}").is_empty() && parse_mx("nonsense").is_empty());
+    }
+
+    #[test]
+    fn base_domains_of_mail_hosts() {
+        assert_eq!(base_domain("mx1.mail.hostpoint.ch"), "hostpoint.ch");
+        assert_eq!(base_domain("mx00.ionos.co.uk."), "ionos.co.uk");
+        assert_eq!(base_domain("mta-gw.infomaniak.ch"), "infomaniak.ch");
+        assert_eq!(base_domain("example.com"), "example.com");
+    }
+
+    #[test]
+    fn microsoft_365_addresses_are_recognised() {
+        let uni = r#"{"State":4,"UserState":1,"Login":"a.b@students.unibe.ch","NameSpaceType":"Federated","DomainName":"unibe.ch","FederationBrandName":"Universitaet Bern"}"#;
+        assert_eq!(microsoft_365_org(uni).as_deref(), Some("Universitaet Bern"));
+        assert_eq!(microsoft_365_org(r#"{"NameSpaceType":"Managed","FederationBrandName":""}"#).as_deref(), Some(""));
+        assert_eq!(microsoft_365_org(r#"{"State":4,"NameSpaceType":"Unknown"}"#), None);
+        assert_eq!(microsoft_365_org("not json"), None);
     }
 
     #[test]
