@@ -25,6 +25,8 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Android NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" > /dev/null
@@ -62,7 +64,12 @@ jobs:
           python3 android/apply.py
 
       - name: Build the APK
-        run: npx tauri android build --debug --apk --target aarch64 x86_64
+        run: |
+          for n in 1 2 3 4; do
+            npx tauri android build --debug --apk --target aarch64 x86_64 && exit 0
+            echo "Build attempt $n failed; trying again in $((n * 60)) s"; sleep $((n * 60))
+          done
+          exit 1
 
       - name: Collect the APK
         run: |
