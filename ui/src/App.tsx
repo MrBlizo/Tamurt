@@ -21,7 +21,7 @@ import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
-import { pickFile, fileToB64, isAndroid, usePhone } from "./util";
+import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
 import { PhoneTopBar } from "./components/Phone";
 import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
@@ -159,6 +159,7 @@ export default function App() {
   const actions = useMailActions();
   const openSpace = useSpaces();
   const phone = usePhone();
+  setAccountColors(app.accounts, app.setting<Record<string, string>>("accounts.colors"));
   const searchRef = useRef<HTMLInputElement>(null);
   const [altMenu, setAltMenu] = useState(false);
   const [palette, setPalette] = useState(false);

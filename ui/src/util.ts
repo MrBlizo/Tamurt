@@ -107,8 +107,27 @@ export function initials(name: string) {
 const AVATAR_COLORS = ["#0e7c86", "#2f6fd6", "#8a4fd1", "#c2410c", "#2e9e4f", "#b4237a", "#5b6b7f", "#a16207"];
 /** A steady colour per account, so mail from different accounts can be told apart in one list. */
 export const ACCOUNT_COLORS = ["#1a73e8", "#d93025", "#188038", "#e37400", "#7b3fc4", "#00838f", "#c2185b", "#5d4037"];
-export function accountColor(sortOrder: number, id: number) {
-  return ACCOUNT_COLORS[Math.abs(sortOrder * 3 + id) % ACCOUNT_COLORS.length];
+export const ACCOUNT_COLOR_NAMES = ["Blue", "Red", "Green", "Orange", "Purple", "Teal", "Pink", "Brown"];
+// Each mail account gets the next colour in order, so no two share one until there are more
+// accounts than colours; a colour the person picks for an account wins.
+let colorIndex = new Map<number, number>();
+let colorPicked: Record<string, string> = {};
+export function setAccountColors(accounts: { id: number; sortOrder: number; kind: string }[], picked: Record<string, string> | undefined) {
+  const mail = accounts.filter((a) => a.kind !== "local").sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+  const taken = new Set(Object.entries(picked || {}).filter(([id]) => mail.some((a) => String(a.id) === id)).map(([, c]) => c));
+  const free = ACCOUNT_COLORS.filter((c) => !taken.has(c));
+  const next = new Map<number, number>();
+  let i = 0;
+  for (const a of mail) if (!(picked || {})[a.id]) next.set(a.id, i++);
+  colorIndex = next;
+  colorPicked = picked || {};
+  freeColors = free.length ? free : ACCOUNT_COLORS;
+}
+let freeColors = ACCOUNT_COLORS;
+export function accountColor(_sortOrder: number, id: number) {
+  if (colorPicked[id]) return colorPicked[id];
+  const i = colorIndex.get(id);
+  return i === undefined ? ACCOUNT_COLORS[Math.abs(id) % ACCOUNT_COLORS.length] : freeColors[i % freeColors.length];
 }
 
 export function avatarColor(s: string) {

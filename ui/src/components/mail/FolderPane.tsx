@@ -8,7 +8,7 @@ import { api, errText, Folder } from "../../api";
 import { useApp } from "../../store";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { useMailActions } from "../../mailActions";
-import { accountColor } from "../../util";
+import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES } from "../../util";
 
 export const ROLE_ICON: Record<string, LucideIcon> = {
   inbox: Inbox, drafts: Pencil, sent: Send, archive: Archive, junk: ShieldAlert, trash: Trash2, outbox: Upload, templates: LayoutTemplate,
@@ -94,6 +94,16 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       { label: "Search Messages...", onClick: () => app.openDialog("advancedSearch", { accountId }) },
       { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId }) },
       { separator: true },
+      ...(acc && acc.kind !== "local" ? [{ label: "Colour", submenu: () => {
+        const picked = app.setting<Record<string, string>>("accounts.colors") || {};
+        const now = accountColor(acc.sortOrder, acc.id);
+        return [
+          ...ACCOUNT_COLORS.map((c, i) => ({ label: ACCOUNT_COLOR_NAMES[i], color: c, checked: now === c, radio: true,
+            onClick: () => app.setSetting("accounts.colors", { ...picked, [acc.id]: c }) })),
+          { separator: true },
+          { label: "Automatic", checked: !picked[acc.id], radio: true, onClick: () => { const { [acc.id]: _, ...rest } = picked; app.setSetting("accounts.colors", rest); } },
+        ];
+      } }] : []),
       { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings", params: { accountId } }) },
     ];
   };

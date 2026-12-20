@@ -30,6 +30,10 @@
   };
   // a second account (Outlook) with its own Inbox, for All Inboxes
   const outlook = { ...account, id: 7, name: "me@outlook.com", email: "me@outlook.com", inHost: "outlook.office365.com", oauthProvider: "microsoft", sortOrder: 1 };
+  // ?three=1: a third mail account (an id and order that used to land on the Outlook account's colour)
+  const third = { ...account, id: 12, name: "other@gmail.com", email: "other@gmail.com", sortOrder: 2 };
+  const allAccounts = new URLSearchParams(location.search).get("three") ? [account, outlook, third] : [account, outlook];
+  if (allAccounts.length === 3) folders.push({ id: 13, accountId: 12, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 0, total: 0, size: 0 });
   folders.push({ id: 9, accountId: 7, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 2, total: 3, size: 0 });
   folders.push({ id: 10, accountId: 1, parentId: null, name: "Templates", role: "templates", remotePath: "", favorite: false, sortOrder: 5, unread: 0, total: 1, size: 0 });
   // ?focused=1: Outlook's Focused Inbox is on, and mail 2 is in Other
@@ -49,9 +53,9 @@
   let cb = 1;
   const calls = [];
   const handlers = {
-    bootstrap: () => ({ accounts: [account, outlook], folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    bootstrap: () => ({ accounts: allAccounts, folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     list_folders: () => folders,
-    list_accounts: () => [account, outlook],
+    list_accounts: () => allAccounts,
     list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil),
     list_conversations: ({ folderIds }) => {
       const own = msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil);
