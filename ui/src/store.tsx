@@ -303,7 +303,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setStatus(`${notJunk.length} new message${notJunk.length > 1 ? "s" : ""} received`);
     // by default only real mail pops up; promotions, social, updates and forums arrive quietly
     const primaryOnly = settingsRef.current["notify.primaryOnly"] ?? DEFAULTS["notify.primaryOnly"];
-    const fresh = primaryOnly ? notJunk.filter((m) => !m.category || m.category === "primary") : notJunk;
+    const fresh = primaryOnly ? notJunk.filter((m) => !m.category || m.category === "primary" || m.category === "focused") : notJunk;
     if (!fresh.length) return;
     if (settingsRef.current["notify.alert"] !== false) {
       const id = toastSeq++;

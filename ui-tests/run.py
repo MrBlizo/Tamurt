@@ -6,6 +6,7 @@ select all, inbox tabs, opening an email, and push notifications from the engine
 """
 import http.server
 import socketserver
+import re
 import sys
 import threading
 import time
@@ -303,6 +304,25 @@ def main():
         lock.keyboard.press("Enter")
         lock.wait_for_timeout(300)
         check(lock.locator(".app-lock").count() == 0, "the right PIN unlocks")
+        # Outlook's Focused Inbox: its Inbox has Microsoft's two tabs
+        fo = browser.new_page(viewport={"width": 1400, "height": 900})
+        fo.add_init_script(MOCK)
+        fo.goto(url.replace("n=20000", "n=200&focused=1"))
+        fo.wait_for_selector(".folder-row", timeout=10000)
+        inboxes = fo.locator(".folder-row").filter(has_text=re.compile(r"^\s*Inbox"))
+        inboxes.nth(1).click()
+        fo.wait_for_timeout(500)
+        ftabs = [t.strip() for t in fo.locator(".cat-tab span:first-of-type").all_inner_texts()]
+        check(ftabs == ["Focused", "Other"], f"an Outlook Inbox with Focused Inbox on shows Focused and Other: {ftabs}")
+        check(fo.locator(".card-row .subject-text", has_text="Outlook mail 1").count() == 1 and fo.locator(".card-row .subject-text", has_text="Outlook mail 2").count() == 0, "Focused lists the focused mail only")
+        fo.locator(".cat-tab.cat-other").click()
+        fo.wait_for_timeout(300)
+        check(fo.locator(".card-row .subject-text", has_text="Outlook mail 2").count() == 1 and fo.locator(".card-row .subject-text", has_text="Outlook mail 1").count() == 0, "Other lists what Microsoft put in Other")
+        shot(fo, "15-focused-inbox")
+        inboxes.nth(0).click()
+        fo.wait_for_timeout(400)
+        gtabs = [t.strip() for t in fo.locator(".cat-tab span:first-of-type").all_inner_texts()]
+        check(gtabs[:2] == ["Primary", "Promotions"], f"the Gmail Inbox keeps Gmail's tabs: {gtabs}")
         # Windows Hello: asked once by itself; cancelled it stays locked; the button tries again
         hello = browser.new_page(viewport={"width": 1200, "height": 800})
         hello.add_init_script(MOCK)

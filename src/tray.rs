@@ -97,7 +97,7 @@ pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
     }
     let shown: Vec<&NewMailItem> = items
         .iter()
-        .filter(|m| !m.junk && (!primary_only || m.category.is_empty() || m.category == "primary"))
+        .filter(|m| !m.junk && (!primary_only || m.category.is_empty() || m.category == "primary" || m.category == "focused"))
         .collect();
     let (title, body) = match shown.as_slice() {
         [] => return,

@@ -305,6 +305,20 @@ export function AccountSettingsTab({ params }: { params?: any }) {
                 ) : real && (
                   <Field label="Password" hint={form.hasPassword ? "A password is saved. Type a new one to replace it." : "No password saved."}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
                 )}
+                {form.oauthProvider === "microsoft" && form.oauthSignedIn && (
+                  <>
+                    <h3>Focused Inbox</h3>
+                    <p className="muted small">Show the Inbox in Outlook's own two tabs, Focused and Other, sorted by Microsoft the same as in Outlook. It needs one more Microsoft sign-in that only lets Tamurt read how your mail is sorted.</p>
+                    {app.accountOf(form.id)?.focused ? (
+                      <div className="row2">
+                        <span className="muted">Focused Inbox is on.</span>
+                        <button className="btn" disabled={!!busy} onClick={async () => { setBusy("focused"); try { await api.focusedOff(form.id); await app.refresh(); app.toast("Focused Inbox is off.", "ok"); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>Turn off</button>
+                      </div>
+                    ) : (
+                      <button className="btn" disabled={!!busy} onClick={async () => { setBusy("focused"); try { app.toast(await api.focusedOn(form.id), "ok"); await app.refresh(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "focused" ? "Waiting for browser..." : "Turn on Focused Inbox..."}</button>
+                    )}
+                  </>
+                )}
                 <h3>Checking for mail</h3>
                 <Toggle checked={form.checkOnStart} onChange={(v) => set({ checkOnStart: v })} label="Check for new messages at startup" />
                 <div className="inline-field">

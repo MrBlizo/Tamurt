@@ -32,7 +32,10 @@
   const outlook = { ...account, id: 7, name: "me@outlook.com", email: "me@outlook.com", inHost: "outlook.office365.com", oauthProvider: "microsoft", sortOrder: 1 };
   folders.push({ id: 9, accountId: 7, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 2, total: 3, size: 0 });
   folders.push({ id: 10, accountId: 1, parentId: null, name: "Templates", role: "templates", remotePath: "", favorite: false, sortOrder: 5, unread: 0, total: 1, size: 0 });
-  for (let i = 0; i < 3; i++) msgs.push({ ...msgs[i], id: N + 1 + i, folderId: 9, accountId: 7, subject: `Outlook mail ${i + 1}`, messageId: `<o${i}@x>`, threadId: N + 1 + i, date: now - i * 1000 - 500 });
+  // ?focused=1: Outlook's Focused Inbox is on, and mail 2 is in Other
+  const focusedOn = !!new URLSearchParams(location.search).get("focused");
+  if (focusedOn) outlook.focused = true;
+  for (let i = 0; i < 3; i++) msgs.push({ ...msgs[i], id: N + 1 + i, folderId: 9, accountId: 7, subject: `Outlook mail ${i + 1}`, messageId: `<o${i}@x>`, threadId: N + 1 + i, date: now - i * 1000 - 500, category: focusedOn ? (i === 1 ? "other" : "focused") : msgs[i].category });
   msgs.push({ ...msgs[1], id: N + 11, folderId: 9, accountId: 7, subject: "Encrypted hello", messageId: "<e@x>", threadId: N + 11, date: now + 1000, security: JSON.stringify({ encrypted: true, signature: "good", signer: "amina@example.org", error: "" }) });
   msgs.push({ ...msgs[0], id: N + 10, folderId: 10, subject: "Thanks {{first name}}", messageId: "<t@x>", threadId: N + 10, category: "" });
   // my reply to message 3, kept in Sent: Inbox conversations show it like Gmail

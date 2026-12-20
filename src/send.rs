@@ -986,6 +986,41 @@ pub async fn test_account(state: State<'_, AppState>, a: AccountInput) -> R<Vec<
     .await
 }
 
+/// Turns on Outlook's Focused / Other: one more Microsoft sign-in that only
+/// lets Tamurt read how Microsoft sorted the Inbox, then a first sort.
+#[tauri::command]
+pub async fn focused_on(state: State<'_, AppState>, account_id: i64) -> R<String> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let acc = db::account(&c, account_id)?;
+        if acc.oauth_provider != "microsoft" {
+            return Err("Focused Inbox is for Outlook, Hotmail and Microsoft 365 accounts signed in with Microsoft.".into());
+        }
+        let t = net::oauth_sign_in(&c, "microsoft-graph", &acc.email)?;
+        if t.refresh.is_empty() {
+            return Err("Microsoft didn't give Tamurt a lasting sign-in. Try again.".into());
+        }
+        crate::focused::save_refresh(&c, account_id, &t.refresh)?;
+        let acc = db::account(&c, account_id)?;
+        let inbox = db::folder_by_role(&c, account_id, "inbox")?.ok_or("This account has no Inbox yet; check mail once first.")?;
+        let n = crate::focused::sync(&c, &acc, inbox)?;
+        Ok(format!("Focused Inbox is on ({n} emails sorted)."))
+    })
+    .await
+}
+
+/// Turns Outlook's Focused / Other off and forgets that sign-in.
+#[tauri::command]
+pub async fn focused_off(state: State<'_, AppState>, account_id: i64) -> R<()> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        crate::focused::turn_off(&c, account_id)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider: String, email: String) -> R<String> {
     let path = state.db_path.clone();

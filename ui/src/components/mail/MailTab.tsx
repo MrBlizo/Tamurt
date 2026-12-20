@@ -128,13 +128,23 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   // Inbox tabs like Gmail: Primary, Promotions, Social, Updates, Forums
   const [category, setCategory] = useState("primary");
   const tabsOn = role === "inbox" && app.setting<boolean>("view.inboxTabs") !== false;
-  const catOf = (m: MsgHeader) => m.category || "primary";
+  // an Outlook Inbox with Focused Inbox on uses Microsoft's own two tabs
+  const focusedAcc = !!(folder && app.accountOf(folder.accountId)?.focused);
+  const catOf = (m: MsgHeader) => {
+    const c = m.category || "primary";
+    if (c === "other") return "other";
+    if (focusedAcc || c === "focused") return "primary";
+    return c;
+  };
   const categories = useMemo(() => {
     if (!tabsOn) return [];
-    const all = [["primary", "Primary"], ["promotions", "Promotions"], ["social", "Social"], ["updates", "Updates"], ["forums", "Forums"]].map(([key, label]) => ({ key, label, count: 0, unread: 0 }));
+    const kinds = focusedAcc
+      ? [["primary", "Focused"], ["other", "Other"]]
+      : [["primary", "Primary"], ["promotions", "Promotions"], ["social", "Social"], ["updates", "Updates"], ["forums", "Forums"], ["other", "Other"]];
+    const all = kinds.map(([key, label]) => ({ key, label, count: 0, unread: 0 }));
     for (const m of msgs) { const c = all.find((x) => x.key === catOf(m)) || all[0]; c.count++; if (!m.read) c.unread++; }
-    return all.filter((c) => c.key === "primary" || c.count > 0);
-  }, [msgs, tabsOn]);
+    return all.filter((c) => c.key === "primary" || c.count > 0 || (focusedAcc && c.key === "other"));
+  }, [msgs, tabsOn, focusedAcc]);
   const activeCat = categories.some((c) => c.key === category) ? category : "primary";
   const filtered = useMemo(() => {
     const t = qf.text.toLowerCase();

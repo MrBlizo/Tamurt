@@ -8,6 +8,7 @@ mod e2e;
 mod engine;
 mod tray;
 mod hello;
+mod focused;
 mod filters;
 mod junk;
 mod net;
@@ -218,6 +219,8 @@ fn main() {
             tray::set_tray_unread,
             hello::hello_available,
             hello::hello_verify,
+            send::focused_on,
+            send::focused_off,
             commands::pgp_generate,
             commands::pgp_import,
             commands::pgp_export,

@@ -67,7 +67,7 @@ fn known_provider(domain: &str, email: &str) -> Option<DetectResult> {
     })
 }
 
-fn agent() -> R<ureq::Agent> {
+pub(crate) fn agent() -> R<ureq::Agent> {
     let tls = native_tls::TlsConnector::new().map_err(err)?;
     Ok(ureq::AgentBuilder::new()
         .tls_connector(std::sync::Arc::new(tls))
@@ -195,6 +195,12 @@ pub struct OAuthProvider {
 
 pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
     match name {
+        // read-only Graph sign-in for Outlook's Focused / Other (same app key as "microsoft")
+        "microsoft-graph" => Some(OAuthProvider {
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            scope: "openid email offline_access https://graph.microsoft.com/Mail.Read",
+        }),
         "google" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
@@ -292,6 +298,7 @@ pub fn built_in_keys(provider: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn client_keys(conn: &Connection, provider: &str) -> R<(String, String)> {
+    let provider = if provider == "microsoft-graph" { "microsoft" } else { provider };
     let mut id = db::get_setting(conn, &format!("oauth.{provider}.clientId")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
     let mut secret = db::get_setting(conn, &format!("oauth.{provider}.clientSecret")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
     if id.trim().is_empty() {
@@ -402,7 +409,11 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
     }
     // Google lets people untick single permissions; without mail access IMAP refuses the token.
     let granted = resp["scope"].as_str().unwrap_or("");
-    let mail_scope = if provider == "google" { "https://mail.google.com/" } else { "IMAP.AccessAsUser.All" };
+    let mail_scope = match provider {
+        "google" => "https://mail.google.com/",
+        "microsoft-graph" => "Mail.Read",
+        _ => "IMAP.AccessAsUser.All",
+    };
     if !granted.is_empty() && !granted.contains(mail_scope) {
         return Err(format!(
             "Tamurt wasn't given access to your mail. Sign in again and make sure the box for {} is ticked before you click Continue.",
@@ -423,6 +434,34 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
         refresh: resp["refresh_token"].as_str().unwrap_or("").into(),
         expires_in: resp["expires_in"].as_i64().unwrap_or(3600),
     })
+}
+
+/// Swaps a refresh token for an access token for one scope (Microsoft gives each
+/// service its own token). Returns (access, new refresh or "", seconds valid).
+pub fn refresh_for_scope(conn: &Connection, provider: &str, refresh: &str, scope: &str) -> R<(String, String, i64)> {
+    let p = oauth_provider(provider).ok_or("Unknown sign-in provider")?;
+    let (client_id, secret) = client_keys(conn, provider)?;
+    let mut form = vec![
+        ("grant_type", "refresh_token".to_string()),
+        ("refresh_token", refresh.to_string()),
+        ("client_id", client_id),
+        ("scope", scope.to_string()),
+    ];
+    if !secret.is_empty() {
+        form.push(("client_secret", secret));
+    }
+    let pairs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let resp: serde_json::Value = match agent()?.post(p.token_url).send_form(&pairs) {
+        Ok(r) => r.into_json().map_err(err)?,
+        Err(ureq::Error::Status(_, r)) => r.into_json().unwrap_or_default(),
+        Err(e) => return Err(err(e)),
+    };
+    let access = resp["access_token"].as_str().unwrap_or("").to_string();
+    if access.is_empty() {
+        let why = resp["error_description"].as_str().or(resp["error"].as_str()).unwrap_or("no access token in the answer");
+        return Err(format!("Microsoft refused the sign-in: {why}"));
+    }
+    Ok((access, resp["refresh_token"].as_str().unwrap_or("").to_string(), resp["expires_in"].as_i64().unwrap_or(3600)))
 }
 
 /// Returns a fresh access token for an OAuth account, refreshing when needed.
@@ -1159,6 +1198,13 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
         params![fid, validity, uid_next, server_modseq, (!res.more) as i64],
     )
     .map_err(err)?;
+    if path.eq_ignore_ascii_case("INBOX") && acc.focused {
+        match crate::focused::sync(conn, acc, fid) {
+            Ok(n) if n > 0 => res.changed = true,
+            Ok(_) => {}
+            Err(e) => eprintln!("focused inbox: {e}"),
+        }
+    }
     if path.eq_ignore_ascii_case("INBOX") && is_gmail(acc) {
         if let Err(e) = gmail_categories(conn, s, fid) {
             eprintln!("gmail categories: {e}");

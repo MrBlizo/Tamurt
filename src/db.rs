@@ -165,6 +165,10 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
          CREATE INDEX IF NOT EXISTS idx_msg_subj ON messages(account_id, subject_key);",
     )
     .map_err(err)?;
+    if !has("accounts", "graph_refresh")? {
+        // 0.7: Outlook's Focused / Other (a separate read-only Microsoft Graph sign-in)
+        conn.execute_batch("ALTER TABLE accounts ADD COLUMN graph_refresh TEXT NOT NULL DEFAULT '';").map_err(err)?;
+    }
     if !has("messages", "security")? {
         conn.execute_batch("ALTER TABLE messages ADD COLUMN security TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
@@ -210,9 +214,11 @@ pub struct Account {
     pub junk_move: bool,
     pub junk_mark_read: bool,
     pub sort_order: i64,
+    /// Outlook's Focused / Other is on (a Microsoft Graph sign-in is kept)
+    pub focused: bool,
 }
 
-pub const ACCOUNT_COLS: &str = "id,name,email,full_name,kind,in_host,in_port,in_security,out_host,out_port,out_security,username,out_username,password,auth,oauth_provider,oauth_refresh,check_on_start,check_every,leave_on_server,junk_enabled,junk_move,junk_mark_read,sort_order";
+pub const ACCOUNT_COLS: &str = "id,name,email,full_name,kind,in_host,in_port,in_security,out_host,out_port,out_security,username,out_username,password,auth,oauth_provider,oauth_refresh,check_on_start,check_every,leave_on_server,junk_enabled,junk_move,junk_mark_read,sort_order,graph_refresh";
 
 pub fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
     let password: String = r.get(13)?;
@@ -243,6 +249,7 @@ pub fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
         junk_move: r.get::<_, i64>(21)? != 0,
         junk_mark_read: r.get::<_, i64>(22)? != 0,
         sort_order: r.get(23)?,
+        focused: !r.get::<_, String>(24).unwrap_or_default().is_empty(),
     })
 }
 
