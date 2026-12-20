@@ -66,7 +66,11 @@ jobs:
           if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
             echo "The signing key is missing: set ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD." >&2; exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tamurt.jks"
+          # pasted secrets can pick up spaces, line breaks or invisible characters:
+          # keep only what the password (letters, digits, - and _) and base64 can contain
+          KEYSTORE_PASSWORD=$(printf '%s' "$KEYSTORE_PASSWORD" | LC_ALL=C tr -cd 'A-Za-z0-9_-')
+          export KEYSTORE_PASSWORD
+          printf '%s' "$KEYSTORE_B64" | LC_ALL=C tr -cd 'A-Za-z0-9+/=' | base64 -d > "$RUNNER_TEMP/tamurt.jks"
           UNSIGNED=$(find gen/android -name "*release-unsigned.apk" | head -1)
           [ -n "$UNSIGNED" ] || { echo "No release APK was built." >&2; exit 1; }
           VERSION=$(node -p "require('./package.json').version")
