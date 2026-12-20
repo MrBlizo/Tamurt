@@ -3,8 +3,10 @@ import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, 
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
+import { invoke } from "@tauri-apps/api/core";
 import { api, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
+import { isAndroid } from "../util";
 import { Field, Toggle } from "./Dialog";
 import { Logo } from "./Logo";
 
@@ -73,8 +75,8 @@ export function SettingsTab({ params }: { params?: any }) {
               <div className="seg">{[["compact", "Compact"], ["normal", "Normal"], ["relaxed", "Relaxed"]].map(([v, l]) => <button key={v} className={s("app.density") === v ? "on" : ""} onClick={() => set("app.density", v)}>{l}</button>)}</div>
             </Field>
             <Field label="Font size"><input type="range" min={11} max={17} value={s("app.fontSize")} onChange={(e) => set("app.fontSize", Number(e.target.value))} /> <span className="muted">{s("app.fontSize")} px</span></Field>
-            <h3>Startup</h3>
-            <AutostartToggle />
+            <h3>{isAndroid ? "New mail" : "Startup"}</h3>
+            {isAndroid ? <BackgroundToggle /> : <AutostartToggle />}
             <h3>Layout</h3>
             <Toggle checked={s("view.menuBar")} onChange={(v) => set("view.menuBar", v)} label="Always show the menu bar (Alt shows it temporarily)" />
             <Toggle checked={s("view.spaces")} onChange={(v) => set("view.spaces", v)} label="Show the spaces toolbar" />
@@ -237,7 +239,7 @@ export function About() {
       <p>Version {app.boot?.version} · Published by MrBlizo</p>
       <p className="muted">Mail, contacts, calendar and tasks in one window.</p>
       <p className="muted small">Help and feedback: <a href="mailto:welcome.tamurt@proton.me" onClick={(e) => { e.preventDefault(); api.openExternal("mailto:welcome.tamurt@proton.me"); }}>welcome.tamurt@proton.me</a></p>
-      <UpdatePanel />
+      {!isAndroid && <UpdatePanel />}
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>
       <p className="muted small">Built with Tauri, React, SQLite and the Lucide icon set (ISC licence).</p>
     </section>
@@ -321,6 +323,17 @@ function PgpSettings() {
       </div>
     </>
   );
+}
+
+/** Android: a background service keeps Tamurt checking with the app closed. */
+function BackgroundToggle() {
+  const app = useApp();
+  const on = app.setting<boolean>("android.background") !== false;
+  const change = async (v: boolean) => {
+    try { await invoke("set_background_checks", { on: v }); app.setSetting("android.background", v); }
+    catch (e) { app.toast(errText(e), "error"); }
+  };
+  return <Toggle checked={on} onChange={change} label="Keep checking for new mail when Tamurt is closed (a quiet note stays in the notification bar)" />;
 }
 
 function AutostartToggle() {

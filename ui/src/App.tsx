@@ -21,7 +21,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
-import { pickFile, fileToB64 } from "./util";
+import { pickFile, fileToB64, isAndroid } from "./util";
 import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
 
@@ -195,7 +195,7 @@ export default function App() {
   // updates from GitHub releases: shortly after start, then every 6 hours
   const autoUpdate = app.setting<boolean>("app.autoUpdate");
   useEffect(() => {
-    if (!app.boot || app.boot.screenshot || !autoUpdate) return;
+    if (!app.boot || app.boot.screenshot || !autoUpdate || isAndroid) return;
     const first = setTimeout(() => checkForUpdate(), 8_000);
     const every = setInterval(() => checkForUpdate(), 6 * 60 * 60 * 1000);
     return () => { clearTimeout(first); clearInterval(every); };
@@ -441,7 +441,7 @@ export default function App() {
   }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps
   // Tamurt starts with Windows (in the notification area) unless you turn it off: switched on once
   useEffect(() => {
-    if (!app.boot || app.boot.screenshot || app.setting("app.autostartSet")) return;
+    if (!app.boot || app.boot.screenshot || app.setting("app.autostartSet") || isAndroid) return;
     import("@tauri-apps/plugin-autostart").then(({ enable }) => enable()).then(() => app.setSetting("app.autostartSet", true)).catch(() => {});
   }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps
 

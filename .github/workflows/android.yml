@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feat-android]
+    paths-ignore: ["docs/**", "**.md"]
 
 jobs:
   apk:
@@ -49,6 +50,10 @@ jobs:
       # the Android project is made fresh from tauri.conf.json on every run
       - name: Set up the Android project
         run: npx tauri android init --ci
+
+      # Tamurt's own Kotlin (Keystore key, notifications, background service) and manifest entries
+      - name: Add Tamurt's Android parts
+        run: python3 android/apply.py
 
       - name: Build the APK
         run: npx tauri android build --debug --apk --target aarch64

@@ -1,5 +1,8 @@
 export const DAY = 86_400_000;
 
+/** Tamurt on a phone (the Android app): no tray, no Windows startup, no desktop updater. */
+export const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
 export function startOfDay(t: number | Date): Date {
   const d = new Date(t);
   d.setHours(0, 0, 0, 0);

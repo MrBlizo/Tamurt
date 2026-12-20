@@ -14,6 +14,8 @@ mod tray;
 mod tray;
 mod hello;
 mod focused;
+#[cfg(target_os = "android")]
+mod android;
 mod filters;
 mod junk;
 mod net;
@@ -240,6 +242,7 @@ pub fn run() {
             send::cancel_send,
             send::wake_mail,
             tray::set_tray_unread,
+            tray::set_background_checks,
             hello::hello_available,
             hello::hello_verify,
             send::focused_on,

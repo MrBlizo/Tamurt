@@ -5012,11 +5012,13 @@ dependencies = [
 name = "tamurt"
 version = "0.7.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "chrono",
  "hex",
  "imap",
  "imap-proto",
+ "jni 0.21.1",
  "lettre",
  "mail-parser",
  "native-tls",

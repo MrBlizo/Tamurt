@@ -37,5 +37,24 @@ pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
         [m] => (m.from.clone(), m.subject.clone()),
         many => (format!("{} new emails", many.len()), many.iter().take(4).map(|m| format!("{}: {}", m.from, m.subject)).collect::<Vec<_>>().join("\n")),
     };
+    #[cfg(target_os = "android")]
+    {
+        // posted by Tamurt's own Kotlin code, so it works with the window closed too
+        if crate::android::notify(&title, &body).is_ok() {
+            return;
+        }
+    }
     let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// Settings > "Keep checking for new mail when Tamurt is closed".
+#[tauri::command]
+pub fn set_background_checks(on: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android::set_background(on);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = on;
+        Ok(())
+    }
 }

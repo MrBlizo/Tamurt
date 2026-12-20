@@ -109,3 +109,10 @@ pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
     };
     let _ = app.notification().builder().title(title).body(body).show();
 }
+
+/// Phones only (a background service on Android); desktops keep running in the tray.
+#[tauri::command]
+pub fn set_background_checks(on: bool) -> Result<(), String> {
+    let _ = on;
+    Ok(())
+}
