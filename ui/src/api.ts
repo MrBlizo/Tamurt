@@ -4,7 +4,7 @@ export interface Account {
   id: number; name: string; email: string; fullName: string; kind: "demo" | "local" | "imap" | "pop3";
   inHost: string; inPort: number; inSecurity: string; outHost: string; outPort: number; outSecurity: string;
   username: string; outUsername: string; hasPassword: boolean; auth: string; oauthProvider: string; oauthSignedIn: boolean;
-  checkOnStart: boolean; checkEvery: number; leaveOnServer: boolean; junkEnabled: boolean; junkMove: boolean; junkMarkRead: boolean; sortOrder: number; focused?: boolean;
+  checkOnStart: boolean; checkEvery: number; leaveOnServer: boolean; junkEnabled: boolean; junkMove: boolean; junkMarkRead: boolean; sortOrder: number; focused?: boolean; calendarSync?: boolean;
 }
 export interface Folder {
   id: number; accountId: number; parentId: number | null; name: string; role: string; remotePath: string;
@@ -99,6 +99,9 @@ export const api = {
   helloVerify: () => invoke<boolean>("hello_verify"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
+  calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),
+  calendarSyncOff: (accountId: number) => invoke<void>("calendar_sync_off", { accountId }),
+  calendarSyncNow: () => invoke<string[]>("calendar_sync_now"),
   saveDraft: (m: Compose) => invoke<number>("save_draft", { m }),
   saveTemplate: (m: Compose) => invoke<number>("save_template", { m }),
   send: (m: Compose, later: boolean) => invoke<SendResult>("send_message", { m, later }),

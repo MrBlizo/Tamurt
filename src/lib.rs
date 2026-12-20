@@ -14,6 +14,7 @@ mod tray;
 mod tray;
 mod hello;
 mod focused;
+mod calsync;
 mod apk_update;
 #[cfg(target_os = "android")]
 mod android;
@@ -250,6 +251,9 @@ pub fn run() {
             hello::hello_verify,
             send::focused_on,
             send::focused_off,
+            send::calendar_sync_on,
+            send::calendar_sync_off,
+            send::calendar_sync_now,
             commands::pgp_generate,
             commands::pgp_import,
             commands::pgp_export,

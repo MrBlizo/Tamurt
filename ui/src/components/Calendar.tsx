@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search } from "lucide-react";
-import { api, Rec } from "../api";
+import { Cloud, CloudOff, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search } from "lucide-react";
+import { api, errText, Rec } from "../api";
+import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../store";
 import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, parseIcs, pickFile, sameDay, startOfDay, toIcs, toLocalInput, usePhone, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
@@ -8,7 +9,7 @@ import { menuAt, showMenu } from "./Menu";
 import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
 import { motion } from "motion/react";
 
-export interface CalData { name: string; color: string; visible: boolean; readOnly?: boolean }
+export interface CalData { name: string; color: string; visible: boolean; readOnly?: boolean; sync?: { accountId: number; provider: string } }
 export interface TaskData { title: string; due: number | null; start?: number | null; priority: number; percent: number; completed: boolean; completedAt?: number | null; description: string; category?: string }
 
 export function useCalData() {
@@ -21,6 +22,12 @@ export function useCalData() {
     setCals(c); setEvents(e); setTasks(t);
   };
   useEffect(() => { load(); }, [app.dataVersion]);
+  // a synced calendar (Google, Outlook) brought in changes from the server
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    listen("calendar-changed", () => load()).then((f) => { off = f; }).catch(() => {});
+    return () => off?.();
+  }, []);
   const visible = new Set(cals.filter((c) => c.data.visible).map((c) => c.id));
   return { cals, events: events.filter((e) => visible.has(e.parentId) || !cals.length), allEvents: events, tasks: tasks.filter((t) => visible.has(t.parentId)), allTasks: tasks, load };
 }
@@ -65,7 +72,8 @@ export function EventDialog({ event, onClose }: { event: Rec<Partial<EventData>>
     reminder: app.setting<number>("cal.defaultReminder"), description: "", status: "confirmed", category: "", ...event.data,
   } as EventData);
   const [cal, setCal] = useState(event.parentId || 0);
-  useEffect(() => { if (!cal && cals.length) setCal(cals.find((c) => !c.data.readOnly)?.id || cals[0].id); }, [cals]);
+  // a new event goes to a synced calendar when there is one, so it reaches the phone too
+  useEffect(() => { if (!cal && cals.length) setCal(cals.find((c) => c.data.sync && !c.data.readOnly)?.id || cals.find((c) => !c.data.readOnly)?.id || cals[0].id); }, [cals]);
   const save = async () => {
     if (!d.title.trim()) { app.toast("Please give the event a title", "error"); return; }
     const end = d.end <= d.start ? d.start + (d.allDay ? DAY : defLen) : d.end;
@@ -149,6 +157,47 @@ export function TaskDialog({ task, onClose }: { task: Rec<Partial<TaskData>>; on
   );
 }
 
+/** Turns on two-way sync with the calendars of Google and Outlook accounts. */
+export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; onChange?: () => void }) {
+  const app = useApp();
+  const [busy, setBusy] = useState<number | "all" | null>(null);
+  const can = app.accounts.filter((a) => a.oauthProvider === "google" || a.oauthProvider === "microsoft");
+  if (!can.length) return compact ? null : <p className="muted small">Calendar sync works with Gmail and Outlook accounts that sign in with Google or Microsoft.</p>;
+  const on = async (id: number) => {
+    setBusy(id);
+    try { app.toast(await api.calendarSyncOn(id), "ok"); await app.refresh(); onChange?.(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(null); }
+  };
+  const off = async (id: number) => { await api.calendarSyncOff(id); await app.refresh(); onChange?.(); };
+  const now = async () => {
+    setBusy("all");
+    try { const errs = await api.calendarSyncNow(); errs.forEach((e) => app.toast(e, "error")); if (!errs.length) app.toast("Calendars are up to date", "ok"); onChange?.(); } finally { setBusy(null); }
+  };
+  const synced = can.filter((a) => a.calendarSync);
+  const left = can.filter((a) => !a.calendarSync);
+  return (
+    <div className={"cal-sync" + (compact ? " compact" : "")}>
+      {!compact && synced.map((a) => (
+        <div key={a.id} className="cal-sync-row">
+          <Cloud size={16} className="ok-icon" />
+          <span className="grow ellipsis">{a.email}<span className="muted small"> · synced</span></span>
+          <button className="btn small" onClick={() => off(a.id)}>Stop syncing</button>
+        </div>
+      ))}
+      {left.map((a) => (
+        <div key={a.id} className="cal-sync-row">
+          {!compact && <CloudOff size={16} className="muted" />}
+          {compact
+            ? <button className="link-btn" disabled={busy !== null} onClick={() => on(a.id)}><Cloud size={13} /> {busy === a.id ? "Waiting for the browser..." : `Sync ${a.email}`}</button>
+            : <><span className="grow ellipsis">{a.email}</span><button className="btn small primary" disabled={busy !== null} onClick={() => on(a.id)}>{busy === a.id ? "Waiting for the browser..." : "Sync calendar"}</button></>}
+        </div>
+      ))}
+      {synced.length > 0 && (
+        <button className={compact ? "link-btn" : "btn small"} disabled={busy !== null} onClick={now}><RefreshCw size={13} className={busy === "all" ? "spin" : ""} /> Sync now</button>
+      )}
+    </div>
+  );
+}
+
 function CalendarSidebar({ cals, date, setDate, reload, events }: { cals: Rec<CalData>[]; date: Date; setDate: (d: Date) => void; reload: () => void; events: Occurrence[] }) {
   const app = useApp();
   const marks = useMemo(() => new Set(events.map((o) => startOfDay(o.start).getTime())), [events]);
@@ -168,15 +217,22 @@ function CalendarSidebar({ cals, date, setDate, reload, events }: { cals: Rec<Ca
           { label: "Rename...", onClick: () => app.openDialog("prompt", { title: "Rename Calendar", label: "Name", initial: c.data.name, onOk: async (n: string) => { await api.saveRecord({ ...c, data: { ...c.data, name: n } }); reload(); } }) },
           { label: "Change Color", submenu: ["#0e9f9a", "#e07b00", "#2f6fd6", "#8a4fd1", "#c2410c", "#2e9e4f", "#b4237a", "#5b6b7f"].map((col) => ({ label: col, color: col, onClick: async () => { await api.saveRecord({ ...c, data: { ...c.data, color: col } }); reload(); } })) },
           { label: "Show Only This Calendar", onClick: async () => { for (const x of cals) await api.saveRecord({ ...x, data: { ...x.data, visible: x.id === c.id } }); reload(); } },
+          ...(c.data.sync ? [] : cals.filter((x) => x.data.sync).map((x) => ({ label: `Move all events to ${x.data.name}`, onClick: () => app.openDialog("confirm", {
+            title: "Move events", okLabel: "Move", text: `Move every event of "${c.data.name}" to ${x.data.name}? They will sync to that account's calendar.`,
+            onOk: async () => { const evs = (await api.records<EventData>("event")).filter((e) => e.parentId === c.id); for (const e of evs) await api.saveRecord({ ...e, parentId: x.id }); app.toast(`${evs.length} event${evs.length === 1 ? "" : "s"} moved to ${x.data.name}`, "ok"); reload(); },
+          }) }))),
           { label: "Export Calendar...", onClick: async () => { const evs = await api.records<EventData>("event"); const p = await api.writeTextFile(`${c.data.name}.ics`, toIcs(evs.filter((e) => e.parentId === c.id))); app.toast(`Exported to ${p}`, "ok"); } },
           { separator: true },
-          { label: "Delete Calendar", disabled: cals.length < 2, onClick: () => app.openDialog("confirm", { title: "Delete Calendar", text: `Delete "${c.data.name}" with all of its events and tasks?`, danger: true, okLabel: "Delete", onOk: async () => { await api.deleteRecord(c.id); reload(); } }) },
+          ...(c.data.sync ? [{ label: "Stop syncing this calendar", onClick: () => app.openDialog("confirm", { title: "Stop syncing", okLabel: "Stop syncing", text: `Remove ${c.data.name} from Tamurt? Its events stay in the account's own calendar.`, onOk: async () => { await api.calendarSyncOff(c.data.sync!.accountId); await app.refresh(); reload(); } }) }] : []),
+          { label: "Delete Calendar", disabled: cals.length < 2 || !!c.data.sync, onClick: () => app.openDialog("confirm", { title: "Delete Calendar", text: `Delete "${c.data.name}" with all of its events and tasks?`, danger: true, okLabel: "Delete", onOk: async () => { await api.deleteRecord(c.id); reload(); } }) },
         ]); }}>
           <input type="checkbox" checked={c.data.visible} onChange={async (e) => { await api.saveRecord({ ...c, data: { ...c.data, visible: e.target.checked } }); reload(); }} />
           <span className="cal-swatch" style={{ background: c.data.color }} />
           <span className="ellipsis">{c.data.name}</span>
+          {c.data.sync && <span title="Synced with the account's calendar" className="cal-synced"><Cloud size={13} /></span>}
         </label>
       ))}
+      <CalendarSyncPanel compact onChange={reload} />
       <div className="cal-side-actions">
         <button className="link-btn" onClick={async () => {
           const files = await pickFile(".ics,text/calendar");
@@ -230,6 +286,7 @@ export function CalendarTab() {
   const view = phone ? phoneView : savedView;
   const mainRef = useRef<HTMLDivElement>(null);
   const slide = useRef(0);
+  const [syncing, setSyncing] = useState(false);
   const weekStart = app.setting<number>("cal.weekStart");
   const [q, setQ] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
@@ -295,6 +352,7 @@ export function CalendarTab() {
           <motion.span animate={{ rotate: view === "month" ? 180 : 0 }} transition={SPRING} style={{ display: "inline-flex" }}><ChevronDown size={20} /></motion.span>
         </button>}
         actions={<>
+          {cals.some((c) => c.data.sync) && <button className="m3-icon" title="Sync calendars" onClick={async () => { setSyncing(true); try { const errs = await api.calendarSyncNow(); errs.forEach((e) => app.toast(e, "error")); await load(); } finally { setSyncing(false); } }}><RefreshCw size={20} className={syncing ? "spin" : ""} /></button>}
           <button className="m3-icon" title="Search events" onClick={() => setQ((x) => (x ? "" : " "))}><Search size={21} /></button>
           <button className="m3-icon m3-today" title="Today" onClick={() => { slide.current = date < today ? 1 : -1; setDate(today); }}><span>{today.getDate()}</span></button>
         </>}

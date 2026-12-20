@@ -997,14 +997,54 @@ pub fn list_records(state: State<AppState>, kind: String) -> R<Vec<Record>> {
     db::records(&*conn!(state), &kind)
 }
 
-#[tauri::command]
-pub fn save_record(state: State<AppState>, rec: Record) -> R<i64> {
-    db::save_record(&*conn!(state), &rec)
+/// After an event in a synced calendar changes in Tamurt, the account's calendar syncs
+/// in the background and the calendar screen is told when it's done.
+fn sync_calendar_soon(app: &tauri::AppHandle, path: std::path::PathBuf, account_id: i64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Ok(c) = db::open(&path) else { return };
+        let Ok(acc) = db::account(&c, account_id) else { return };
+        if !acc.calendar_sync {
+            return;
+        }
+        if let Err(e) = crate::calsync::sync_account(&c, &acc) {
+            eprintln!("calendar sync: {e}");
+        }
+        let _ = tauri::Emitter::emit(&app, "calendar-changed", account_id);
+    });
 }
 
 #[tauri::command]
-pub fn delete_record(state: State<AppState>, id: i64) -> R<()> {
+pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -> R<i64> {
     let c = conn!(state);
+    let mut rec = rec;
+    // an event moved to another calendar leaves the old one's server and starts fresh in the new one
+    if rec.kind == "event" && rec.id > 0 {
+        let old_parent: i64 = c.query_row("SELECT parent_id FROM records WHERE id=?1", [rec.id], |r| r.get(0)).unwrap_or(rec.parent_id);
+        if old_parent != rec.parent_id {
+            if let Some(account) = crate::calsync::note_deleting(&c, rec.id) {
+                sync_calendar_soon(&app, state.db_path.clone(), account);
+            }
+            if let Some(o) = rec.data.as_object_mut() {
+                o.remove("remoteId");
+            }
+        }
+    }
+    let id = db::save_record(&c, &rec)?;
+    if rec.kind == "event" {
+        if let Some(account) = crate::calsync::note_saved(&c, id) {
+            sync_calendar_soon(&app, state.db_path.clone(), account);
+        }
+    }
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn delete_record(app: tauri::AppHandle, state: State<AppState>, id: i64) -> R<()> {
+    let c = conn!(state);
+    if let Some(account) = crate::calsync::note_deleting(&c, id) {
+        sync_calendar_soon(&app, state.db_path.clone(), account);
+    }
     let kind: String = c.query_row("SELECT kind FROM records WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     c.execute("DELETE FROM records WHERE id=?1", [id]).map_err(err)?;
     match kind.as_str() {

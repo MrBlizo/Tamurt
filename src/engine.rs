@@ -47,6 +47,19 @@ pub fn start(app: AppHandle, db_path: PathBuf) {
             let _ = app_w.emit("system-woke", gap.as_secs());
         }
     });
+    // synced calendars (Google Calendar, Outlook): every 10 minutes, and soon after waking
+    let (app_c, path_c) = (app.clone(), db_path.clone());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(12));
+        if let Ok(c) = db::open(&path_c) {
+            let (n, errors) = crate::calsync::sync_all(&c);
+            errors.iter().for_each(|e| eprintln!("calendar sync: {e}"));
+            if n > 0 {
+                let _ = app_c.emit("calendar-changed", 0);
+            }
+        }
+        pause(Duration::from_secs(600));
+    });
     let running: Arc<Mutex<HashSet<i64>>> = Default::default();
     std::thread::spawn(move || loop {
         if let Ok(c) = db::open(&db_path) {

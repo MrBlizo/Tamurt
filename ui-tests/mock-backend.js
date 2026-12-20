@@ -32,6 +32,8 @@
   const outlook = { ...account, id: 7, name: "me@outlook.com", email: "me@outlook.com", inHost: "outlook.office365.com", oauthProvider: "microsoft", sortOrder: 1 };
   // ?three=1: a third mail account (an id and order that used to land on the Outlook account's colour)
   const third = { ...account, id: 12, name: "other@gmail.com", email: "other@gmail.com", sortOrder: 2 };
+  const records = [{ id: 1, kind: "calendar", parentId: 0, data: { name: "My Calendar", color: "#1f5bff", visible: true } }];
+  let recSeq = 100;
   const allAccounts = new URLSearchParams(location.search).get("three") ? [account, outlook, third] : [account, outlook];
   if (allAccounts.length === 3) folders.push({ id: 13, accountId: 12, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 0, total: 0, size: 0 });
   folders.push({ id: 9, accountId: 7, parentId: null, name: "Inbox", role: "inbox", remotePath: "INBOX", favorite: false, sortOrder: 0, unread: 2, total: 3, size: 0 });
@@ -92,7 +94,24 @@
     get_attachment: ({ id }) => ({ filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
-    list_records: () => [],
+    // records kept in memory only for calendars and events (other kinds stay empty, as before)
+    list_records: ({ kind }) => (kind === "calendar" || kind === "event" ? records.filter((r) => r.kind === kind) : []),
+    save_record: ({ rec }) => {
+      if (rec.kind !== "calendar" && rec.kind !== "event") return 0;
+      if (rec.id) { const i = records.findIndex((r) => r.id === rec.id); if (i >= 0) records[i] = rec; return rec.id; }
+      const id = ++recSeq; records.push({ ...rec, id }); return id;
+    },
+    delete_record: ({ id }) => { const i = records.findIndex((r) => r.id === id); if (i >= 0) records.splice(i, 1); return null; },
+    calendar_sync_on: ({ accountId }) => {
+      const a = allAccounts.find((x) => x.id === accountId); a.calendarSync = true;
+      const cal = ++recSeq;
+      records.push({ id: cal, kind: "calendar", parentId: 0, data: { name: a.email, color: "#1a73e8", visible: true, sync: { accountId, provider: "google-calendar" } } });
+      const t = new Date(); t.setHours(10, 0, 0, 0);
+      records.push({ id: ++recSeq, kind: "event", parentId: cal, data: { title: "Group meeting", start: t.getTime(), end: t.getTime() + 3600000, allDay: false, repeat: "none", reminder: null, location: "", description: "", remoteId: "g1" } });
+      return "Your calendar is synced (1 events).";
+    },
+    calendar_sync_off: ({ accountId }) => { allAccounts.find((x) => x.id === accountId).calendarSync = false; return null; },
+    calendar_sync_now: () => [],
     pgp_status: ({ recipients }) => ({ ownKey: true, haveKeys: recipients.map((r) => !r.includes("nokey")) }),
     pgp_list: () => [{ id: 1, own: true, fingerprint: "ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234", userIds: ["Test <test@gmail.com>"], email: "test@gmail.com", created: 0, source: "own" }],
     "plugin:event|listen": ({ event, handler }) => { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(handler); return handler; },

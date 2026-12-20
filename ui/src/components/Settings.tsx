@@ -8,6 +8,7 @@ import { api, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
 import { isAndroid, usePhone } from "../util";
 import { ListRow, PhoneTopBar } from "./Phone";
+import { CalendarSyncPanel } from "./Calendar";
 import { Field, Toggle } from "./Dialog";
 import { Logo } from "./Logo";
 import { checkApkUpdate, installApkUpdate, useApkUpdate } from "./UpdateBanner";
@@ -38,7 +39,7 @@ const PHONE_HINT: Record<string, string> = {
   reading: "Opening and marking mail",
   composition: "Writing, replies, signature",
   privacy: "Pictures, junk, lock, encryption",
-  calendar: "Week start, day hours, reminders",
+  calendar: "Sync with Gmail and Outlook, week start, reminders",
   tags: "Names and colours",
   about: "Version and updates",
 };
@@ -208,6 +209,10 @@ export function SettingsTab({ params }: { params?: any }) {
         {sec === "calendar" && (
           <section>
             <h2>Calendar</h2>
+            <h3>Sync with your accounts</h3>
+            <p className="muted small">Keep the calendar of a Gmail or Outlook account the same in Tamurt, on your phone and on the web. Changes go both ways.</p>
+            <CalendarSyncPanel />
+            <h3>Display</h3>
             <Field label="Start the week on"><select value={s("cal.weekStart")} onChange={(e) => set("cal.weekStart", Number(e.target.value))}>{[0, 1, 6].map((d) => <option key={d} value={d}>{new Date(2023, 0, 1 + d).toLocaleDateString(undefined, { weekday: "long" })}</option>)}</select></Field>
             <Toggle checked={s("cal.weekNumbers")} onChange={(v) => set("cal.weekNumbers", v)} label="Show week numbers" />
             <div className="row2">

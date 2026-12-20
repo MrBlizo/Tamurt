@@ -860,3 +860,9 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .acc-chip i { width: 9px; height: 9px; border-radius: 50%; }
 .acc-chip.on { background: var(--accent-soft); border-color: transparent; font-weight: 600; }
 .acc-chip:hover:not(.on) { background: var(--hover); }
+/* calendar sync */
+.cal-synced { color: var(--muted); display: inline-flex; margin-left: auto; }
+.cal-sync { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+.cal-sync.compact { padding: 4px 10px 8px; gap: 4px; margin: 0; }
+.cal-sync.compact .link-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; text-align: left; }
+.cal-sync-row { display: flex; align-items: center; gap: 10px; min-width: 0; }

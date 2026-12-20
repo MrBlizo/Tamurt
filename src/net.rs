@@ -363,6 +363,17 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
             scope: "openid email offline_access https://graph.microsoft.com/Mail.Read",
         }),
+        // the account's calendar (same app keys as the mail sign-in)
+        "google-calendar" => Some(OAuthProvider {
+            auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
+            token_url: "https://oauth2.googleapis.com/token",
+            scope: "openid email https://www.googleapis.com/auth/calendar.events",
+        }),
+        "microsoft-calendar" => Some(OAuthProvider {
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            scope: "openid email offline_access https://graph.microsoft.com/Calendars.ReadWrite",
+        }),
         "google" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
@@ -464,7 +475,11 @@ pub fn built_in_keys(provider: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn client_keys(conn: &Connection, provider: &str) -> R<(String, String)> {
-    let provider = if provider == "microsoft-graph" { "microsoft" } else { provider };
+    let provider = match provider {
+        "microsoft-graph" | "microsoft-calendar" => "microsoft",
+        "google-calendar" => "google",
+        p => p,
+    };
     let mut id = db::get_setting(conn, &format!("oauth.{provider}.clientId")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
     let mut secret = db::get_setting(conn, &format!("oauth.{provider}.clientSecret")).and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_default();
     if id.trim().is_empty() {
@@ -578,12 +593,18 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
     let mail_scope = match provider {
         "google" => "https://mail.google.com/",
         "microsoft-graph" => "Mail.Read",
+        "google-calendar" => "calendar.events",
+        "microsoft-calendar" => "Calendars.ReadWrite",
         _ => "IMAP.AccessAsUser.All",
     };
     if !granted.is_empty() && !granted.contains(mail_scope) {
         return Err(format!(
-            "Tamurt wasn't given access to your mail. Sign in again and make sure the box for {} is ticked before you click Continue.",
-            if provider == "google" { "\"Read, compose, send and permanently delete all your email from Gmail\"" } else { "reading and sending your mail" }
+            "Tamurt wasn't given the access it asked for. Sign in again and make sure the box for {} is ticked before you click Continue.",
+            match provider {
+                "google" => "\"Read, compose, send and permanently delete all your email from Gmail\"",
+                "google-calendar" | "microsoft-calendar" => "your calendar",
+                _ => "reading and sending your mail",
+            }
         ));
     }
     // The account picked in the browser must be the one being added.
@@ -611,8 +632,11 @@ pub fn refresh_for_scope(conn: &Connection, provider: &str, refresh: &str, scope
         ("grant_type", "refresh_token".to_string()),
         ("refresh_token", refresh.to_string()),
         ("client_id", client_id),
-        ("scope", scope.to_string()),
     ];
+    // Microsoft gives one token per service, named by its scope; Google's token covers what was granted
+    if !provider.starts_with("google") {
+        form.push(("scope", scope.to_string()));
+    }
     if !secret.is_empty() {
         form.push(("client_secret", secret));
     }
@@ -625,7 +649,7 @@ pub fn refresh_for_scope(conn: &Connection, provider: &str, refresh: &str, scope
     let access = resp["access_token"].as_str().unwrap_or("").to_string();
     if access.is_empty() {
         let why = resp["error_description"].as_str().or(resp["error"].as_str()).unwrap_or("no access token in the answer");
-        return Err(format!("Microsoft refused the sign-in: {why}"));
+        return Err(format!("{} refused the sign-in: {why}", if provider.starts_with("google") { "Google" } else { "Microsoft" }));
     }
     Ok((access, resp["refresh_token"].as_str().unwrap_or("").to_string(), resp["expires_in"].as_i64().unwrap_or(3600)))
 }

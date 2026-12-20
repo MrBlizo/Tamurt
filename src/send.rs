@@ -1010,6 +1010,45 @@ pub async fn focused_on(state: State<'_, AppState>, account_id: i64) -> R<String
     .await
 }
 
+/// Turns on two-way sync of the account's own calendar (Google Calendar or Outlook).
+#[tauri::command]
+pub async fn calendar_sync_on(app: tauri::AppHandle, state: State<'_, AppState>, account_id: i64) -> R<String> {
+    let path = state.db_path.clone();
+    let msg = blocking(move || {
+        let c = db::open(&path)?;
+        let acc = db::account(&c, account_id)?;
+        let provider = crate::calsync::provider_for(&acc)
+            .ok_or("Calendar sync works for Gmail and Outlook accounts that sign in with Google or Microsoft.")?;
+        let t = net::oauth_sign_in(&c, provider, &acc.email)?;
+        if t.refresh.is_empty() {
+            return Err("The calendar sign-in didn't last. Try again.".into());
+        }
+        crate::calsync::save_refresh(&c, account_id, &t.refresh)?;
+        let acc = db::account(&c, account_id)?;
+        let o = crate::calsync::sync_account(&c, &acc)?;
+        Ok(format!("Your calendar is synced ({} events).", o.added + o.changed))
+    })
+    .await?;
+    let _ = tauri::Emitter::emit(&app, "calendar-changed", account_id);
+    Ok(msg)
+}
+
+/// Stops syncing the account's calendar; its copy in Tamurt is removed (the server keeps it).
+#[tauri::command]
+pub async fn calendar_sync_off(state: State<'_, AppState>, account_id: i64) -> R<()> {
+    let path = state.db_path.clone();
+    blocking(move || crate::calsync::turn_off(&db::open(&path)?, account_id)).await
+}
+
+/// Syncs every synced calendar now; returns the problems, if any.
+#[tauri::command]
+pub async fn calendar_sync_now(app: tauri::AppHandle, state: State<'_, AppState>) -> R<Vec<String>> {
+    let path = state.db_path.clone();
+    let errors = blocking(move || Ok(crate::calsync::sync_all(&db::open(&path)?).1)).await?;
+    let _ = tauri::Emitter::emit(&app, "calendar-changed", 0);
+    Ok(errors)
+}
+
 /// Turns Outlook's Focused / Other off and forgets that sign-in.
 #[tauri::command]
 pub async fn focused_off(state: State<'_, AppState>, account_id: i64) -> R<()> {

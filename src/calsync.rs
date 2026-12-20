@@ -1,0 +1,670 @@
+//! The calendar of a Google or Outlook account, kept the same in Tamurt and on the server.
+//!
+//! Each synced account gets a calendar of its own in Tamurt ("you@gmail.com"). Events
+//! come from Google Calendar or Outlook (Microsoft Graph) with repeating events spread
+//! out into their days, so both services look alike. Changes made in Tamurt are marked
+//! `dirty` and sent first; deletions wait as `caldel` records until the server has them.
+//! Then the server's events in a window around today replace Tamurt's copies, except
+//! ones still waiting to be sent. A repeating event made in Tamurt stays one event here
+//! (its days on the server are skipped when they come back).
+//!
+//! The sign-in is a separate, calendar-only one (like Focused Inbox's), so turning the
+//! calendar on or off never touches the mail sign-in.
+
+use crate::db::{self, Account, Record};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+type R<T> = Result<T, String>;
+
+const GOOGLE: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+const GRAPH: &str = "https://graph.microsoft.com/v1.0/me";
+pub const MS_SCOPE: &str = "offline_access https://graph.microsoft.com/Calendars.ReadWrite";
+const DAY_MS: i64 = 86_400_000;
+/// events this far back and ahead are kept in step
+const PAST_DAYS: i64 = 180;
+const AHEAD_DAYS: i64 = 400;
+
+static ACCESS: Mutex<Option<HashMap<i64, (String, i64)>>> = Mutex::new(None);
+/// one sync per account at a time (a timer and a quick sync after an edit can meet)
+static BUSY: Mutex<Option<HashSet<i64>>> = Mutex::new(None);
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+/// "google-calendar" or "microsoft-calendar" for accounts that can sync their calendar.
+pub fn provider_for(acc: &Account) -> Option<&'static str> {
+    match acc.oauth_provider.as_str() {
+        "google" => Some("google-calendar"),
+        "microsoft" => Some("microsoft-calendar"),
+        _ => None,
+    }
+}
+
+pub fn save_refresh(conn: &Connection, account_id: i64, refresh: &str) -> R<()> {
+    conn.execute("UPDATE accounts SET cal_refresh=?2 WHERE id=?1", params![account_id, crate::secrets::seal(refresh)?]).map_err(err)?;
+    Ok(())
+}
+
+/// Stops syncing: forgets the calendar sign-in and removes the account's calendar from Tamurt
+/// (the events stay on the server).
+pub fn turn_off(conn: &Connection, account_id: i64) -> R<()> {
+    conn.execute("UPDATE accounts SET cal_refresh='' WHERE id=?1", [account_id]).map_err(err)?;
+    if let Ok(mut m) = ACCESS.lock() {
+        m.get_or_insert_with(HashMap::new).remove(&account_id);
+    }
+    if let Some(cal) = calendar_of(conn, account_id)? {
+        conn.execute("DELETE FROM records WHERE kind IN ('event','task') AND parent_id=?1", [cal.id]).map_err(err)?;
+        conn.execute("DELETE FROM records WHERE id=?1", [cal.id]).map_err(err)?;
+    }
+    conn.execute("DELETE FROM records WHERE kind='caldel' AND json_extract(data,'$.accountId')=?1", [account_id]).map_err(err)?;
+    Ok(())
+}
+
+fn token(conn: &Connection, acc: &Account) -> R<String> {
+    if let Some((t, exp)) = ACCESS.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&acc.id).cloned())) {
+        if exp > db::now_ms() + 60_000 {
+            return Ok(t);
+        }
+    }
+    let provider = provider_for(acc).ok_or("This account can't sync a calendar.")?;
+    let sealed: String = conn.query_row("SELECT cal_refresh FROM accounts WHERE id=?1", [acc.id], |r| r.get(0)).map_err(err)?;
+    let refresh = crate::secrets::open(&sealed);
+    if refresh.is_empty() {
+        return Err("Calendar sync isn't turned on for this account.".into());
+    }
+    let (access, new_refresh, expires_in) = crate::net::refresh_for_scope(conn, provider, &refresh, MS_SCOPE)?;
+    if !new_refresh.is_empty() && new_refresh != refresh {
+        save_refresh(conn, acc.id, &new_refresh)?;
+    }
+    if let Ok(mut m) = ACCESS.lock() {
+        m.get_or_insert_with(HashMap::new).insert(acc.id, (access.clone(), db::now_ms() + expires_in * 1000));
+    }
+    Ok(access)
+}
+
+/// The account's calendar in Tamurt, if it has one.
+pub fn calendar_of(conn: &Connection, account_id: i64) -> R<Option<Record>> {
+    Ok(db::records(conn, "calendar")?.into_iter().find(|r| r.data["sync"]["accountId"].as_i64() == Some(account_id)))
+}
+
+/// The calendar a record belongs to, when it is a synced one: (calendar, account id).
+pub fn synced_calendar(conn: &Connection, calendar_id: i64) -> Option<i64> {
+    let data: String = conn.query_row("SELECT data FROM records WHERE id=?1 AND kind='calendar'", [calendar_id], |r| r.get(0)).ok()?;
+    serde_json::from_str::<Value>(&data).ok()?["sync"]["accountId"].as_i64()
+}
+
+fn ensure_calendar(conn: &Connection, acc: &Account) -> R<Record> {
+    if let Some(c) = calendar_of(conn, acc.id)? {
+        return Ok(c);
+    }
+    let color = if acc.oauth_provider == "google" { "#1a73e8" } else { "#0f6cbd" };
+    let rec = Record {
+        id: 0,
+        kind: "calendar".into(),
+        parent_id: 0,
+        data: json!({ "name": acc.email, "color": color, "visible": true, "readOnly": false,
+                      "sync": { "accountId": acc.id, "provider": provider_for(acc).unwrap_or("") } }),
+    };
+    let id = db::save_record(conn, &rec)?;
+    Ok(Record { id, ..rec })
+}
+
+/// An event as the server has it, in Tamurt's terms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Remote {
+    pub id: String,
+    /// the repeating event this day belongs to
+    pub series: String,
+    pub title: String,
+    pub location: String,
+    pub description: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub reminder: Option<i64>,
+}
+
+fn local_midnight(d: NaiveDate) -> i64 {
+    Local
+        .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
+        .earliest()
+        .map(|t| t.timestamp_millis())
+        .unwrap_or_else(|| Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).timestamp_millis())
+}
+
+fn local_date(ms: i64) -> NaiveDate {
+    Local.timestamp_millis_opt(ms).single().map(|t| t.date_naive()).unwrap_or_else(|| Utc.timestamp_millis_opt(ms).unwrap().date_naive())
+}
+
+fn rfc3339(ms: i64) -> String {
+    Utc.timestamp_millis_opt(ms).single().unwrap_or_default().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+// ---------------------------------------------------------------- Google Calendar
+
+pub fn google_event(v: &Value) -> Option<Remote> {
+    if v["status"].as_str() == Some("cancelled") {
+        return None;
+    }
+    let (start, end, all_day) = if let Some(d) = v["start"]["date"].as_str() {
+        let s = NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
+        let e = v["end"]["date"].as_str().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).unwrap_or(s.succ_opt()?);
+        (local_midnight(s), local_midnight(e), true)
+    } else {
+        let s = DateTime::parse_from_rfc3339(v["start"]["dateTime"].as_str()?).ok()?.timestamp_millis();
+        let e = v["end"]["dateTime"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp_millis()).unwrap_or(s + 3_600_000);
+        (s, e, false)
+    };
+    let reminder = if v["reminders"]["useDefault"].as_bool() == Some(true) {
+        Some(10)
+    } else {
+        v["reminders"]["overrides"].as_array().and_then(|a| a.iter().filter_map(|o| o["minutes"].as_i64()).min())
+    };
+    Some(Remote {
+        id: v["id"].as_str()?.to_string(),
+        series: v["recurringEventId"].as_str().unwrap_or("").to_string(),
+        title: v["summary"].as_str().unwrap_or("(no title)").to_string(),
+        location: v["location"].as_str().unwrap_or("").to_string(),
+        description: v["description"].as_str().unwrap_or("").to_string(),
+        start,
+        end,
+        all_day,
+        reminder,
+    })
+}
+
+fn rrule(d: &Value) -> Option<String> {
+    let until = d["repeatUntil"]
+        .as_i64()
+        .and_then(|u| Utc.timestamp_millis_opt(u).single())
+        .map(|t| format!(";UNTIL={}", t.format("%Y%m%dT235959Z")))
+        .unwrap_or_default();
+    Some(match d["repeat"].as_str()? {
+        "daily" => format!("RRULE:FREQ=DAILY{until}"),
+        "weekdays" => format!("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR{until}"),
+        "weekly" => format!("RRULE:FREQ=WEEKLY{until}"),
+        "monthly" => format!("RRULE:FREQ=MONTHLY{until}"),
+        "yearly" => format!("RRULE:FREQ=YEARLY{until}"),
+        _ => return None,
+    })
+}
+
+pub fn google_body(d: &Value) -> Value {
+    let (start, end) = (d["start"].as_i64().unwrap_or(0), d["end"].as_i64().unwrap_or(0));
+    let all_day = d["allDay"].as_bool().unwrap_or(false);
+    let when = |ms: i64| if all_day { json!({ "date": local_date(ms).format("%Y-%m-%d").to_string() }) } else { json!({ "dateTime": rfc3339(ms) }) };
+    let mut b = json!({
+        "summary": d["title"].as_str().unwrap_or(""),
+        "location": d["location"].as_str().unwrap_or(""),
+        "description": d["description"].as_str().unwrap_or(""),
+        "start": when(start),
+        "end": when(if all_day && end <= start { start + DAY_MS } else { end }),
+        "reminders": match d["reminder"].as_i64() {
+            Some(m) => json!({ "useDefault": false, "overrides": [{ "method": "popup", "minutes": m }] }),
+            None => json!({ "useDefault": false, "overrides": [] }),
+        },
+    });
+    if let Some(r) = rrule(d) {
+        b["recurrence"] = json!([r]);
+    }
+    b
+}
+
+// ---------------------------------------------------------------- Outlook (Microsoft Graph)
+
+fn graph_time(v: &Value) -> Option<NaiveDateTime> {
+    let t = v["dateTime"].as_str()?;
+    NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f").or_else(|_| NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S")).ok()
+}
+
+/// Graph is asked for UTC times. An all-day event is midnight to midnight in its own
+/// time zone; turned into UTC that can be the evening before, so the date is taken
+/// from the middle of its first day.
+pub fn graph_event(v: &Value) -> Option<Remote> {
+    if v["isCancelled"].as_bool() == Some(true) {
+        return None;
+    }
+    let s = graph_time(&v["start"])?;
+    let e = graph_time(&v["end"]).unwrap_or(s + chrono::Duration::hours(1));
+    let all_day = v["isAllDay"].as_bool().unwrap_or(false);
+    let (start, end) = if all_day {
+        let day = |t: NaiveDateTime| (t + chrono::Duration::hours(12)).date();
+        let (ds, de) = (day(s), day(e));
+        (local_midnight(ds), local_midnight(if de > ds { de } else { ds.succ_opt()? }))
+    } else {
+        (Utc.from_utc_datetime(&s).timestamp_millis(), Utc.from_utc_datetime(&e).timestamp_millis())
+    };
+    Some(Remote {
+        id: v["id"].as_str()?.to_string(),
+        series: v["seriesMasterId"].as_str().unwrap_or("").to_string(),
+        title: v["subject"].as_str().filter(|s| !s.is_empty()).unwrap_or("(no title)").to_string(),
+        location: v["location"]["displayName"].as_str().unwrap_or("").to_string(),
+        description: v["body"]["content"].as_str().or(v["bodyPreview"].as_str()).unwrap_or("").trim().to_string(),
+        start,
+        end,
+        all_day,
+        reminder: if v["isReminderOn"].as_bool() == Some(true) { v["reminderMinutesBeforeStart"].as_i64() } else { None },
+    })
+}
+
+pub fn graph_body(d: &Value) -> Value {
+    let (start, end) = (d["start"].as_i64().unwrap_or(0), d["end"].as_i64().unwrap_or(0));
+    let all_day = d["allDay"].as_bool().unwrap_or(false);
+    let when = |ms: i64| {
+        if all_day {
+            json!({ "dateTime": format!("{}T00:00:00", local_date(ms).format("%Y-%m-%d")), "timeZone": "UTC" })
+        } else {
+            json!({ "dateTime": Utc.timestamp_millis_opt(ms).single().unwrap_or_default().format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" })
+        }
+    };
+    let end = if all_day && end <= start { start + DAY_MS } else { end };
+    let mut b = json!({
+        "subject": d["title"].as_str().unwrap_or(""),
+        "body": { "contentType": "text", "content": d["description"].as_str().unwrap_or("") },
+        "location": { "displayName": d["location"].as_str().unwrap_or("") },
+        "start": when(start),
+        "end": when(end),
+        "isAllDay": all_day,
+        "isReminderOn": d["reminder"].as_i64().is_some(),
+        "reminderMinutesBeforeStart": d["reminder"].as_i64().unwrap_or(15),
+    });
+    let first = local_date(start);
+    let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    let pattern = match d["repeat"].as_str().unwrap_or("none") {
+        "daily" => Some(json!({ "type": "daily", "interval": 1 })),
+        "weekdays" => Some(json!({ "type": "weekly", "interval": 1, "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"] })),
+        "weekly" => Some(json!({ "type": "weekly", "interval": 1, "daysOfWeek": [days[first.weekday().num_days_from_sunday() as usize]] })),
+        "monthly" => Some(json!({ "type": "absoluteMonthly", "interval": 1, "dayOfMonth": first.day() })),
+        "yearly" => Some(json!({ "type": "absoluteYearly", "interval": 1, "dayOfMonth": first.day(), "month": first.month() })),
+        _ => None,
+    };
+    if let Some(p) = pattern {
+        let range = match d["repeatUntil"].as_i64() {
+            Some(u) => json!({ "type": "endDate", "startDate": first.format("%Y-%m-%d").to_string(), "endDate": local_date(u).format("%Y-%m-%d").to_string() }),
+            None => json!({ "type": "noEnd", "startDate": first.format("%Y-%m-%d").to_string() }),
+        };
+        b["recurrence"] = json!({ "pattern": p, "range": range });
+    }
+    b
+}
+
+// ---------------------------------------------------------------- talking to the server
+
+fn explain(provider: &str, code: u16, body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    let msg = v["error"]["message"].as_str().or(v["error_description"].as_str()).unwrap_or(body).to_string();
+    if provider == "google-calendar" && (body.contains("accessNotConfigured") || body.contains("SERVICE_DISABLED")) {
+        return "Google Calendar isn't switched on for Tamurt yet. It will work once the developer enables the Google Calendar API.".into();
+    }
+    match code {
+        401 => "The calendar sign-in has expired. Turn calendar sync off and on again in Account Settings.".into(),
+        403 => format!("The calendar refused Tamurt: {msg}"),
+        _ => format!("The calendar server answered {code}: {msg}"),
+    }
+}
+
+fn call(provider: &str, method: &str, url: &str, token: &str, body: Option<&Value>) -> R<Value> {
+    let agent = crate::net::agent()?;
+    let mut req = agent.request(method, url).set("Authorization", &format!("Bearer {token}"));
+    if provider == "microsoft-calendar" {
+        req = req.set("Prefer", "outlook.timezone=\"UTC\", outlook.body-content-type=\"text\"");
+    }
+    let resp = match body {
+        Some(b) => req.send_json(b.clone()),
+        None => req.call(),
+    };
+    match resp {
+        Ok(r) => {
+            let text = r.into_string().map_err(err)?;
+            Ok(if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) })
+        }
+        // already gone from the server: that's what a delete wanted
+        Err(ureq::Error::Status(404 | 410, _)) if method == "DELETE" => Ok(Value::Null),
+        Err(ureq::Error::Status(code, r)) => Err(explain(provider, code, &r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("Couldn't reach the calendar: {e}")),
+    }
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+fn list_remote(provider: &str, token: &str) -> R<Vec<Remote>> {
+    let now = db::now_ms();
+    let (from, to) = (now - PAST_DAYS * DAY_MS, now + AHEAD_DAYS * DAY_MS);
+    let mut out = vec![];
+    if provider == "google-calendar" {
+        let mut page = String::new();
+        for _ in 0..40 {
+            let url = format!(
+                "{GOOGLE}?singleEvents=true&maxResults=2500&timeMin={}&timeMax={}{}",
+                enc(&rfc3339(from)),
+                enc(&rfc3339(to)),
+                if page.is_empty() { String::new() } else { format!("&pageToken={}", enc(&page)) }
+            );
+            let v = call(provider, "GET", &url, token, None)?;
+            out.extend(v["items"].as_array().into_iter().flatten().filter_map(google_event));
+            match v["nextPageToken"].as_str() {
+                Some(p) if !p.is_empty() => page = p.to_string(),
+                _ => break,
+            }
+        }
+    } else {
+        let mut url = format!(
+            "{GRAPH}/calendarView?startDateTime={}&endDateTime={}&$top=500&$select=id,subject,location,body,bodyPreview,start,end,isAllDay,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,isCancelled",
+            enc(&rfc3339(from)),
+            enc(&rfc3339(to))
+        );
+        for _ in 0..40 {
+            let v = call(provider, "GET", &url, token, None)?;
+            out.extend(v["value"].as_array().into_iter().flatten().filter_map(graph_event));
+            match v["@odata.nextLink"].as_str() {
+                Some(n) => url = n.to_string(),
+                None => break,
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn event_url(provider: &str, id: &str) -> String {
+    if provider == "google-calendar" { format!("{GOOGLE}/{}", enc(id)) } else { format!("{GRAPH}/events/{}", enc(id)) }
+}
+
+fn push_event(provider: &str, token: &str, d: &Value) -> R<String> {
+    let body = if provider == "google-calendar" { google_body(d) } else { graph_body(d) };
+    let id = d["remoteId"].as_str().unwrap_or("");
+    let v = if id.is_empty() {
+        let url = if provider == "google-calendar" { GOOGLE.to_string() } else { format!("{GRAPH}/events") };
+        call(provider, "POST", &url, token, Some(&body))?
+    } else {
+        call(provider, "PATCH", &event_url(provider, id), token, Some(&body))?
+    };
+    Ok(v["id"].as_str().unwrap_or(id).to_string())
+}
+
+/// What a sync did.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Outcome {
+    pub sent: usize,
+    pub added: usize,
+    pub changed: usize,
+    pub removed: usize,
+}
+
+/// Puts the server's copy of an event into Tamurt's event data; true when something changed.
+pub fn apply_remote(d: &mut Value, r: &Remote) -> bool {
+    let new = json!({
+        "title": r.title, "location": r.location, "description": r.description,
+        "start": r.start, "end": r.end, "allDay": r.all_day, "reminder": r.reminder,
+    });
+    let mut changed = false;
+    for (k, v) in new.as_object().unwrap() {
+        if d[k] != *v {
+            d[k] = v.clone();
+            changed = true;
+        }
+    }
+    if d["remoteId"].as_str() != Some(r.id.as_str()) {
+        d["remoteId"] = json!(r.id);
+        changed = true;
+    }
+    if d["repeat"].as_str().is_none() {
+        d["repeat"] = json!("none");
+        changed = true;
+    }
+    changed
+}
+
+/// Brings the server's events into the calendar `cal` (the pure part of a sync, tested below).
+pub fn merge(conn: &Connection, cal: i64, remote: &[Remote], window: (i64, i64)) -> R<Outcome> {
+    let mut out = Outcome::default();
+    let local: Vec<Record> = db::records(conn, "event")?.into_iter().filter(|r| r.parent_id == cal).collect();
+    // repeating events made in Tamurt stay one event; their days from the server are skipped
+    let masters: HashSet<String> = local
+        .iter()
+        .filter(|r| r.data["repeat"].as_str().unwrap_or("none") != "none")
+        .filter_map(|r| r.data["remoteId"].as_str().filter(|s| !s.is_empty()).map(String::from))
+        .collect();
+    let by_remote: HashMap<String, &Record> = local.iter().filter_map(|r| Some((r.data["remoteId"].as_str().filter(|s| !s.is_empty())?.to_string(), r))).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    for r in remote {
+        if !r.series.is_empty() && masters.contains(&r.series) {
+            seen.insert(r.series.clone());
+            continue;
+        }
+        seen.insert(r.id.clone());
+        match by_remote.get(&r.id) {
+            Some(rec) if rec.data["dirty"].as_bool() == Some(true) => {} // ours waits to be sent
+            Some(rec) => {
+                let mut d = rec.data.clone();
+                if apply_remote(&mut d, r) {
+                    db::save_record(conn, &Record { data: d, ..(*rec).clone() })?;
+                    out.changed += 1;
+                }
+            }
+            None => {
+                let mut d = json!({});
+                apply_remote(&mut d, r);
+                db::save_record(conn, &Record { id: 0, kind: "event".into(), parent_id: cal, data: d })?;
+                out.added += 1;
+            }
+        }
+    }
+    for rec in &local {
+        let Some(id) = rec.data["remoteId"].as_str().filter(|s| !s.is_empty()) else { continue };
+        let start = rec.data["start"].as_i64().unwrap_or(0);
+        let in_window = start >= window.0 && start <= window.1 || masters.contains(id);
+        if in_window && rec.data["dirty"].as_bool() != Some(true) && !seen.contains(id) {
+            conn.execute("DELETE FROM records WHERE id=?1", [rec.id]).map_err(err)?;
+            out.removed += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Sends Tamurt's changes, then brings in the server's events.
+pub fn sync_account(conn: &Connection, acc: &Account) -> R<Outcome> {
+    {
+        let mut b = BUSY.lock().map_err(err)?;
+        if !b.get_or_insert_with(HashSet::new).insert(acc.id) {
+            return Ok(Outcome::default());
+        }
+    }
+    let r = sync_inner(conn, acc);
+    if let Ok(mut b) = BUSY.lock() {
+        b.get_or_insert_with(HashSet::new).remove(&acc.id);
+    }
+    r
+}
+
+fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
+    let provider = provider_for(acc).ok_or("This account can't sync a calendar.")?;
+    let token = token(conn, acc)?;
+    let cal = ensure_calendar(conn, acc)?;
+    let mut sent = 0;
+    // deletions made in Tamurt
+    for del in db::records(conn, "caldel")?.into_iter().filter(|r| r.data["accountId"].as_i64() == Some(acc.id)) {
+        let id = del.data["remoteId"].as_str().unwrap_or("");
+        if !id.is_empty() {
+            call(provider, "DELETE", &event_url(provider, id), &token, None)?;
+        }
+        conn.execute("DELETE FROM records WHERE id=?1", [del.id]).map_err(err)?;
+        sent += 1;
+    }
+    // new and changed events
+    for rec in db::records(conn, "event")?.into_iter().filter(|r| r.parent_id == cal.id && r.data["dirty"].as_bool() == Some(true)) {
+        let id = push_event(provider, &token, &rec.data)?;
+        let mut d = rec.data.clone();
+        d["remoteId"] = json!(id);
+        d.as_object_mut().map(|o| o.remove("dirty"));
+        db::save_record(conn, &Record { data: d, ..rec })?;
+        sent += 1;
+    }
+    let remote = list_remote(provider, &token)?;
+    let now = db::now_ms();
+    let mut out = merge(conn, cal.id, &remote, (now - PAST_DAYS * DAY_MS, now + AHEAD_DAYS * DAY_MS))?;
+    out.sent = sent;
+    db::set_setting(conn, &format!("calendar.lastSync.{}", acc.id), &json!(now))?;
+    Ok(out)
+}
+
+/// An event in a synced calendar was saved in Tamurt: mark it to be sent.
+/// Returns the account to sync, if any.
+pub fn note_saved(conn: &Connection, event_id: i64) -> Option<i64> {
+    let (parent, data): (i64, String) = conn.query_row("SELECT parent_id, data FROM records WHERE id=?1 AND kind='event'", [event_id], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+    let account = synced_calendar(conn, parent)?;
+    let mut d: Value = serde_json::from_str(&data).ok()?;
+    d["dirty"] = json!(true);
+    conn.execute("UPDATE records SET data=?2 WHERE id=?1", params![event_id, d.to_string()]).ok()?;
+    Some(account)
+}
+
+/// An event is about to be deleted in Tamurt: remember to delete it on the server too.
+pub fn note_deleting(conn: &Connection, event_id: i64) -> Option<i64> {
+    let (parent, data): (i64, String) = conn.query_row("SELECT parent_id, data FROM records WHERE id=?1 AND kind='event'", [event_id], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+    let account = synced_calendar(conn, parent)?;
+    let d: Value = serde_json::from_str(&data).ok()?;
+    let remote = d["remoteId"].as_str().unwrap_or("");
+    if !remote.is_empty() {
+        db::save_record(conn, &Record { id: 0, kind: "caldel".into(), parent_id: 0, data: json!({ "accountId": account, "remoteId": remote }) }).ok()?;
+    }
+    Some(account)
+}
+
+/// Syncs every account that has calendar sync on; returns how many accounts synced.
+pub fn sync_all(conn: &Connection) -> (usize, Vec<String>) {
+    let mut n = 0;
+    let mut errors = vec![];
+    for acc in db::accounts(conn).unwrap_or_default().into_iter().filter(|a| a.calendar_sync) {
+        match sync_account(conn, &acc) {
+            Ok(_) => n += 1,
+            Err(e) => errors.push(format!("{}: {e}", acc.email)),
+        }
+    }
+    (n, errors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> (Connection, i64) {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        let cal = db::save_record(&c, &Record { id: 0, kind: "calendar".into(), parent_id: 0, data: json!({ "name": "me@gmail.com", "sync": { "accountId": 1 } }) }).unwrap();
+        (c, cal)
+    }
+
+    #[test]
+    fn google_events_are_read() {
+        let timed = google_event(&json!({
+            "id": "abc", "status": "confirmed", "summary": "Group meeting", "location": "ExWi B5",
+            "start": { "dateTime": "2026-12-25T10:00:00+01:00" }, "end": { "dateTime": "2026-12-25T11:00:00+01:00" },
+            "reminders": { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 30 }, { "method": "email", "minutes": 60 }] }
+        }))
+        .unwrap();
+        assert_eq!(timed.title, "Group meeting");
+        assert_eq!(timed.start, Utc.with_ymd_and_hms(2026, 12, 25, 9, 0, 0).unwrap().timestamp_millis());
+        assert_eq!(timed.end - timed.start, 3_600_000);
+        assert_eq!(timed.reminder, Some(30));
+        assert!(!timed.all_day);
+        let day = google_event(&json!({ "id": "d", "summary": "Holiday", "start": { "date": "2026-12-25" }, "end": { "date": "2026-12-26" }, "recurringEventId": "s1" })).unwrap();
+        assert!(day.all_day);
+        assert_eq!(day.start, local_midnight(NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()));
+        assert_eq!(day.series, "s1");
+        assert!(google_event(&json!({ "id": "x", "status": "cancelled" })).is_none());
+    }
+
+    #[test]
+    fn outlook_events_are_read() {
+        let timed = graph_event(&json!({
+            "id": "AAMk", "subject": "DEMI & CHEAC", "start": { "dateTime": "2026-12-24T13:00:00.0000000", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-12-24T14:30:00.0000000", "timeZone": "UTC" }, "isAllDay": false,
+            "isReminderOn": true, "reminderMinutesBeforeStart": 15, "location": { "displayName": "Room 2" }, "body": { "content": " Agenda " }
+        }))
+        .unwrap();
+        assert_eq!(timed.start, Utc.with_ymd_and_hms(2026, 12, 24, 13, 0, 0).unwrap().timestamp_millis());
+        assert_eq!(timed.reminder, Some(15));
+        assert_eq!(timed.location, "Room 2");
+        assert_eq!(timed.description, "Agenda");
+        // an all-day event in Bern comes back in UTC as the evening before
+        let day = graph_event(&json!({ "id": "D", "subject": "Christmas", "isAllDay": true,
+            "start": { "dateTime": "2026-12-24T23:00:00.0000000" }, "end": { "dateTime": "2026-12-25T23:00:00.0000000" } })).unwrap();
+        assert_eq!(day.start, local_midnight(NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()));
+        assert_eq!(day.end, local_midnight(NaiveDate::from_ymd_opt(2026, 12, 26).unwrap()));
+        assert!(graph_event(&json!({ "id": "C", "isCancelled": true, "start": { "dateTime": "2026-12-24T13:00:00" } })).is_none());
+    }
+
+    #[test]
+    fn events_are_written_for_each_service() {
+        let start = Utc.with_ymd_and_hms(2027, 1, 4, 9, 0, 0).unwrap().timestamp_millis();
+        let d = json!({ "title": "Lab", "start": start, "end": start + 3_600_000, "allDay": false, "repeat": "weekly", "reminder": 10, "description": "", "location": "" });
+        let g = google_body(&d);
+        assert_eq!(g["start"]["dateTime"], "2027-01-04T09:00:00Z");
+        assert_eq!(g["recurrence"][0], "RRULE:FREQ=WEEKLY");
+        assert_eq!(g["reminders"]["overrides"][0]["minutes"], 10);
+        let m = graph_body(&d);
+        assert_eq!(m["start"]["dateTime"], "2027-01-04T09:00:00");
+        assert_eq!(m["recurrence"]["pattern"]["type"], "weekly");
+        assert!(m["isReminderOn"].as_bool().unwrap());
+        let day = local_midnight(NaiveDate::from_ymd_opt(2027, 1, 6).unwrap());
+        let a = json!({ "title": "Away", "start": day, "end": day + DAY_MS, "allDay": true, "repeat": "none", "reminder": null });
+        assert_eq!(google_body(&a)["start"]["date"], "2027-01-06");
+        assert_eq!(google_body(&a)["end"]["date"], "2027-01-07");
+        assert!(google_body(&a)["recurrence"].is_null());
+        assert_eq!(graph_body(&a)["start"]["dateTime"], "2027-01-06T00:00:00");
+        assert!(!graph_body(&a)["isReminderOn"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn the_server_copy_is_merged_in() {
+        let (c, cal) = db();
+        let now = db::now_ms();
+        let ev = |id: &str, title: &str, series: &str| Remote {
+            id: id.into(), series: series.into(), title: title.into(), location: String::new(), description: String::new(),
+            start: now + DAY_MS, end: now + DAY_MS + 3_600_000, all_day: false, reminder: None,
+        };
+        let w = (now - 10 * DAY_MS, now + 10 * DAY_MS);
+        let o = merge(&c, cal, &[ev("a", "Seminar", ""), ev("b", "Lunch", "")], w).unwrap();
+        assert_eq!((o.added, o.changed, o.removed), (2, 0, 0));
+        // renamed on the phone, and Lunch deleted there
+        let o = merge(&c, cal, &[ev("a", "Seminar moved", "")], w).unwrap();
+        assert_eq!((o.added, o.changed, o.removed), (0, 1, 1));
+        let titles: Vec<String> = db::records(&c, "event").unwrap().iter().map(|r| r.data["title"].as_str().unwrap().to_string()).collect();
+        assert_eq!(titles, vec!["Seminar moved"]);
+        // an edit in Tamurt not sent yet is kept as it is
+        let rec = db::records(&c, "event").unwrap().remove(0);
+        db::save_record(&c, &Record { data: json!({ "title": "Mine", "remoteId": "a", "dirty": true, "start": now }), ..rec }).unwrap();
+        let o = merge(&c, cal, &[ev("a", "Seminar moved", "")], w).unwrap();
+        assert_eq!(o.changed, 0);
+        assert_eq!(db::records(&c, "event").unwrap()[0].data["title"], "Mine");
+        // a repeating event made in Tamurt: its days from the server don't come in as copies
+        db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: cal, data: json!({ "title": "Gym", "repeat": "weekly", "remoteId": "series1", "start": now }) }).unwrap();
+        let o = merge(&c, cal, &[ev("a", "Seminar moved", ""), ev("series1_1", "Gym", "series1"), ev("series1_2", "Gym", "series1")], w).unwrap();
+        assert_eq!((o.added, o.removed), (0, 0));
+        assert_eq!(db::records(&c, "event").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn edits_and_deletions_in_tamurt_are_queued() {
+        let (c, cal) = db();
+        let id = db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: cal, data: json!({ "title": "Talk", "remoteId": "r9" }) }).unwrap();
+        assert_eq!(note_saved(&c, id), Some(1));
+        assert_eq!(db::records(&c, "event").unwrap()[0].data["dirty"], true);
+        assert_eq!(note_deleting(&c, id), Some(1));
+        let q = db::records(&c, "caldel").unwrap();
+        assert_eq!(q[0].data["remoteId"], "r9");
+        // events in Tamurt's own calendars are left alone
+        let own = db::save_record(&c, &Record { id: 0, kind: "calendar".into(), parent_id: 0, data: json!({ "name": "My Calendar" }) }).unwrap();
+        let e = db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: own, data: json!({ "title": "x" }) }).unwrap();
+        assert_eq!(note_saved(&c, e), None);
+    }
+}
