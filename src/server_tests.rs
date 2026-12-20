@@ -672,3 +672,82 @@ fn copies_reach_the_server() {
     sync_until_done(&c, &acc);
     assert_eq!(folder_count(&c, &acc, "Projects"), 1);
 }
+
+#[test]
+fn filters_change_the_server_too() {
+    let (c, acc) = need_server!("filters");
+    let c = on_disk(c);
+    let mut s = admin(&c, &acc);
+    s.create("Projects").unwrap();
+    for n in 1..=5 {
+        append(&mut s, "INBOX", &mail(n, &format!("Lab notes {n}")));
+    }
+    let _ = s.logout();
+    sync_until_done(&c, &acc);
+    let projects: i64 = c.query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path='Projects'", [acc.id], |r| r.get(0)).unwrap();
+    let filter = serde_json::json!({
+        "name": "Lab notes to Projects", "enabled": true, "manual": true, "matchAll": true,
+        "conditions": [{"field": "subject", "op": "contains", "value": "Lab notes"}],
+        "actions": [{"kind": "star", "value": ""}, {"kind": "moveTo", "value": projects}]
+    });
+    let ids: Vec<i64> = c.prepare("SELECT id FROM messages WHERE account_id=?1 AND subject LIKE 'Lab notes%'").unwrap()
+        .query_map([acc.id], |r| r.get(0)).unwrap().flatten().collect();
+    assert_eq!(ids.len(), 5);
+    crate::commands::batch_moves(&c, || {
+        for id in &ids {
+            assert!(crate::filters::matches(&c, &filter, *id).unwrap());
+            crate::filters::apply_actions(&c, &filter, *id).unwrap();
+        }
+        Ok(())
+    })
+    .unwrap();
+    crate::commands::server_queue_flush();
+    let mut s = admin(&c, &acc);
+    s.select("INBOX").unwrap();
+    assert!(s.uid_search("SUBJECT \"Lab notes\"").unwrap().is_empty(), "nothing left in the Inbox on the server");
+    s.select("Projects").unwrap();
+    let moved = s.uid_search("SUBJECT \"Lab notes\" FLAGGED").unwrap();
+    assert_eq!(moved.len(), 5, "all five are in Projects on the server, starred");
+    let _ = s.logout();
+    // and the next sync agrees: nothing comes back to the Inbox
+    sync_until_done(&c, &acc);
+    assert_eq!(folder_count(&c, &acc, "Projects"), 5);
+    assert_eq!(folder_count(&c, &acc, "INBOX"), 0);
+}
+
+#[test]
+fn undo_right_after_a_move_reaches_the_server() {
+    let (c, acc) = need_server!("undo");
+    let c = on_disk(c);
+    let mut s = admin(&c, &acc);
+    append(&mut s, "INBOX", &mail(1, "Oops deleted"));
+    s.create("Trash").unwrap();
+    let _ = s.logout();
+    sync_until_done(&c, &acc);
+    let (id, _) = uid_of(&c, &acc, "Oops deleted");
+    let by_path = |p: &str| -> i64 { c.query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path=?2", params![acc.id, p], |r| r.get(0)).unwrap() };
+    let (inbox, trash) = (by_path("INBOX"), by_path("Trash"));
+    // deleted, then Ctrl+Z at once, then starred: before any sync learns the new server number
+    crate::commands::move_everywhere(&c, &[id], trash).unwrap();
+    crate::commands::move_everywhere(&c, &[id], inbox).unwrap();
+    crate::commands::flag_everywhere(&c, &[id], "star");
+    crate::commands::server_queue_flush();
+    assert_eq!(server_folders_with(&c, &acc, "Oops deleted"), vec!["INBOX".to_string()], "back in the Inbox only");
+    assert!(flags_of(&c, &acc, "INBOX", "Oops deleted").contains("Flagged"));
+    sync_until_done(&c, &acc);
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE account_id=?1 AND subject='Oops deleted'", [acc.id], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "and no duplicate here after the next sync");
+}
+
+fn server_folders_with(c: &Connection, acc: &crate::db::Account, subject: &str) -> Vec<String> {
+    let mut s = admin(c, acc);
+    let mut out = vec![];
+    for f in ["INBOX", "Trash"] {
+        s.select(f).unwrap();
+        if !s.uid_search(format!("SUBJECT \"{subject}\"")).unwrap().is_empty() {
+            out.push(f.to_string());
+        }
+    }
+    let _ = s.logout();
+    out
+}

@@ -172,13 +172,13 @@ pub fn apply_actions(conn: &Connection, filter: &Value, msg_id: i64) -> R<bool> 
         match kind {
             "moveTo" => {
                 if let Some(fid) = value.as_i64().or_else(|| value.as_str().and_then(|s| s.parse().ok())) {
-                    conn.execute("UPDATE messages SET folder_id=?2 WHERE id=?1", params![msg_id, fid]).map_err(err)?;
+                    crate::commands::move_everywhere(conn, &[msg_id], fid)?;
                     keep_going = false;
                 }
             }
             "copyTo" => {
                 if let Some(fid) = value.as_i64().or_else(|| value.as_str().and_then(|s| s.parse().ok())) {
-                    crate::commands::copy_message_to(conn, msg_id, fid)?;
+                    crate::commands::copy_everywhere(conn, msg_id, fid)?;
                 }
             }
             "addTag" => {
@@ -196,12 +196,15 @@ pub fn apply_actions(conn: &Connection, filter: &Value, msg_id: i64) -> R<bool> 
             }
             "markRead" => {
                 conn.execute("UPDATE messages SET is_read=1 WHERE id=?1", [msg_id]).map_err(err)?;
+                crate::commands::flag_everywhere(conn, &[msg_id], "read");
             }
             "markUnread" => {
                 conn.execute("UPDATE messages SET is_read=0 WHERE id=?1", [msg_id]).map_err(err)?;
+                crate::commands::flag_everywhere(conn, &[msg_id], "unread");
             }
             "star" => {
                 conn.execute("UPDATE messages SET starred=1 WHERE id=?1", [msg_id]).map_err(err)?;
+                crate::commands::flag_everywhere(conn, &[msg_id], "star");
             }
             "setPriority" => {
                 let p: i64 = value.as_i64().or_else(|| value.as_str().and_then(|s| s.parse().ok())).unwrap_or(3);
@@ -218,7 +221,7 @@ pub fn apply_actions(conn: &Connection, filter: &Value, msg_id: i64) -> R<bool> 
                     .query_row("SELECT account_id FROM messages WHERE id=?1", [msg_id], |r| r.get(0))
                     .map_err(err)?;
                 let trash = db::ensure_role_folder(conn, acc, "trash")?;
-                conn.execute("UPDATE messages SET folder_id=?2 WHERE id=?1", params![msg_id, trash]).map_err(err)?;
+                crate::commands::move_everywhere(conn, &[msg_id], trash)?;
                 keep_going = false;
             }
             "stop" => keep_going = false,

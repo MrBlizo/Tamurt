@@ -773,10 +773,12 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         if is_junk {
             if acc.junk_mark_read {
                 c.execute("UPDATE messages SET is_read=1 WHERE id=?1", [id]).map_err(err)?;
+                crate::commands::flag_everywhere(c, &[id], "read");
             }
             if acc.junk_move {
                 let j = db::ensure_role_folder(c, acc.id, "junk")?;
-                c.execute("UPDATE messages SET folder_id=?2 WHERE id=?1", params![id, j]).map_err(err)?;
+                // on the server too, or the next sync would bring it back to the Inbox
+                crate::commands::move_everywhere(c, &[id], j)?;
             }
         }
     }

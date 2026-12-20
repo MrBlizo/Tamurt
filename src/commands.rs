@@ -228,7 +228,9 @@ pub(crate) fn remote_items(c: &Connection, ids: &[i64]) -> Vec<(i64, String, i64
     let mut out = vec![];
     for id in ids {
         if let Ok(r) = c.query_row(
-            "SELECT m.account_id, f.remote_path, m.remote_uid FROM messages m JOIN folders f ON f.id=m.folder_id JOIN accounts a ON a.id=m.account_id WHERE m.id=?1 AND a.kind='imap' AND m.remote_uid>0",
+            // a negative number means "not known yet" (just moved): the server job finds it by its Message-ID
+            "SELECT m.account_id, f.remote_path, CASE WHEN m.remote_uid>0 THEN m.remote_uid ELSE -m.id END FROM messages m JOIN folders f ON f.id=m.folder_id JOIN accounts a ON a.id=m.account_id \
+             WHERE m.id=?1 AND a.kind='imap' AND (m.remote_uid>0 OR m.message_id<>'')",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ) {
@@ -302,10 +304,13 @@ pub(crate) fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)
 /// Moves messages on the server to the folder `dest` (best effort, in the background).
 /// Only messages of the folder's own account move; others stay as they are on their server.
 fn push_move(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64) {
+    push_move_at(state.db_path.clone(), items, dest);
+}
+
+fn push_move_at(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, dest: i64) {
     if items.is_empty() {
         return;
     }
-    let path = state.db_path.clone();
     server_queue(Box::new(move || {
         let Ok(c) = db::open(&path) else { return };
         let Ok((dest_acc, dest_path)) =
@@ -323,6 +328,67 @@ fn push_move(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64) {
             }
         }
     }));
+}
+
+fn db_file(c: &Connection) -> Option<std::path::PathBuf> {
+    c.path().filter(|p| !p.is_empty()).map(std::path::PathBuf::from)
+}
+
+thread_local! {
+    /// While filters run over a whole folder, server moves are collected and sent together.
+    static MOVE_BATCH: std::cell::RefCell<Option<std::collections::BTreeMap<i64, Vec<(i64, String, i64)>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Moves emails here and on their server (filters and the junk filter use this).
+pub(crate) fn move_everywhere(c: &Connection, ids: &[i64], dest: i64) -> R<()> {
+    let remote = remote_items(c, ids);
+    for id in ids {
+        local_move(c, *id, dest)?;
+    }
+    let batched = MOVE_BATCH.with(|b| {
+        if let Some(map) = b.borrow_mut().as_mut() {
+            map.entry(dest).or_default().extend(remote.iter().cloned());
+            true
+        } else {
+            false
+        }
+    });
+    if !batched {
+        if let Some(p) = db_file(c) {
+            push_move_at(p, remote, dest);
+        }
+    }
+    Ok(())
+}
+
+/// Runs `f` with server moves collected, then sends one move per destination folder.
+pub(crate) fn batch_moves<T>(c: &Connection, f: impl FnOnce() -> R<T>) -> R<T> {
+    MOVE_BATCH.with(|b| *b.borrow_mut() = Some(Default::default()));
+    let r = f();
+    let collected = MOVE_BATCH.with(|b| b.borrow_mut().take()).unwrap_or_default();
+    if let Some(p) = db_file(c) {
+        for (dest, items) in collected {
+            push_move_at(p.clone(), items, dest);
+        }
+    }
+    r
+}
+
+/// Copies an email here and on its server.
+pub(crate) fn copy_everywhere(c: &Connection, id: i64, dest: i64) -> R<i64> {
+    let remote = remote_items(c, &[id]);
+    let n = copy_message_to(c, id, dest)?;
+    if let Some(p) = db_file(c) {
+        push_copy_at(p, remote, dest, vec![n]);
+    }
+    Ok(n)
+}
+
+/// Sends a flag change (read, unread, star, unstar) to the server.
+pub(crate) fn flag_everywhere(c: &Connection, ids: &[i64], op: &'static str) {
+    if let Some(p) = db_file(c) {
+        push_items(p, remote_items(c, ids), op);
+    }
 }
 
 /// Moves one message to a local folder. When that folder already has a copy
@@ -481,7 +547,10 @@ pub fn move_messages(state: State<AppState>, ids: Vec<i64>, folder_id: i64, copy
 /// Copies on the server: within an account the server copies; to another account
 /// the email is uploaded there. The next sync matches the copy here by its Message-ID.
 pub(crate) fn push_copy(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64, new_ids: Vec<i64>) {
-    let path = state.db_path.clone();
+    push_copy_at(state.db_path.clone(), items, dest, new_ids);
+}
+
+fn push_copy_at(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, dest: i64, new_ids: Vec<i64>) {
     let Ok(c) = db::open(&path) else { return };
     let Ok(dest_acc) = c.query_row("SELECT account_id FROM folders WHERE id=?1", [dest], |r| r.get::<_, i64>(0)) else { return };
     // emails already on the same account's server are copied by the server;
@@ -490,6 +559,10 @@ pub(crate) fn push_copy(state: &AppState, items: Vec<(i64, String, i64)>, dest: 
     let on_server: std::collections::HashSet<String> = same
         .iter()
         .filter_map(|(_, p, u)| {
+            if *u < 0 {
+                // just moved: on the server, number not known yet
+                return c.query_row("SELECT message_id FROM messages WHERE id=?1", [-u], |r| r.get(0)).ok();
+            }
             c.query_row("SELECT message_id FROM messages WHERE remote_uid=?2 AND folder_id IN (SELECT id FROM folders WHERE account_id=?1 AND remote_path=?3)", params![dest_acc, u, p], |r| r.get(0)).ok()
         })
         .collect();
@@ -500,7 +573,7 @@ pub(crate) fn push_copy(state: &AppState, items: Vec<(i64, String, i64)>, dest: 
             mid.is_empty() || !on_server.contains(&mid)
         })
         .collect();
-    push_upload(state, upload, dest);
+    push_upload_at(path.clone(), upload, dest);
     if same.is_empty() {
         return;
     }
@@ -518,10 +591,13 @@ pub(crate) fn push_copy(state: &AppState, items: Vec<(i64, String, i64)>, dest: 
 
 /// Uploads emails (by their id here) into a folder on its account's server.
 fn push_upload(state: &AppState, ids: Vec<i64>, dest: i64) {
+    push_upload_at(state.db_path.clone(), ids, dest);
+}
+
+fn push_upload_at(path: std::path::PathBuf, ids: Vec<i64>, dest: i64) {
     if ids.is_empty() {
         return;
     }
-    let path = state.db_path.clone();
     server_queue(Box::new(move || {
         let Ok(c) = db::open(&path) else { return };
         let Ok((dest_acc, dest_path)) =
@@ -852,16 +928,20 @@ pub fn run_filters(state: State<AppState>, folder_id: i64, filter_id: Option<i64
         })
         .collect();
     let mut hits = 0;
-    for id in ids {
-        for f in &list {
-            if crate::filters::matches(&c, f, id)? {
-                hits += 1;
-                if !crate::filters::apply_actions(&c, f, id)? {
-                    break;
+    // one server move per destination, not one per email
+    batch_moves(&c, || {
+        for id in ids {
+            for f in &list {
+                if crate::filters::matches(&c, f, id)? {
+                    hits += 1;
+                    if !crate::filters::apply_actions(&c, f, id)? {
+                        break;
+                    }
                 }
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(hits)
 }
 

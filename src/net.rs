@@ -1417,12 +1417,16 @@ pub fn imap_push(conn: &Connection, acc: &Account, items: &[(String, i64)], op: 
     let uidplus = s.capabilities().map(|c| c.has_str("UIDPLUS")).unwrap_or(false);
     let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
     for (p, u) in items {
-        if !p.is_empty() && *u > 0 {
+        if !p.is_empty() && *u != 0 {
             by_folder.entry(p.clone()).or_default().push(*u);
         }
     }
     for (path, uids) in by_folder {
         s.select(&path).map_err(err)?;
+        let uids = resolve_uids(conn, &mut s, &uids);
+        if uids.is_empty() {
+            continue;
+        }
         let set = uid_set(&uids);
         let q = match op {
             "read" => "+FLAGS.SILENT (\\Seen)",
@@ -1441,6 +1445,29 @@ pub fn imap_push(conn: &Connection, acc: &Account, items: &[(String, i64)], op: 
     Ok(())
 }
 
+/// Turns "not known yet" numbers (minus the local id) into server numbers, by Message-ID,
+/// in the folder that is selected. Emails the server doesn't have are left out.
+fn resolve_uids(conn: &Connection, s: &mut ImapSession, uids: &[i64]) -> Vec<i64> {
+    let mut out = vec![];
+    for &u in uids {
+        if u > 0 {
+            out.push(u);
+            continue;
+        }
+        let Ok(mid) = conn.query_row("SELECT message_id FROM messages WHERE id=?1", [-u], |r| r.get::<_, String>(0)) else { continue };
+        let mid = mid.replace('"', "");
+        if mid.is_empty() {
+            continue;
+        }
+        if let Ok(found) = s.uid_search(format!("HEADER Message-ID \"{mid}\"")) {
+            out.extend(found.into_iter().map(i64::from));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Moves messages to another folder on the IMAP server.
 /// Uses MOVE when the server has it, else COPY then delete from the source.
 pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest: &str) -> R<()> {
@@ -1454,12 +1481,16 @@ pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
         .unwrap_or((false, false));
     let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
     for (p, u) in items {
-        if !p.is_empty() && *u > 0 && p != dest {
+        if !p.is_empty() && *u != 0 && p != dest {
             by_folder.entry(p.clone()).or_default().push(*u);
         }
     }
     for (path, uids) in by_folder {
         s.select(&path).map_err(err)?;
+        let uids = resolve_uids(conn, &mut s, &uids);
+        if uids.is_empty() {
+            continue;
+        }
         let set = uid_set(&uids);
         if has_move {
             s.uid_mv(&set, dest).map_err(err)?;
@@ -1481,7 +1512,7 @@ pub fn imap_copy(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
     let mut s = imap_connect(conn, acc)?;
     let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
     for (p, u) in items {
-        if !p.is_empty() && *u > 0 && p != dest {
+        if !p.is_empty() && *u != 0 && p != dest {
             by_folder.entry(p.clone()).or_default().push(*u);
         }
     }

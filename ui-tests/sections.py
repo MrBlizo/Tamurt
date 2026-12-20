@@ -21,11 +21,15 @@ def on_server(ctx, folder, subject, flag=None, want=True, wait=20):
             if typ == "OK":
                 _, data = c.uid("SEARCH", None, "SUBJECT", f'"{subject}"')
                 uids = data[0].split()
-                if uids and flag:
-                    _, fl = c.uid("FETCH", b",".join(uids), "(FLAGS)")
-                    found = any(flag.encode() in (x if isinstance(x, bytes) else x[0]) for x in fl if x)
-                else:
-                    found = bool(uids)
+                # the server's SUBJECT search matches parts ("Lab notes 1" finds "Lab notes 12"): keep exact ones
+                exact = []
+                for u in uids:
+                    _, fl = c.uid("FETCH", u, "(FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT)])")
+                    head = fl[0][1].decode(errors="ignore").split(":", 1)[-1].strip()
+                    # the whole subject, or its beginning followed by a word break ("Lab notes 1" is not "Lab notes 12")
+                    if head == subject or (head.startswith(subject) and not head[len(subject)].isalnum()):
+                        exact.append(fl[0][0])
+                found = any(flag.encode() in f for f in exact) if flag else bool(exact)
         finally:
             c.logout()
         if found == want or time.time() > end:
@@ -56,7 +60,7 @@ def card(subject):
 
 
 def NAV(label):
-    return f"T.all('.settings-nav *').find((e) => e.childElementCount <= 2 && e.innerText.trim() === {label!r})"
+    return f"T.all('.settings-nav *').find((e) => e.childElementCount <= 2 && (e.innerText || '').trim() === {label!r})"
 
 
 CLOSE_COMPOSE = """T.click(T.all('.compose-win .icon-btn[title=Close], .compose-win button[title=Close]')[0]); await T.sleep(400);
