@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Upload, Download, Plus, Phone, Building2, Cake, Globe, StickyNote, X, BookPlus } from "lucide-react";
+import { ArrowLeft, BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Upload, Download, Plus, Phone, Building2, Cake, Globe, StickyNote, X, BookPlus } from "lucide-react";
 import { api, errText, Rec } from "../api";
 import { useApp } from "../store";
 import { avatarColor, downloadText, initials, parseVcards, pickFile, toVcard } from "../util";
@@ -151,7 +151,7 @@ export function AddressBookTab() {
   );
 
   return (
-    <div className="ab-tab">
+    <div className={"ab-tab" + (sel !== null || editing || listEdit || (currentList && book.startsWith("l:")) ? " has-detail" : "")}>
       <div className="ab-toolbar">
         <button className="btn primary" onClick={() => { setEditBook(defaultBook); setEditing({ data: { ...blank } }); }}><UserPlus size={15} /> New Contact</button>
         <button className="btn" onClick={() => setListEdit({ id: 0, kind: "list", parentId: defaultBook, data: { name: "", nickname: "", description: "", members: [] } })}><Users size={15} /> New List</button>
@@ -213,6 +213,7 @@ export function AddressBookTab() {
           <div className="ab-count muted small">{shown.length} contact{shown.length === 1 ? "" : "s"}</div>
         </section>
         <section className="ab-detail">
+          <button className="btn phone-only ab-back" onClick={() => { setSel(null); setEditing(null); setListEdit(null); if (book.startsWith("l:")) { setBook("all"); setSelList(null); } }}><ArrowLeft size={15} /> Contacts</button>
           {editing ? (
             <ContactEditor value={editing.data} books={books} bookId={editBook || defaultBook} setBookId={setEditBook} onCancel={() => setEditing(null)} onSave={saveContact} />
           ) : listEdit ? (

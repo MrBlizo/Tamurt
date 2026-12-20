@@ -810,6 +810,7 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .phone-body > * { flex: 1; min-height: 0; }
 .mail-tab.phone { position: relative; }
 .mail-tab.phone .thread-head { display: none; }
+.phone-only { display: none !important; }
 .phone-fab { position: absolute; right: 18px; bottom: 18px; width: 56px; height: 56px; border-radius: 18px; border: 0; background: var(--accent); color: var(--accent-text); display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(10, 20, 40, .28); cursor: pointer; z-index: 5; }
 @media (max-width: 700px) {
   .menubar, .statusbar, .today-pane, .tabbar .brand, .global-search, .thread-tools, .thread-count-label, .splitter { display: none !important; }
@@ -824,4 +825,30 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
   .thread-head { padding: 8px 12px; }
   .msg-pane { min-width: 0; }
   body { font-size: 15px; }
+  /* the bottom bar switches screens; tabs would only pile up */
+  .tabbar .tabs { visibility: hidden; }
+  .phone-only { display: inline-flex !important; }
+  /* toolbars scroll sideways instead of squeezing */
+  .ab-toolbar, .cal-toolbar { flex-wrap: nowrap; overflow-x: auto; }
+  .ab-toolbar .btn, .cal-toolbar .btn { flex-shrink: 0; }
+  /* Address Book: address books as a row of chips, then the list or one contact */
+  .ab-body { flex-direction: column; }
+  .ab-books { display: flex; flex-direction: row; width: auto; max-width: none; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 6px; gap: 4px; flex: 0 0 auto; }
+  .ab-books .ab-book { white-space: nowrap; flex-shrink: 0; }
+  .ab-books h4, .ab-books .ab-sub { display: none; }
+  .ab-list { width: auto; max-width: none; flex: 1; border-right: 0; }
+  .ab-tab:not(.has-detail) .ab-detail { display: none; }
+  .ab-tab.has-detail .ab-list, .ab-tab.has-detail .ab-books { display: none; }
+  .ab-detail { flex: 1; }
+  .ab-back { margin: 8px; align-self: flex-start; }
+  /* Calendar and Tasks: no month sidebar; tasks keep Done, Title and Due */
+  .cal-side { display: none; }
+  .task-row .tc-prio, .task-row .tc-pct, .task-row .tc-cal { display: none; }
+  .task-row .tc-title { flex: 1; min-width: 0; }
+  /* Settings: sections as a row of chips above the settings */
+  .settings-page { flex-direction: column; }
+  .settings-nav { width: auto; max-width: none; flex-direction: row; display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 6px; gap: 4px; flex: 0 0 auto; }
+  .settings-nav .settings-search, .settings-nav .nav-actions { display: none; }
+  .settings-nav .nav-item { white-space: nowrap; flex-shrink: 0; }
+  .settings-main { padding: 14px 16px; }
 }

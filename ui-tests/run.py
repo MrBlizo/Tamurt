@@ -351,6 +351,17 @@ def main():
         box = ph.locator(".compose-win").bounding_box()
         check(box is not None and box["width"] >= 385 and box["y"] <= 2, f"writing an email fills the phone screen: {box}")
         shot(ph, "19-phone-compose")
+        ph.keyboard.press("Escape")
+        ph.goto(url.replace("n=20000", "n=200"))
+        ph.wait_for_selector(".mail-tab.phone .card-row", timeout=10000)
+        for title, part, what in [("Address Book", ".ab-list", "the contact list"), ("Tasks", ".task-table", "the task list"), ("Settings", ".settings-main", "the settings")]:
+            ph.locator(f".spaces button[title='{title}']").first.click()
+            ph.wait_for_timeout(500)
+            b = ph.locator(part).first.bounding_box()
+            check(b is not None and b["width"] >= 370, f"on a phone {what} uses the whole width: {b}")
+        ph.locator(".spaces button[title='Calendar']").first.click()
+        ph.wait_for_timeout(500)
+        check(ph.locator(".cal-side:visible").count() == 0, "on a phone the calendar shows no month sidebar")
         # Windows Hello: asked once by itself; cancelled it stays locked; the button tries again
         hello = browser.new_page(viewport={"width": 1200, "height": 800})
         hello.add_init_script(MOCK)

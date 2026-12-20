@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search } from "lucide-react";
 import { api, Rec } from "../api";
 import { useApp } from "../store";
-import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, parseIcs, pickFile, sameDay, startOfDay, toIcs, toLocalInput, weekNumber } from "../util";
+import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, parseIcs, pickFile, sameDay, startOfDay, toIcs, toLocalInput, usePhone, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { showMenu } from "./Menu";
 
@@ -221,7 +221,10 @@ export function CalendarTab() {
   const app = useApp();
   const { cals, events, load } = useCalData();
   const [date, setDate] = useState(startOfDay(Date.now()));
-  const view = app.setting<string>("cal.view");
+  const phone = usePhone();
+  const savedView = app.setting<string>("cal.view");
+  // a phone shows one day where a desktop shows a week
+  const view = phone && (savedView === "week" || savedView === "multiweek") ? "day" : savedView;
   const weekStart = app.setting<number>("cal.weekStart");
   const [q, setQ] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
