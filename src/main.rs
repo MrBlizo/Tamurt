@@ -4,7 +4,9 @@
 mod category;
 mod commands;
 mod db;
+mod e2e;
 mod engine;
+mod tray;
 mod filters;
 mod junk;
 mod net;
@@ -69,9 +71,28 @@ fn main() {
 
     let open_on_start: Option<String> = args.iter().position(|a| a == "--open").and_then(|i| args.get(i + 1)).cloned();
 
-    tauri::Builder::default()
+    let mut app_builder = tauri::Builder::default();
+    // one Tamurt at a time: starting it again brings the running one forward (from the tray too)
+    if screenshot.is_none() && std::env::var("TAMURT_E2E_PORT").is_err() {
+        app_builder = app_builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--minimized") {
+                tray::show(app);
+            }
+        }));
+    }
+    app_builder
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
+        .plugin(tauri_plugin_notification::init())
+        // closing the window keeps Tamurt in the notification area (unless turned off)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && tray::close_to_tray(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(move |app| {
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             let dir = app.path().app_data_dir()?;
@@ -115,6 +136,8 @@ fn main() {
             if screenshot.is_none() {
                 engine::start(app.handle().clone(), db_path.clone());
                 scheduler::start(app.handle().clone(), db_path.clone());
+                #[cfg(feature = "e2e")]
+                e2e::start(app.handle().clone());
             }
             app.manage(AppState { db: Mutex::new(conn), db_path, screenshot: screenshot.clone(), open_on_start: open_on_start.clone(), ready: Mutex::new(false) });
 
@@ -132,9 +155,23 @@ fn main() {
                     builder = builder.always_on_bottom(true);
                 }
             }
+            // started with Windows: straight to the notification area (or minimised without it)
+            let to_tray = minimized && screenshot.is_none() && db::open(&app.state::<AppState>().db_path).map(|c| db::setting_bool(&c, "app.closeToTray", true)).unwrap_or(true);
+            if to_tray {
+                builder = builder.visible(false);
+            }
             let window = builder.build()?;
-            if minimized {
+            if minimized && !to_tray {
                 let _ = window.minimize();
+            }
+            if screenshot.is_none() {
+                // never let a missing tray (some Linux desktops) stop Tamurt from opening
+                let handle = app.handle().clone();
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray::build(&handle))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => eprintln!("tray: {e}"),
+                    Err(_) => eprintln!("tray: not available on this desktop"),
+                }
             }
 
             if let Some(out) = screenshot.clone() {
@@ -160,6 +197,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             frontend_ready,
+            e2e::e2e_result,
             commands::bootstrap,
             commands::list_folders,
             commands::thunderbird_scan,
@@ -175,6 +213,8 @@ fn main() {
             commands::set_app_pin,
             commands::check_app_pin,
             send::cancel_send,
+            send::wake_mail,
+            tray::set_tray_unread,
             commands::pgp_generate,
             commands::pgp_import,
             commands::pgp_export,

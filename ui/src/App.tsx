@@ -22,6 +22,7 @@ import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64 } from "./util";
+import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
 
 const TAB_ICON: Record<string, React.ReactNode> = {
@@ -241,7 +242,7 @@ export default function App() {
         { label: "Address Book Contact", onClick: () => openSpace("addressbook") },
         { separator: true },
         { label: "Existing Mail Account...", onClick: () => app.openDialog("accountWizard") },
-        { label: "Folder...", onClick: () => { const acc = current.headers[0]?.accountId ?? app.accounts[0]?.id; app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { await api.createFolder(acc, null, n); app.invalidate(); } }); } },
+        { label: "Folder...", onClick: () => { const acc = current.headers[0]?.accountId ?? app.accounts[0]?.id; app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { try { await api.createFolder(acc, null, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }); } },
       ] },
       { label: "Open Saved Message...", onClick: importEml },
       { separator: true },
@@ -427,6 +428,22 @@ export default function App() {
   const activeKind = app.tabs.find((t) => t.id === app.active)?.kind;
   // the Mail badge: unread emails in your Inboxes (other folders hold copies, like Gmail's All Mail)
   const inboxUnread = app.folders.reduce((n, f) => n + (f.role === "inbox" ? f.unread : 0), 0);
+  // the tray icon's tooltip says how much is unread
+  useEffect(() => { api.setTrayUnread(inboxUnread).catch(() => {}); }, [inboxUnread]);
+  // the tray menu: write a new email, check for mail
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot) return;
+    const offs = [
+      listen("tray-write", () => actions.newMessage()),
+      listen("tray-check", () => app.getNewMail(null)),
+    ];
+    return () => offs.forEach((p) => p.then((f) => f()));
+  }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Tamurt starts with Windows (in the notification area) unless you turn it off: switched on once
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot || app.setting("app.autostartSet")) return;
+    import("@tauri-apps/plugin-autostart").then(({ enable }) => enable()).then(() => app.setSetting("app.autostartSet", true)).catch(() => {});
+  }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!app.boot) {
     return <div className="splash"><Logo size={64} /><p>Tamurt</p>{app.status && <p className="muted">{app.status}</p>}</div>;

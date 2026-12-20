@@ -480,3 +480,195 @@ fn ten_thousand_emails_stay_fast() {
     assert_eq!(list.len(), 10_000);
     assert!(t.elapsed() < Duration::from_millis(1500));
 }
+
+fn server_folders(c: &Connection, acc: &Account) -> Vec<String> {
+    let mut s = admin(c, acc);
+    let names: Vec<String> = s.list(Some(""), Some("*")).unwrap().iter().map(|n| n.name().to_string()).collect();
+    let _ = s.logout();
+    names
+}
+
+fn local_folder(c: &Connection, acc: &Account, name: &str) -> Option<(i64, String)> {
+    c.query_row("SELECT id, remote_path FROM folders WHERE account_id=?1 AND name=?2", params![acc.id, name], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok()
+}
+
+#[test]
+fn folders_made_in_tamurt_reach_the_server() {
+    let (c, acc) = need_server!("folders");
+    sync_until_done(&c, &acc);
+    let inbox: i64 = c.query_row("SELECT id FROM folders WHERE account_id=?1 AND role='inbox'", [acc.id], |r| r.get(0)).unwrap();
+    // a new folder, a subfolder, and one with a non-Latin name
+    let top = crate::commands::create_folder_in(&c, acc.id, None, "Projects".into()).unwrap();
+    let sub = crate::commands::create_folder_in(&c, acc.id, Some(top), "Bern Housing".into()).unwrap();
+    crate::commands::create_folder_in(&c, acc.id, Some(inbox), "Über".into()).unwrap();
+    let names = server_folders(&c, &acc);
+    assert!(names.contains(&"Projects".to_string()), "{names:?}");
+    assert!(names.contains(&"Projects/Bern Housing".to_string()), "{names:?}");
+    assert!(names.iter().any(|n| n.starts_with("INBOX/") && net::mutf7_decode(n) == "INBOX/Über"), "{names:?}");
+    // the next sync finds them already known: no second copy
+    sync_until_done(&c, &acc);
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM folders WHERE account_id=?1 AND name='Bern Housing'", [acc.id], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    // emails in the subfolder
+    let mut s = admin(&c, &acc);
+    append(&mut s, "Projects/Bern Housing", &mail(1, "Flat offer"));
+    let _ = s.logout();
+    sync_until_done(&c, &acc);
+    // renaming the parent moves the subfolder along, on the server and here
+    crate::commands::rename_folder_in(&c, top, "Work".into()).unwrap();
+    let names = server_folders(&c, &acc);
+    assert!(names.contains(&"Work/Bern Housing".to_string()) && !names.iter().any(|n| n.starts_with("Projects")), "{names:?}");
+    assert_eq!(local_folder(&c, &acc, "Bern Housing").unwrap().1, "Work/Bern Housing");
+    sync_until_done(&c, &acc);
+    assert_eq!(folder_count(&c, &acc, "Work/Bern Housing"), 1, "the email is still there after the rename");
+    // moving the subfolder to the top
+    crate::commands::move_folder_in(&c, sub, None).unwrap();
+    assert!(server_folders(&c, &acc).contains(&"Bern Housing".to_string()));
+    // special folders stay put
+    assert!(crate::commands::rename_folder_in(&c, inbox, "Post".into()).is_err());
+    // deleting: the folder goes, its email goes to Trash (on the server too)
+    crate::commands::delete_folder_in(&c, sub).unwrap();
+    let names = server_folders(&c, &acc);
+    assert!(!names.contains(&"Bern Housing".to_string()), "{names:?}");
+    sync_until_done(&c, &acc);
+    let in_trash: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='trash' AND m.subject='Flat offer' AND m.account_id=?1",
+            [acc.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(in_trash, 1, "one copy, in Trash");
+}
+
+#[test]
+fn drafts_are_kept_on_the_server() {
+    let (c, acc) = need_server!("drafts");
+    sync_until_done(&c, &acc);
+    let drafts: (i64, String) = c.query_row("SELECT id, remote_path FROM folders WHERE account_id=?1 AND role='drafts'", [acc.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    let raw1 = b"From: me@test.example\r\nTo: prof@example.org\r\nSubject: Draft one\r\nMessage-ID: <d1@test.example>\r\n\r\nfirst version\r\n";
+    let raw2 = b"From: me@test.example\r\nTo: prof@example.org\r\nSubject: Draft two\r\nMessage-ID: <d2@test.example>\r\n\r\nsecond version\r\n";
+    // the local draft, as save_draft makes it
+    let mut nm = crate::net::parse_raw(raw1, drafts.0, acc.id).unwrap();
+    nm.read = true;
+    let local = db::insert_message(&c, &nm).unwrap();
+    let uid = net::imap_put_draft(&c, &acc, &drafts.1, None, raw1).unwrap();
+    assert!(uid.is_some(), "the server tells the draft's number");
+    // the next sync sees it as the same draft, not a new one
+    sync_until_done(&c, &acc);
+    assert_eq!(folder_count(&c, &acc, &drafts.1), 1);
+    let _ = local;
+    // saving again replaces the server copy
+    net::imap_put_draft(&c, &acc, &drafts.1, Some("<d1@test.example>"), raw2).unwrap();
+    let mut s = admin(&c, &acc);
+    s.select(&drafts.1).unwrap();
+    assert_eq!(s.uid_search("ALL").unwrap().len(), 1, "one draft on the server");
+    assert_eq!(s.uid_search("HEADER Message-ID \"<d2@test.example>\"").unwrap().len(), 1);
+    let _ = s.logout();
+    // once sent, it is gone from the server
+    net::imap_drop_draft(&c, &acc, &drafts.1, "<d2@test.example>").unwrap();
+    let mut s = admin(&c, &acc);
+    s.select(&drafts.1).unwrap();
+    assert!(s.uid_search("ALL").unwrap().is_empty());
+    let _ = s.logout();
+}
+
+#[test]
+fn waking_up_ends_a_dead_wait_at_once() {
+    let (c, acc) = need_server!("wake");
+    sync_until_done(&c, &acc);
+    let path = c.path().unwrap().to_string();
+    let acc2 = acc.clone();
+    let t = std::thread::spawn(move || {
+        let c = Connection::open(path).unwrap();
+        let started = std::time::Instant::now();
+        let r = net::imap_idle_inbox(&c, &acc2, std::time::Duration::from_secs(120), &|| false);
+        (r, started.elapsed())
+    });
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    // what the sleep watcher does when the computer wakes up
+    net::wake_all();
+    let (r, took) = t.join().unwrap();
+    assert_eq!(r, Ok(true), "the wait ends and asks for a check");
+    assert!(took < std::time::Duration::from_secs(6), "within seconds, not minutes ({took:?})");
+    // and a new wait works normally afterwards
+    let mut s = admin(&c, &acc);
+    let acc3 = acc.clone();
+    let path = c.path().unwrap().to_string();
+    let t = std::thread::spawn(move || {
+        let c = Connection::open(path).unwrap();
+        net::imap_idle_inbox(&c, &acc3, std::time::Duration::from_secs(60), &|| false)
+    });
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    append(&mut s, "INBOX", &mail(1, "After wake"));
+    let _ = s.logout();
+    assert_eq!(t.join().unwrap(), Ok(true), "new mail is pushed again");
+}
+
+/// The test database as a file (background jobs open it by its path, like the app).
+fn on_disk(c: Connection) -> Connection {
+    let path = std::env::temp_dir().join(format!("tamurt-test-{}.sqlite", rand::random::<u64>()));
+    c.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
+    Connection::open(path).unwrap()
+}
+
+fn flags_of(c: &Connection, acc: &Account, folder: &str, subject: &str) -> String {
+    let mut s = admin(c, acc);
+    s.select(folder).unwrap();
+    let uids = s.uid_search(format!("SUBJECT \"{subject}\"")).unwrap();
+    let set = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+    let f = s.uid_fetch(&set, "FLAGS").unwrap();
+    let out = f.iter().map(|m| format!("{:?}", m.flags())).collect::<Vec<_>>().join(" ");
+    let _ = s.logout();
+    out
+}
+
+#[test]
+fn quick_changes_reach_the_server_in_order() {
+    let (c, acc) = need_server!("order");
+    let c = on_disk(c);
+    let mut s = admin(&c, &acc);
+    append(&mut s, "INBOX", &mail(1, "Quick changes"));
+    let _ = s.logout();
+    sync_until_done(&c, &acc);
+    let (id, _) = uid_of(&c, &acc, "Quick changes");
+    let path = std::path::PathBuf::from(c.path().unwrap());
+    // opened (read), starred, then marked unread: within a moment, like a person does
+    for op in ["read", "star", "unread", "read", "unread"] {
+        crate::commands::push_items(path.clone(), crate::commands::remote_items(&c, &[id]), op);
+    }
+    crate::commands::server_queue_flush();
+    let flags = flags_of(&c, &acc, "INBOX", "Quick changes");
+    assert!(flags.contains("Flagged"), "{flags}");
+    assert!(!flags.contains("Seen"), "the last change (unread) wins: {flags}");
+}
+
+#[test]
+fn copies_reach_the_server() {
+    let (c, acc) = need_server!("copy");
+    let c = on_disk(c);
+    let mut s = admin(&c, &acc);
+    append(&mut s, "INBOX", &mail(1, "Copy me"));
+    s.create("Projects").unwrap();
+    let _ = s.logout();
+    sync_until_done(&c, &acc);
+    let (id, _) = uid_of(&c, &acc, "Copy me");
+    let projects: i64 = c.query_row("SELECT id FROM folders WHERE account_id=?1 AND remote_path='Projects'", [acc.id], |r| r.get(0)).unwrap();
+    let remote = crate::commands::remote_items(&c, &[id]);
+    let copy = crate::commands::copy_message_to(&c, id, projects).unwrap();
+    let state = crate::commands::AppState {
+        db: std::sync::Mutex::new(Connection::open(c.path().unwrap()).unwrap()),
+        db_path: c.path().unwrap().into(),
+        screenshot: None,
+        open_on_start: None,
+        ready: std::sync::Mutex::new(false),
+    };
+    crate::commands::push_copy(&state, remote, projects, vec![copy]);
+    crate::commands::server_queue_flush();
+    assert!(!flags_of(&c, &acc, "Projects", "Copy me").is_empty(), "the copy is in Projects on the server");
+    assert!(!flags_of(&c, &acc, "INBOX", "Copy me").is_empty(), "and the original stays");
+    // the next sync recognises the copy: still one email in Projects here
+    sync_until_done(&c, &acc);
+    assert_eq!(folder_count(&c, &acc, "Projects"), 1);
+}

@@ -362,12 +362,70 @@ fn compose_to_new(c: &Connection, m: &Compose, folder_id: i64, account_id: i64) 
 pub fn save_draft(state: State<AppState>, m: Compose) -> R<i64> {
     let c = conn!(state);
     let drafts = db::ensure_role_folder(&c, m.account_id, "drafts")?;
-    let nm = compose_to_new(&c, &m, drafts, m.account_id)?;
+    let mut nm = compose_to_new(&c, &m, drafts, m.account_id)?;
+    // a Message-ID of its own, so the copy on the server is recognised as this draft
+    nm.message_id = format!("<{}.{}@{}>", db::now_ms(), rand::random::<u32>(), m.from_addr.split('@').nth(1).unwrap_or("tamurt.local"));
+    let acc = db::account(&c, m.account_id)?;
+    let remote: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [drafts], |r| r.get(0)).unwrap_or_default();
+    let upload = acc.kind == "imap" && !remote.is_empty() && !db::setting_bool(&c, "app.offline", false);
+    let mut raw = vec![];
+    if upload {
+        let mut plain = m.clone();
+        plain.pgp_encrypt = false;
+        plain.pgp_sign = false;
+        raw = build_lettre(&outgoing_of(&plain, &nm))?.formatted();
+        nm.raw = Some(raw.clone());
+    }
+    let old_mid: Option<String> = m
+        .draft_id
+        .and_then(|d| c.query_row("SELECT message_id FROM messages WHERE id=?1", [d], |r| r.get(0)).ok());
     let id = db::insert_message(&c, &nm)?;
     if let Some(old) = m.draft_id {
         c.execute("DELETE FROM messages WHERE id=?1 AND id<>?2", params![old, id]).map_err(err)?;
     }
+    if upload {
+        // on the server too (in the background), replacing the version saved before
+        let path = state.db_path.clone();
+        crate::commands::server_queue(Box::new(move || {
+            let Ok(c) = db::open(&path) else { return };
+            match net::imap_put_draft(&c, &acc, &remote, old_mid.as_deref(), &raw) {
+                Ok(Some(uid)) => {
+                    let _ = c.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1 AND remote_uid=0", params![id, uid as i64]);
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("draft upload: {e}"),
+            }
+        }));
+    }
     Ok(id)
+}
+
+/// Removes a draft that was sent (or queued to be sent), here and on the server.
+fn drop_draft(c: &Connection, draft_id: i64) -> R<()> {
+    let row: Option<(i64, String, String)> = c
+        .query_row(
+            "SELECT m.account_id, f.remote_path, m.message_id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1",
+            [draft_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    c.execute("DELETE FROM messages WHERE id=?1", [draft_id]).map_err(err)?;
+    if let (Some((acc_id, remote, mid)), Some(path)) = (row, c.path().map(std::path::PathBuf::from)) {
+        if !remote.is_empty() && !mid.is_empty() {
+            if let Ok(acc) = db::account(c, acc_id) {
+                if acc.kind == "imap" {
+                    crate::commands::server_queue(Box::new(move || {
+                        if let Ok(c) = db::open(&path) {
+                            if let Err(e) = net::imap_drop_draft(&c, &acc, &remote, &mid) {
+                                eprintln!("draft removal: {e}");
+                            }
+                        }
+                    }));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -412,13 +470,10 @@ fn collect_addresses(c: &Connection, m: &Compose) -> R<()> {
 }
 
 /// Delivers a composed message: SMTP for real accounts, local delivery for sample ones.
-fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
-    let acc = db::account(c, m.account_id)?;
-    let sent = db::ensure_role_folder(c, acc.id, "sent")?;
-    let mut nm = compose_to_new(c, m, sent, acc.id)?;
-    nm.message_id = format!("<{}.{}@{}>", db::now_ms(), rand::random::<u32>(), m.from_addr.split('@').nth(1).unwrap_or("tamurt.local"));
+/// The email to build from what the editor holds (also used for drafts on the server).
+fn outgoing_of(m: &Compose, nm: &NewMessage) -> Outgoing {
     let from = if m.from_name.is_empty() { m.from_addr.clone() } else { format!("{} <{}>", m.from_name, m.from_addr) };
-    let out = Outgoing {
+    Outgoing {
         from,
         to: m.to.clone(),
         cc: m.cc.clone(),
@@ -437,7 +492,15 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
         date: nm.date,
         pgp_sign: m.pgp_sign,
         pgp_encrypt: m.pgp_encrypt,
-    };
+    }
+}
+
+fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
+    let acc = db::account(c, m.account_id)?;
+    let sent = db::ensure_role_folder(c, acc.id, "sent")?;
+    let mut nm = compose_to_new(c, m, sent, acc.id)?;
+    nm.message_id = format!("<{}.{}@{}>", db::now_ms(), rand::random::<u32>(), m.from_addr.split('@').nth(1).unwrap_or("tamurt.local"));
+    let out = outgoing_of(m, &nm);
     let email = build_lettre(&out)?;
     let raw = email.formatted();
     let delivered_locally = 0;
@@ -507,7 +570,7 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
             let nm = compose_to_new(&c, &m, outbox, local)?;
             let id = db::insert_message(&c, &nm)?;
             if let Some(d) = m.draft_id {
-                c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
+                drop_draft(&c, d)?;
             }
             return Ok(SendResult { sent_id: id, queued: true, delivered_locally: 0, note: "Saved to the Outbox. It will be sent when you choose Send Unsent Messages.".into(), send_at: 0, undo: false });
         }
@@ -519,14 +582,14 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
             let send_at = scheduled.unwrap_or_else(|| db::now_ms() + undo_secs * 1000);
             let id = queue(&c, &m, send_at, scheduled.is_none())?;
             if let Some(d) = m.draft_id {
-                c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
+                drop_draft(&c, d)?;
             }
             let note = if scheduled.is_some() { "Scheduled. It will be sent at the chosen time.".to_string() } else { "Sending...".to_string() };
             return Ok(SendResult { sent_id: id, queued: true, delivered_locally: 0, note, send_at, undo: scheduled.is_none() });
         }
         let r = deliver(&c, &m)?;
         if let Some(d) = m.draft_id {
-            c.execute("DELETE FROM messages WHERE id=?1", [d]).map_err(err)?;
+            drop_draft(&c, d)?;
         }
         Ok(r)
     })
@@ -676,15 +739,15 @@ pub async fn send_outbox(state: State<'_, AppState>) -> R<Value> {
 #[derive(Serialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NewMailItem {
-    id: i64,
-    account_id: i64,
-    folder_id: i64,
-    from: String,
-    subject: String,
-    snippet: String,
-    junk: bool,
+    pub id: i64,
+    pub account_id: i64,
+    pub folder_id: i64,
+    pub from: String,
+    pub subject: String,
+    pub snippet: String,
+    pub junk: bool,
     /// primary, promotions, social, updates, forums ("" = not sorted)
-    category: String,
+    pub category: String,
 }
 
 #[derive(Serialize, Default)]
@@ -737,6 +800,8 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
 
 #[tauri::command]
 pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -> R<GetMailResult> {
+    // the background connections reconnect too (they may be dead after sleep)
+    net::wake_all();
     let path = state.db_path.clone();
     blocking(move || {
         let c = db::open(&path)?;
@@ -947,4 +1012,10 @@ pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider
         Ok(if t.refresh.is_empty() { "Signed in (no long-term token was granted).".into() } else { "Signed in.".into() })
     })
     .await
+}
+
+/// Asks every account to check again now (used when the window comes back after a while).
+#[tauri::command]
+pub fn wake_mail() {
+    net::wake_all();
 }

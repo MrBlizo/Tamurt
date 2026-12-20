@@ -224,7 +224,7 @@ pub fn get_raw(state: State<AppState>, id: i64) -> R<String> {
 
 // ---------------------------------------------------------------- flags, tags, moves
 
-fn remote_items(c: &Connection, ids: &[i64]) -> Vec<(i64, String, i64)> {
+pub(crate) fn remote_items(c: &Connection, ids: &[i64]) -> Vec<(i64, String, i64)> {
     let mut out = vec![];
     for id in ids {
         if let Ok(r) = c.query_row(
@@ -250,11 +250,42 @@ fn push_remote(state: &AppState, items: Vec<(i64, String, i64)>, op: &'static st
     push_items(state.db_path.clone(), items, op);
 }
 
-fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, op: &'static str) {
+/// Changes for the mail servers run one after another, in the order they were made:
+/// opening an email, then starring it, then marking it unread must reach the server
+/// in that order (separate connections in parallel could finish in any order).
+pub(crate) fn server_queue(job: Box<dyn FnOnce() + Send>) {
+    use std::sync::mpsc::{channel, Sender};
+    static QUEUE: std::sync::OnceLock<std::sync::Mutex<Sender<Box<dyn FnOnce() + Send>>>> = std::sync::OnceLock::new();
+    let q = QUEUE.get_or_init(|| {
+        let (tx, rx) = channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::spawn(move || {
+            for job in rx {
+                // one failing change never stops the ones after it
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        });
+        std::sync::Mutex::new(tx)
+    });
+    if let Ok(tx) = q.lock() {
+        let _ = tx.send(job);
+    }
+}
+
+/// Waits until every change sent to the servers so far has been made (tests).
+#[cfg(test)]
+pub fn server_queue_flush() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    server_queue(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(60));
+}
+
+pub(crate) fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, op: &'static str) {
     if items.is_empty() {
         return;
     }
-    std::thread::spawn(move || {
+    server_queue(Box::new(move || {
         let Ok(c) = db::open(&path) else { return };
         let mut by_acc: std::collections::BTreeMap<i64, Vec<(String, i64)>> = Default::default();
         for (a, p, u) in items {
@@ -265,7 +296,7 @@ fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, op: &'st
                 let _ = net::imap_push(&c, &acc, &list, op);
             }
         }
-    });
+    }));
 }
 
 /// Moves messages on the server to the folder `dest` (best effort, in the background).
@@ -275,7 +306,7 @@ fn push_move(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64) {
         return;
     }
     let path = state.db_path.clone();
-    std::thread::spawn(move || {
+    server_queue(Box::new(move || {
         let Ok(c) = db::open(&path) else { return };
         let Ok((dest_acc, dest_path)) =
             c.query_row("SELECT account_id, remote_path FROM folders WHERE id=?1", [dest], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
@@ -291,7 +322,7 @@ fn push_move(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64) {
                 eprintln!("move on server: {e}");
             }
         }
-    });
+    }));
 }
 
 /// Moves one message to a local folder. When that folder already has a copy
@@ -433,10 +464,87 @@ pub fn move_messages(state: State<AppState>, ids: Vec<i64>, folder_id: i64, copy
             out.push(*id);
         }
     }
-    if !copy {
+    if copy {
+        push_copy(&state, remote, folder_id, out.clone());
+    } else {
+        // to another account: upload there and remove from the old server
+        let cross: Vec<(i64, String, i64)> = remote.iter().filter(|(a, _, _)| *a != target_acc).cloned().collect();
+        if !cross.is_empty() {
+            push_upload(&state, ids.clone(), folder_id);
+            push_remote(&state, cross, "delete");
+        }
         push_move(&state, remote, folder_id);
     }
     Ok(out)
+}
+
+/// Copies on the server: within an account the server copies; to another account
+/// the email is uploaded there. The next sync matches the copy here by its Message-ID.
+pub(crate) fn push_copy(state: &AppState, items: Vec<(i64, String, i64)>, dest: i64, new_ids: Vec<i64>) {
+    let path = state.db_path.clone();
+    let Ok(c) = db::open(&path) else { return };
+    let Ok(dest_acc) = c.query_row("SELECT account_id FROM folders WHERE id=?1", [dest], |r| r.get::<_, i64>(0)) else { return };
+    // emails already on the same account's server are copied by the server;
+    // the others (another account, or a folder on this computer) are uploaded
+    let same: Vec<(i64, String, i64)> = items.into_iter().filter(|(a, _, _)| *a == dest_acc).collect();
+    let on_server: std::collections::HashSet<String> = same
+        .iter()
+        .filter_map(|(_, p, u)| {
+            c.query_row("SELECT message_id FROM messages WHERE remote_uid=?2 AND folder_id IN (SELECT id FROM folders WHERE account_id=?1 AND remote_path=?3)", params![dest_acc, u, p], |r| r.get(0)).ok()
+        })
+        .collect();
+    let upload: Vec<i64> = new_ids
+        .into_iter()
+        .filter(|id| {
+            let mid: String = c.query_row("SELECT message_id FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default();
+            mid.is_empty() || !on_server.contains(&mid)
+        })
+        .collect();
+    push_upload(state, upload, dest);
+    if same.is_empty() {
+        return;
+    }
+    server_queue(Box::new(move || {
+        let Ok(c) = db::open(&path) else { return };
+        let Ok(dest_path) = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [dest], |r| r.get::<_, String>(0)) else { return };
+        let list: Vec<(String, i64)> = same.into_iter().map(|(_, p, u)| (p, u)).collect();
+        if let Ok(acc) = db::account(&c, dest_acc) {
+            if let Err(e) = net::imap_copy(&c, &acc, &list, &dest_path) {
+                eprintln!("copy on server: {e}");
+            }
+        }
+    }));
+}
+
+/// Uploads emails (by their id here) into a folder on its account's server.
+fn push_upload(state: &AppState, ids: Vec<i64>, dest: i64) {
+    if ids.is_empty() {
+        return;
+    }
+    let path = state.db_path.clone();
+    server_queue(Box::new(move || {
+        let Ok(c) = db::open(&path) else { return };
+        let Ok((dest_acc, dest_path)) =
+            c.query_row("SELECT account_id, remote_path FROM folders WHERE id=?1", [dest], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        else {
+            return;
+        };
+        let Ok(acc) = db::account(&c, dest_acc) else { return };
+        if acc.kind != "imap" || dest_path.is_empty() {
+            return;
+        }
+        for id in ids {
+            let raw: Option<Vec<u8>> = c.query_row("SELECT raw FROM messages WHERE id=?1", [id], |r| r.get(0)).ok().flatten();
+            match raw {
+                Some(raw) if !raw.is_empty() => {
+                    if let Err(e) = net::imap_append(&c, &acc, &dest_path, &raw) {
+                        eprintln!("upload to {dest_path}: {e}");
+                    }
+                }
+                _ => eprintln!("upload: email {id} is not downloaded, so it can't be copied to the server"),
+            }
+        }
+    }));
 }
 
 #[tauri::command]
@@ -573,24 +681,82 @@ pub fn compact_folders(state: State<AppState>) -> R<()> {
 
 // ---------------------------------------------------------------- folders
 
-#[tauri::command]
-pub fn create_folder(state: State<AppState>, account_id: i64, parent_id: Option<i64>, name: String) -> R<i64> {
-    let c = conn!(state);
-    if name.trim().is_empty() {
-        return Err("Please enter a folder name".into());
-    }
-    db::create_folder(&c, account_id, parent_id, name.trim(), "", "")
+/// Where a folder is on its mail server, and the account (None for local folders).
+fn remote_of(c: &Connection, folder_id: i64) -> R<(db::Account, String, String)> {
+    let (acc_id, path, role): (i64, String, String) = c
+        .query_row("SELECT account_id, remote_path, role FROM folders WHERE id=?1", [folder_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(err)?;
+    Ok((db::account(c, acc_id)?, path, role))
 }
 
+const SPECIAL_ROLES: &[&str] = &["inbox", "sent", "drafts", "trash", "junk", "archive", "outbox", "templates"];
+
+/// Makes a folder; for a mail account, on the server first.
 #[tauri::command]
-pub fn rename_folder(state: State<AppState>, id: i64, name: String) -> R<()> {
-    conn!(state).execute("UPDATE folders SET name=?2 WHERE id=?1", params![id, name.trim()]).map_err(err)?;
+pub async fn create_folder(state: State<'_, AppState>, account_id: i64, parent_id: Option<i64>, name: String) -> R<i64> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || create_folder_in(&db::open(&path)?, account_id, parent_id, name)).await
+}
+
+pub(crate) fn create_folder_in(c: &Connection, account_id: i64, parent_id: Option<i64>, name: String) -> R<i64> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Please enter a folder name".into());
+    }
+    let acc = db::account(c, account_id)?;
+    let mut remote = String::new();
+    if acc.kind == "imap" {
+        let parent_path = match parent_id {
+            Some(p) => remote_of(c, p)?.1,
+            None => String::new(),
+        };
+        remote = net::imap_create_folder(c, &acc, &parent_path, &name)?;
+    }
+    db::create_folder(c, account_id, parent_id, &name, "", &remote)
+}
+
+/// Renames a folder (and, on the server, everything inside it moves along).
+#[tauri::command]
+pub async fn rename_folder(state: State<'_, AppState>, id: i64, name: String) -> R<()> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || rename_folder_in(&db::open(&path)?, id, name)).await
+}
+
+pub(crate) fn rename_folder_in(c: &Connection, id: i64, name: String) -> R<()> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Please enter a folder name".into());
+    }
+    let (acc, old, role) = remote_of(c, id)?;
+    if SPECIAL_ROLES.contains(&role.as_str()) {
+        return Err("Special folders like the Inbox, Sent and Trash can't be renamed.".into());
+    }
+    if acc.kind == "imap" && !old.is_empty() {
+        let (new_path, d) = net::imap_rename_folder(c, &acc, &old, None, &name)?;
+        repath(c, acc.id, &old, &new_path, &d)?;
+    }
+    c.execute("UPDATE folders SET name=?2 WHERE id=?1", params![id, name]).map_err(err)?;
+    Ok(())
+}
+
+/// Points a folder and the folders inside it at their new place on the server.
+fn repath(c: &Connection, account_id: i64, old: &str, new: &str, delim: &str) -> R<()> {
+    c.execute(
+        "UPDATE folders SET remote_path = ?3 || substr(remote_path, length(?2) + 1)
+         WHERE account_id=?1 AND (remote_path=?2 OR substr(remote_path, 1, length(?2) + length(?4)) = ?2 || ?4)",
+        params![account_id, old, new, delim],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn move_folder(state: State<AppState>, id: i64, parent_id: Option<i64>) -> R<()> {
-    let c = conn!(state);
+pub async fn move_folder(state: State<'_, AppState>, id: i64, parent_id: Option<i64>) -> R<()> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || move_folder_in(&db::open(&path)?, id, parent_id)).await
+}
+
+pub(crate) fn move_folder_in(c: &Connection, id: i64, parent_id: Option<i64>) -> R<()> {
     let mut p = parent_id;
     while let Some(pid) = p {
         if pid == id {
@@ -598,18 +764,41 @@ pub fn move_folder(state: State<AppState>, id: i64, parent_id: Option<i64>) -> R
         }
         p = c.query_row("SELECT parent_id FROM folders WHERE id=?1", [pid], |r| r.get(0)).unwrap_or(None);
     }
+    let (acc, old, role) = remote_of(c, id)?;
+    if SPECIAL_ROLES.contains(&role.as_str()) {
+        return Err("Special folders like the Inbox, Sent and Trash can't be moved.".into());
+    }
+    if acc.kind == "imap" && !old.is_empty() {
+        let (parent_acc, parent_path) = match parent_id {
+            Some(pid) => {
+                let (a, pp, _) = remote_of(c, pid)?;
+                (a.id, pp)
+            }
+            None => (acc.id, String::new()),
+        };
+        if parent_acc != acc.id {
+            return Err("A folder can only be moved within its own account.".into());
+        }
+        let name: String = c.query_row("SELECT name FROM folders WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+        let (new_path, d) = net::imap_rename_folder(c, &acc, &old, Some(&parent_path), &name)?;
+        repath(c, acc.id, &old, &new_path, &d)?;
+    }
     c.execute("UPDATE folders SET parent_id=?2 WHERE id=?1", params![id, parent_id]).map_err(err)?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn delete_folder(state: State<AppState>, id: i64) -> R<()> {
-    let c = conn!(state);
+pub async fn delete_folder(state: State<'_, AppState>, id: i64) -> R<()> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || delete_folder_in(&db::open(&path)?, id)).await
+}
+
+pub(crate) fn delete_folder_in(c: &Connection, id: i64) -> R<()> {
     let (acc, role): (i64, String) = c.query_row("SELECT account_id, role FROM folders WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
     if !role.is_empty() {
         return Err("Special folders can't be deleted".into());
     }
-    let trash = db::ensure_role_folder(&c, acc, "trash")?;
+    let trash = db::ensure_role_folder(c, acc, "trash")?;
     fn collect(c: &Connection, id: i64, out: &mut Vec<i64>) {
         out.push(id);
         let kids: Vec<i64> = c
@@ -621,8 +810,19 @@ pub fn delete_folder(state: State<AppState>, id: i64) -> R<()> {
         }
     }
     let mut all = vec![];
-    collect(&c, id, &mut all);
-    c.execute(&format!("UPDATE messages SET folder_id=?1 WHERE folder_id IN ({})", id_list(&all)), [trash]).map_err(err)?;
+    collect(c, id, &mut all);
+    let account = db::account(c, acc)?;
+    if account.kind == "imap" {
+        // on the server first (deepest folders first); emails go to Trash like here
+        let mut paths: Vec<String> = all.iter().rev().filter_map(|f| remote_of(c, *f).ok().map(|r| r.1)).filter(|p| !p.is_empty()).collect();
+        paths.dedup();
+        if !paths.is_empty() {
+            let trash_path: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [trash], |r| r.get(0)).unwrap_or_default();
+            net::imap_delete_folders(c, &account, &paths, &trash_path)?;
+        }
+    }
+    // the moved emails get new numbers in Trash: the next sync finds them by Message-ID
+    c.execute(&format!("UPDATE messages SET folder_id=?1, remote_uid=0 WHERE folder_id IN ({})", id_list(&all)), [trash]).map_err(err)?;
     c.execute(&format!("DELETE FROM folders WHERE id IN ({})", id_list(&all)), []).map_err(err)?;
     Ok(())
 }

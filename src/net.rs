@@ -632,8 +632,43 @@ impl imap::Authenticator for XOAuth2 {
 pub type ImapSession = imap::Session<AnyStream>;
 
 pub fn imap_connect(conn: &Connection, acc: &Account) -> R<ImapSession> {
+    imap_connect_kept(conn, acc).map(|(s, _)| s)
+}
+
+// ---------------------------------------------------------------- waking up after sleep
+//
+// A computer that sleeps loses its connections, but nothing tells the program: a
+// connection waiting for push mail would wait on a dead line. Tamurt keeps a handle on
+// each waiting connection, and when it notices that the computer slept (or the user
+// asks for mail), it cuts them: every account then checks again at once.
+
+fn waiting() -> &'static std::sync::Mutex<std::collections::HashMap<i64, TcpStream>> {
+    static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<i64, TcpStream>>> = std::sync::OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+static WAKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts wake-ups; a worker that sees it change stops waiting and checks again.
+pub fn wake_generation() -> u64 {
+    WAKE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Ends every wait for push mail now (after sleep, a network change, or "Get Messages").
+pub fn wake_all() {
+    WAKE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut w) = waiting().lock() {
+        for (_, t) in w.drain() {
+            let _ = t.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+/// Like imap_connect, plus a handle on the network connection (to cut it when waking up).
+pub fn imap_connect_kept(conn: &Connection, acc: &Account) -> R<(ImapSession, Option<TcpStream>)> {
     let tls = native_tls::TlsConnector::new().map_err(err)?;
     let stream = tcp(&acc.in_host, acc.in_port)?;
+    let handle = stream.try_clone().ok();
     let client = match acc.in_security.as_str() {
         "ssl" => {
             let s = tls.connect(&acc.in_host, stream).map_err(|e| format!("Secure connection failed: {e}"))?;
@@ -676,6 +711,7 @@ pub fn imap_connect(conn: &Connection, acc: &Account) -> R<ImapSession> {
     } else {
         client.login(user, &acc.password).map_err(|(e, _)| format!("Login failed: {e}"))
     }
+    .map(|s| (s, handle))
 }
 
 fn role_for(name: &str, attrs: &[imap_proto::NameAttribute]) -> &'static str {
@@ -1278,7 +1314,23 @@ pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64) -> R<()> {
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.
 pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
-    let mut s = imap_connect(conn, acc)?;
+    let generation = wake_generation();
+    let (mut s, handle) = imap_connect_kept(conn, acc)?;
+    if let (Some(h), Ok(mut w)) = (handle, waiting().lock()) {
+        w.insert(acc.id, h);
+    }
+    let r = idle_inbox_on(&mut s, max, &|| stop() || wake_generation() != generation);
+    if let Ok(mut w) = waiting().lock() {
+        w.remove(&acc.id);
+    }
+    if r.is_err() && wake_generation() != generation {
+        // cut on purpose (the computer woke up): not a failure, check again now
+        return Ok(true);
+    }
+    r
+}
+
+fn idle_inbox_on(s: &mut ImapSession, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
     let caps = s.capabilities().map_err(err)?;
     if !caps.has_str("IDLE") {
         drop(caps);
@@ -1421,10 +1473,176 @@ pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
     Ok(())
 }
 
+/// Copies messages to another folder of the same account on the server.
+pub fn imap_copy(conn: &Connection, acc: &Account, items: &[(String, i64)], dest: &str) -> R<()> {
+    if items.is_empty() || dest.is_empty() {
+        return Ok(());
+    }
+    let mut s = imap_connect(conn, acc)?;
+    let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
+    for (p, u) in items {
+        if !p.is_empty() && *u > 0 && p != dest {
+            by_folder.entry(p.clone()).or_default().push(*u);
+        }
+    }
+    for (path, uids) in by_folder {
+        s.select(&path).map_err(err)?;
+        s.uid_copy(uid_set(&uids), dest).map_err(err)?;
+    }
+    let _ = s.logout();
+    Ok(())
+}
+
 pub fn imap_append(conn: &Connection, acc: &Account, path: &str, raw: &[u8]) -> R<()> {
     let mut s = imap_connect(conn, acc)?;
     s.append(path, raw).flag(imap::types::Flag::Seen).finish().map_err(err)?;
     let _ = s.logout();
+    Ok(())
+}
+
+/// Encodes a folder name as IMAP's "modified UTF-7" (the reverse of mutf7_decode).
+pub fn mutf7_encode(s: &str) -> String {
+    use base64::Engine;
+    let mut out = String::new();
+    let mut pending: Vec<u16> = vec![];
+    let flush = |pending: &mut Vec<u16>, out: &mut String| {
+        if pending.is_empty() {
+            return;
+        }
+        let bytes: Vec<u8> = pending.iter().flat_map(|u| u.to_be_bytes()).collect();
+        out.push('&');
+        out.push_str(&base64::engine::general_purpose::STANDARD_NO_PAD.encode(bytes).replace('/', ","));
+        out.push('-');
+        pending.clear();
+    };
+    for ch in s.chars() {
+        if (' '..='~').contains(&ch) {
+            flush(&mut pending, &mut out);
+            if ch == '&' {
+                out.push_str("&-");
+            } else {
+                out.push(ch);
+            }
+        } else {
+            let mut buf = [0u16; 2];
+            pending.extend_from_slice(ch.encode_utf16(&mut buf));
+        }
+    }
+    flush(&mut pending, &mut out);
+    out
+}
+
+/// The server's folder separator ("/" on most servers, "." on some).
+fn delimiter_of(s: &mut ImapSession) -> String {
+    s.list(Some(""), Some(""))
+        .ok()
+        .and_then(|l| l.iter().next().and_then(|n| n.delimiter().map(|d| d.to_string())))
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/".into())
+}
+
+/// Makes a folder on the server; returns its path there.
+pub fn imap_create_folder(conn: &Connection, acc: &Account, parent_path: &str, name: &str) -> R<String> {
+    let mut s = imap_connect(conn, acc)?;
+    let d = delimiter_of(&mut s);
+    if name.contains(d.as_str()) {
+        let _ = s.logout();
+        return Err(format!("A folder name can't contain \"{d}\" on this server."));
+    }
+    let leaf = mutf7_encode(name);
+    let path = if parent_path.is_empty() { leaf } else { format!("{parent_path}{d}{leaf}") };
+    s.create(&path).map_err(|e| format!("The server refused to make the folder: {e}"))?;
+    let _ = s.subscribe(&path);
+    let _ = s.logout();
+    Ok(path)
+}
+
+/// Renames or moves a folder on the server. Returns the new path and the separator.
+pub fn imap_rename_folder(conn: &Connection, acc: &Account, old_path: &str, new_parent: Option<&str>, new_name: &str) -> R<(String, String)> {
+    let mut s = imap_connect(conn, acc)?;
+    let d = delimiter_of(&mut s);
+    if new_name.contains(d.as_str()) {
+        let _ = s.logout();
+        return Err(format!("A folder name can't contain \"{d}\" on this server."));
+    }
+    let parent = match new_parent {
+        Some(p) => p.to_string(),
+        None => old_path.rfind(d.as_str()).map(|i| old_path[..i].to_string()).unwrap_or_default(),
+    };
+    let leaf = mutf7_encode(new_name);
+    let new_path = if parent.is_empty() { leaf } else { format!("{parent}{d}{leaf}") };
+    if new_path != old_path {
+        s.rename(old_path, &new_path).map_err(|e| format!("The server refused to rename the folder: {e}"))?;
+        let _ = s.unsubscribe(old_path);
+        let _ = s.subscribe(&new_path);
+    }
+    let _ = s.logout();
+    Ok((new_path, d))
+}
+
+/// Deletes folders on the server (deepest first); their emails go to Trash first, as in Tamurt.
+pub fn imap_delete_folders(conn: &Connection, acc: &Account, paths: &[String], trash_path: &str) -> R<()> {
+    let mut s = imap_connect(conn, acc)?;
+    let caps = s.capabilities().map_err(err)?;
+    let (can_move, uidplus) = (caps.has_str("MOVE"), caps.has_str("UIDPLUS"));
+    for path in paths {
+        if let Ok(mb) = s.select(path) {
+            if mb.exists > 0 && !trash_path.is_empty() && trash_path != path {
+                if can_move {
+                    s.uid_mv("1:*", trash_path).map_err(err)?;
+                } else {
+                    s.uid_copy("1:*", trash_path).map_err(err)?;
+                    s.uid_store("1:*", "+FLAGS.SILENT (\\Deleted)").map_err(err)?;
+                    expunge_uids(&mut s, "1:*", uidplus)?;
+                }
+            }
+            let _ = s.close();
+        }
+        let _ = s.unsubscribe(path);
+        s.delete(path).map_err(|e| format!("The server refused to delete the folder: {e}"))?;
+    }
+    let _ = s.logout();
+    Ok(())
+}
+
+/// Puts a draft on the server (replacing the previous version, found by its Message-ID).
+/// Returns the server's number for the new copy, when the server tells it (UIDPLUS).
+pub fn imap_put_draft(conn: &Connection, acc: &Account, drafts_path: &str, old_message_id: Option<&str>, raw: &[u8]) -> R<Option<u32>> {
+    let mut s = imap_connect(conn, acc)?;
+    if let Some(mid) = old_message_id.filter(|m| !m.is_empty()) {
+        remove_by_message_id(&mut s, drafts_path, mid)?;
+    }
+    let appended = s
+        .append(drafts_path, raw)
+        .flag(imap::types::Flag::Draft)
+        .flag(imap::types::Flag::Seen)
+        .finish()
+        .map_err(err)?;
+    let _ = s.logout();
+    Ok(appended.uids.and_then(|u| u.into_iter().next()).map(|m| match m {
+        imap_proto::UidSetMember::Uid(u) => u,
+        imap_proto::UidSetMember::UidRange(r) => *r.start(),
+    }))
+}
+
+/// Removes a draft from the server once it was sent or discarded.
+pub fn imap_drop_draft(conn: &Connection, acc: &Account, drafts_path: &str, message_id: &str) -> R<()> {
+    let mut s = imap_connect(conn, acc)?;
+    remove_by_message_id(&mut s, drafts_path, message_id)?;
+    let _ = s.logout();
+    Ok(())
+}
+
+fn remove_by_message_id(s: &mut ImapSession, path: &str, message_id: &str) -> R<()> {
+    s.select(path).map_err(err)?;
+    let mid = message_id.replace('"', "");
+    let found = s.uid_search(format!("HEADER Message-ID \"{mid}\"")).map_err(err)?;
+    if !found.is_empty() {
+        let set = found.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        let uidplus = s.capabilities().map(|c| c.has_str("UIDPLUS")).unwrap_or(false);
+        s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").map_err(err)?;
+        expunge_uids(s, &set, uidplus)?;
+    }
     Ok(())
 }
 

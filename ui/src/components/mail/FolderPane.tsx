@@ -71,7 +71,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       { label: "Open in New Tab", onClick: () => app.openTab({ kind: "mail", title: f.name, params: { folderKey: `f:${f.id}` } }) },
       { separator: true },
       { label: "New Subfolder...", onClick: () => app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { try { await api.createFolder(f.accountId, f.id, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }) },
-      { label: "Rename...", disabled: !!f.role, onClick: () => app.openDialog("prompt", { title: "Rename Folder", label: "New name", initial: f.name, okLabel: "Rename", onOk: async (n: string) => { await api.renameFolder(f.id, n); app.invalidate(); } }) },
+      { label: "Rename...", disabled: !!f.role, onClick: () => app.openDialog("prompt", { title: "Rename Folder", label: "New name", initial: f.name, okLabel: "Rename", onOk: async (n: string) => { try { await api.renameFolder(f.id, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }) },
       { label: "Delete Folder", disabled: !!f.role, onClick: () => app.openDialog("confirm", { title: "Delete Folder", text: `Move "${f.name}" and everything in it to the Trash?`, okLabel: "Delete", danger: true, onOk: async () => { try { await api.deleteFolder(f.id); app.invalidate(); onSelect(`f:${app.folders.find((x) => x.accountId === f.accountId && x.role === "inbox")?.id}`); } catch (e) { app.toast(errText(e), "error"); } } }) },
       { separator: true },
       { label: "Mark Folder Read", onClick: async () => { await api.markFolderRead([f.id]); app.invalidate(); }, shortcut: "Shift+C" },

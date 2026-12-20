@@ -67,7 +67,7 @@ export function Welcome() {
               ))}
             </div>
             <div className="welcome-options">
-              <Toggle checked={autostart} onChange={toggleAutostart} label="Start Tamurt when I sign in to Windows (minimised)" />
+              <Toggle checked={autostart} onChange={toggleAutostart} label="Start Tamurt when I sign in to Windows (in the notification area)" />
               <Toggle checked={app.setting<boolean>("notify.alert")} onChange={(v) => app.setSetting("notify.alert", v)} label="Show a notification when new mail arrives" />
               <Toggle checked={app.setting<boolean>("app.autoUpdate")} onChange={(v) => app.setSetting("app.autoUpdate", v)} label="Download and install updates automatically" />
             </div>

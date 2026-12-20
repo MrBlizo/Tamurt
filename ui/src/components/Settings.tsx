@@ -330,7 +330,13 @@ function AutostartToggle() {
     try { await (v ? autostartOn() : autostartOff()); setOn(v); }
     catch (e) { app.toast(`Couldn't change the Windows startup setting: ${e}`, "error"); }
   };
-  return <Toggle checked={on} onChange={change} label="Start Tamurt when I sign in to Windows (minimised)" />;
+  return (
+    <>
+      <Toggle checked={on} onChange={change} label="Start Tamurt when I sign in to Windows (in the notification area)" />
+      <Toggle checked={app.setting<boolean>("app.closeToTray")} onChange={(v) => app.setSetting("app.closeToTray", v)}
+        label="Keep Tamurt running in the notification area when I close the window, so new mail still arrives" />
+    </>
+  );
 }
 
 function UpdatePanel() {

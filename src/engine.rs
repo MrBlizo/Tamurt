@@ -34,6 +34,19 @@ struct SyncState {
 
 /// Starts the engine. Workers appear for new IMAP accounts and stop for removed ones.
 pub fn start(app: AppHandle, db_path: PathBuf) {
+    // the computer slept when the clock jumps ahead while this thread waited a few
+    // seconds: the connections are dead then, so every account checks again at once
+    let app_w = app.clone();
+    std::thread::spawn(move || loop {
+        let before = std::time::SystemTime::now();
+        std::thread::sleep(Duration::from_secs(5));
+        let gap = std::time::SystemTime::now().duration_since(before).unwrap_or_default();
+        if gap > Duration::from_secs(25) {
+            eprintln!("woke up after {} s: checking mail again", gap.as_secs());
+            net::wake_all();
+            let _ = app_w.emit("system-woke", gap.as_secs());
+        }
+    });
     let running: Arc<Mutex<HashSet<i64>>> = Default::default();
     std::thread::spawn(move || loop {
         if let Ok(c) = db::open(&db_path) {
@@ -58,18 +71,39 @@ fn status(app: &AppHandle, account_id: i64, state: &str, detail: &str) {
     let _ = app.emit("mail-sync", SyncState { account_id, state: state.into(), detail: detail.into() });
 }
 
+/// Waits, but stops early when the computer wakes up or mail is asked for.
+fn pause(d: Duration) -> bool {
+    let generation = net::wake_generation();
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        if net::wake_generation() != generation {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
+}
+
 fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
     let mut failures: u32 = 0;
     let mut last_full;
+    // after waking up the network may need a few seconds: retry quickly for a while
+    let mut woke: Option<Instant> = None;
+    let mut seen_wake = net::wake_generation();
     loop {
         let Ok(c) = db::open(db_path) else { return };
         let Ok(acc) = db::account(&c, account_id) else { return }; // account removed
         if acc.kind != "imap" {
             return;
         }
+        if net::wake_generation() != seen_wake {
+            seen_wake = net::wake_generation();
+            woke = Some(Instant::now());
+            failures = 0;
+        }
         if db::setting_bool(&c, "app.offline", false) {
             status(app, account_id, "offline", "");
-            std::thread::sleep(Duration::from_secs(15));
+            pause(Duration::from_secs(15));
             continue;
         }
         let every = Duration::from_secs((acc.check_every.max(1) as u64) * 60);
@@ -91,16 +125,21 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
                 }
                 if inc.more {
                     // older mail still to fetch: keep going, gently
-                    std::thread::sleep(Duration::from_secs(1));
+                    pause(Duration::from_secs(1));
                     continue;
                 }
             }
             Err(e) => {
                 failures += 1;
                 status(app, account_id, "error", &e);
-                // back off: 30 s, 1 min, 2 min ... up to 15 min
-                let wait = Duration::from_secs((30u64 << failures.min(5)).min(900));
-                std::thread::sleep(wait);
+                // just woke up: the network is probably still coming back, try again soon;
+                // otherwise back off: 1 min, 2 min ... up to 15 min
+                let wait = if woke.is_some_and(|w| w.elapsed() < Duration::from_secs(180)) {
+                    Duration::from_secs(5)
+                } else {
+                    Duration::from_secs((30u64 << failures.min(5)).min(900))
+                };
+                pause(wait);
                 continue;
             }
         }
@@ -127,7 +166,7 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
             Ok(false) => {}
             Err(e) => {
                 eprintln!("idle {}: {e}", acc.name);
-                std::thread::sleep(Duration::from_secs(30));
+                pause(Duration::from_secs(30));
             }
         }
     }
@@ -147,6 +186,8 @@ fn announce(app: &AppHandle, c: &rusqlite::Connection, acc: &db::Account, ids: V
         }
     }
     if !fresh.is_empty() {
+        // a Windows notification when Tamurt is in the tray or in the background
+        crate::tray::notify_new_mail(app, &fresh);
         let _ = app.emit("mail-new", fresh);
     }
 }

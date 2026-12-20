@@ -68,6 +68,7 @@ export const DEFAULTS: Record<string, any> = {
   "notify.primaryOnly": true,
   "lock.enabled": false,
   "lock.minutes": 10,
+  "app.closeToTray": true,
 };
 
 export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files";
@@ -231,6 +232,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const dismissAlert = useCallback((id: number) => setAlerts((a) => a.filter((x) => x.id !== id)), []);
 
+  // coming back to Tamurt after a while (or after the computer slept): check mail now
+  useEffect(() => {
+    let hiddenSince = document.hidden ? Date.now() : 0;
+    let lastBeat = Date.now();
+    const back = () => {
+      if (Date.now() - (hiddenSince || Date.now()) > 180_000) api.wakeMail().catch(() => {});
+      hiddenSince = 0;
+    };
+    const onVis = () => { if (document.hidden) hiddenSince = Date.now(); else back(); };
+    const onFocus = () => back();
+    const onBlur = () => { hiddenSince = Date.now(); };
+    // a timer that suddenly runs late means the computer was asleep
+    const beat = setInterval(() => { const now = Date.now(); if (now - lastBeat > 30_000) api.wakeMail().catch(() => {}); lastBeat = now; }, 5000);
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => { clearInterval(beat); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
+  }, []);
+
   const getNewMail = useCallback(async (accountId: number | null = null) => {
     setChecking(true);
     setStatus("Checking for new messages...");
@@ -301,6 +321,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const offs: Promise<UnlistenFn>[] = [
       listen("mail-changed", soon),
       listen<NewMailItem[]>("mail-new", (e) => { showNewMail(e.payload); soon(); }),
+      // the computer woke up: lists reload as the accounts catch up
+      listen("system-woke", () => { setStatus("Checking for new messages..."); soon(); }),
       listen<{ accountId: number; state: string; detail: string }>("mail-sync", (e) => {
         const name = accountsRef.current.find((a) => a.id === e.payload.accountId)?.name || "";
         if (e.payload.state === "syncing") setStatus(`Checking ${name}...`);
