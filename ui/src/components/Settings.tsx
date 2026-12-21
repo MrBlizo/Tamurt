@@ -83,7 +83,7 @@ export function SettingsTab({ params }: { params?: any }) {
             </Field>
             <Field label="Font size"><input type="range" min={11} max={17} value={s("app.fontSize")} onChange={(e) => set("app.fontSize", Number(e.target.value))} /> <span className="muted">{s("app.fontSize")} px</span></Field>
             <h3>{isAndroid ? "New mail" : "Startup"}</h3>
-            {isAndroid ? <BackgroundToggle /> : <AutostartToggle />}
+            {isAndroid ? <><InstantMail /><BackgroundToggle /></> : <AutostartToggle />}
             {!phone && (
               <>
                 <h3>Layout</h3>
@@ -396,7 +396,7 @@ function PgpSettings() {
   );
 }
 
-/** Android: a background service keeps Tamurt checking with the app closed. */
+/** Android: scheduled checks with Tamurt closed (WorkManager). */
 function BackgroundToggle() {
   const app = useApp();
   const on = app.setting<boolean>("android.background") !== false;
@@ -404,7 +404,33 @@ function BackgroundToggle() {
     try { await invoke("set_background_checks", { on: v }); app.setSetting("android.background", v); }
     catch (e) { app.toast(errText(e), "error"); }
   };
-  return <Toggle checked={on} onChange={change} label="Check for new mail when Tamurt is closed (about every 15 minutes, nothing stays in the notification bar)" />;
+  return <Toggle checked={on} onChange={change} label="Also check every 15 minutes or so while Tamurt is closed" />;
+}
+
+/** Android: keep the connection open so new mail arrives within seconds, like Gmail. */
+function InstantMail() {
+  const app = useApp();
+  const on = app.setting<boolean>("android.instant") !== false;
+  const change = async (v: boolean) => {
+    try { await invoke("set_instant_mail", { on: v }); app.setSetting("android.instant", v); }
+    catch (e) { app.toast(String(e), "error"); }
+  };
+  const open = (which: string) => invoke("open_android_settings", { which }).catch((e) => app.toast(String(e), "error"));
+  return (
+    <>
+      <Toggle checked={on} onChange={change} label="Instant new mail, like Gmail (keeps Tamurt's mail connection open)" />
+      {on && (
+        <p className="muted small">
+          Android shows a silent notice while the connection is open. You can hide it and new mail still comes instantly.{" "}
+          <button className="link-btn" onClick={() => open("notice")}>Hide the notice</button>
+        </p>
+      )}
+      <p className="muted small">
+        If notifications still come late, let Tamurt run in the background (phones like Xiaomi pause apps to save battery).{" "}
+        <button className="link-btn" onClick={() => open("battery")}>Battery settings</button>
+      </p>
+    </>
+  );
 }
 
 function AutostartToggle() {

@@ -35,6 +35,7 @@ class MainActivity : TauriActivity() {
       ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
     Notifier.schedule(this, Notifier.backgroundOn(this))
+    if (Notifier.instantOn(this)) Notifier.startInstant(this)
   }
 
   // Share > Tamurt or a mailto: link while Tamurt is already open

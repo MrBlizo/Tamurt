@@ -48,15 +48,27 @@ m = manifest.read_text()
 perms = [
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.VIBRATE",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
 ]
 lines = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in m)
 if lines:
     m = re.sub(r"(<manifest[^>]*>\n)", lambda x: x.group(1) + lines, m, count=1)
-# Background mail checks run as scheduled work (MailWorker.kt via WorkManager), so there is
-# no always-on service and no lasting notification. Earlier builds declared one: make sure
-# a template or overlay doesn't bring it back.
-if ".MailService" in m:
-    fail("AndroidManifest.xml still declares MailService; the background check is MailWorker now.")
+# Background mail: scheduled checks (MailWorker.kt, WorkManager) always, and with "Instant
+# new mail" on a connection kept open by MailService (silent notice; Android requires one).
+SERVICE = """        <service
+            android:name=".MailService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the email app's own connection to the person's mail servers open (IMAP IDLE) so new email arrives and is announced within seconds; the person can turn it off in the app's settings." />
+        </service>
+"""
+if ".MailService" not in m:
+    if "</application>" not in m:
+        fail("AndroidManifest.xml has no </application>.")
+    m = m.replace("</application>", SERVICE + "    </application>", 1)
 
 # Share > Tamurt (files, photos, text) and mailto: links open a new email in Tamurt.
 SHARE = """            <intent-filter>

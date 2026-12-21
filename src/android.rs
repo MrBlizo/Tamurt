@@ -142,3 +142,22 @@ pub fn take_shared() -> Result<Option<String>, String> {
         Ok(Some(s))
     })
 }
+
+/// Instant new mail: a foreground service keeps Tamurt's connection to the mail servers
+/// open (Android doesn't freeze an app that has one), with a silent notice.
+pub fn set_instant(on: bool) -> Result<(), String> {
+    with_notifier(|env, class| {
+        env.call_static_method(class, "setInstant", "(Z)V", &[JValue::Bool(on as u8)])?;
+        Ok(())
+    })
+}
+
+/// Opens one of Android's settings pages for Tamurt: "notice" (the connection notice's
+/// channel, to hide it) or "battery" (battery optimisation, to let Tamurt run in the background).
+pub fn open_settings(which: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let w = env.new_string(which)?;
+        env.call_static_method(class, "openSettings", "(Ljava/lang/String;)V", &[JValue::Object(&w)])?;
+        Ok(())
+    })
+}

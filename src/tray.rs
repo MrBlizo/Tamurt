@@ -116,3 +116,17 @@ pub fn set_background_checks(on: bool) -> Result<(), String> {
     let _ = on;
     Ok(())
 }
+
+/// Android only (see tray_mobile.rs); nothing to do on Windows.
+#[tauri::command]
+pub fn set_instant_mail(on: bool) -> Result<(), String> {
+    let _ = on;
+    Ok(())
+}
+
+/// Android only (see tray_mobile.rs); nothing to do on Windows.
+#[tauri::command]
+pub fn open_android_settings(which: String) -> Result<(), String> {
+    let _ = which;
+    Ok(())
+}

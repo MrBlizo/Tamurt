@@ -65,3 +65,27 @@ pub fn set_background_checks(on: bool) -> Result<(), String> {
         Ok(())
     }
 }
+
+/// Settings > "Instant new mail": keep the connection open with Tamurt closed (Android).
+#[tauri::command]
+pub fn set_instant_mail(on: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android::set_instant(on);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = on;
+        Ok(())
+    }
+}
+
+/// Opens Android's settings for Tamurt's connection notice ("notice") or battery use ("battery").
+#[tauri::command]
+pub fn open_android_settings(which: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android::open_settings(&which);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = which;
+        Ok(())
+    }
+}

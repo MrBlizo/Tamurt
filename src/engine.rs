@@ -196,6 +196,11 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
     if RUNNING.load(Ordering::SeqCst) {
+        // Tamurt's engine is in this process but Android had frozen it: the scheduled job has
+        // just thawed it, so its connections are stale. Make every account check now and give
+        // it time to finish (it posts the notifications itself).
+        net::wake_all();
+        std::thread::sleep(std::time::Duration::from_secs(25));
         return Ok(0);
     }
     let c = db::open(db_path)?;

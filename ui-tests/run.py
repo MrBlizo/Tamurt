@@ -450,6 +450,21 @@ def main():
         check(sh.locator(".compose-win", has_text="sample.jpg").count() == 1, "a file shared to Tamurt is attached to a new email")
         check(sh.locator(".compose-win input[value='Lab photo']").count() == 1, "the shared subject is filled in")
         check("Here it is" in sh.locator(".compose-editor").inner_text(), "the shared text is in the email")
+        sh.keyboard.press("Escape"); sh.wait_for_timeout(300)
+        # coming back to Tamurt after a while checks for mail at once
+        before = sh.evaluate("window.__mock.calls.filter(c => c === 'get_new_mail').length")
+        sh.evaluate("""() => {
+          let state = 'hidden';
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+          document.dispatchEvent(new Event('visibilitychange'));
+          const t = Date.now; Date.now = () => t() + 60000;
+          state = 'visible';
+          document.dispatchEvent(new Event('visibilitychange'));
+          Date.now = t;
+        }""")
+        sh.wait_for_timeout(500)
+        after = sh.evaluate("window.__mock.calls.filter(c => c === 'get_new_mail').length")
+        check(after == before + 1, f"returning to Tamurt checks for new mail ({before} -> {after})")
         sh.close()
         # calendar sync: turn it on for the Gmail account in Settings > Calendar
         cs = browser.new_page(viewport={"width": 1400, "height": 900})

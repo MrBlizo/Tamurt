@@ -5,6 +5,7 @@
 -keep class com.mrblizo.tamurt.Notifier { *; }
 -keep class com.mrblizo.tamurt.KeyVault { *; }
 -keep class com.mrblizo.tamurt.MailWorker { *; }
+-keep class com.mrblizo.tamurt.MailService { *; }
 
 # WorkManager (the background mail check) opens its own Room database by class name:
 # Room looks for WorkDatabase_Impl next to WorkDatabase. If R8 renames either one the

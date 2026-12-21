@@ -250,6 +250,8 @@ pub fn run() {
             send::wake_mail,
             tray::set_tray_unread,
             tray::set_background_checks,
+            tray::set_instant_mail,
+            tray::open_android_settings,
             apk_update::apk_update_check,
             apk_update::apk_update_install,
             hello::hello_available,

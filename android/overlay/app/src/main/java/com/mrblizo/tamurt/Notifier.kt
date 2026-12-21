@@ -32,7 +32,9 @@ import org.json.JSONObject
 /** New-mail notifications and the scheduled background check, called from Rust (src/android.rs). */
 object Notifier {
   const val MAIL = "mail"
-  private const val CHECKING = "checking" // the old always-on service's channel, removed
+  private const val CHECKING = "checking" // the channel of versions before 0.8, removed
+  const val CONNECTION = "connection"
+  const val CONNECTION_ID = 7
   private const val WORK = "tamurt-mail-check"
   private const val PREFS = "tamurt.background"
   private const val TAMURT_GREEN = 0xFF1B6E63.toInt()
@@ -46,8 +48,15 @@ object Notifier {
       nm.createNotificationChannel(NotificationChannel(MAIL, "New mail", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "An alert for each new email (Primary or Focused only, unless you change it in Tamurt's settings)."
       })
-      // versions before 0.7.5 kept a "checking for mail" notice up; its channel goes away
+      // versions before 0.8 had a louder "checking for mail" notice; its channel goes away
       nm.deleteNotificationChannel(CHECKING)
+      nm.createNotificationChannel(NotificationChannel(CONNECTION, "Instant mail connection", NotificationManager.IMPORTANCE_MIN).apply {
+        description = "Android shows this while Tamurt keeps its mail connection open. You can switch it off here: new mail still arrives instantly."
+        setShowBadge(false)
+        lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+        setSound(null, null)
+        enableVibration(false)
+      })
     }
   }
 
@@ -103,6 +112,60 @@ object Notifier {
   fun setDbPath(path: String) {
     val c = app ?: return
     c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("db", path).apply()
+  }
+
+  fun instantOn(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("instant", true)
+
+  /** Settings > "Instant new mail". */
+  @JvmStatic
+  fun setInstant(on: Boolean) {
+    val c = app ?: return
+    c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("instant", on).apply()
+    if (on) startInstant(c) else c.stopService(Intent(c, MailService::class.java))
+  }
+
+  fun startInstant(c: Context) {
+    try {
+      ContextCompat.startForegroundService(c, Intent(c, MailService::class.java))
+    } catch (_: Exception) {
+      // Android may refuse while Tamurt is in the background; it starts when Tamurt opens
+    }
+  }
+
+  private fun noticeSettings(c: Context): Intent =
+    if (Build.VERSION.SDK_INT >= 26) Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+      .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.packageName)
+      .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CONNECTION)
+    else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + c.packageName))
+
+  /** The silent notice of the instant connection; tapping it opens the switch that hides it. */
+  fun connectionNotification(c: Context) =
+    NotificationCompat.Builder(c, CONNECTION)
+      .setSmallIcon(R.drawable.ic_stat_tamurt)
+      .setColor(TAMURT_GREEN)
+      .setContentTitle("New mail arrives instantly")
+      .setContentText("Tap to hide this notice. Tamurt keeps working.")
+      .setPriority(NotificationCompat.PRIORITY_MIN)
+      .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+      .setSilent(true)
+      .setShowWhen(false)
+      .setOngoing(true)
+      .setContentIntent(PendingIntent.getActivity(c, 1, noticeSettings(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
+      .build()
+
+  /** Android settings pages for Tamurt: "notice" (hide the connection notice), "battery". */
+  @JvmStatic
+  fun openSettings(which: String) {
+    val c = app ?: return
+    val i = when (which) {
+      "battery" -> Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      else -> noticeSettings(c)
+    }
+    try {
+      c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+      c.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
   }
 
   /** Settings > "Check for new mail when Tamurt is closed". */

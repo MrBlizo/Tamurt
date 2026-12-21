@@ -163,6 +163,19 @@ export default function App() {
   const phoneRoot = useRef<HTMLDivElement>(null);
   const phoneContent = useRef<HTMLDivElement>(null);
   useRipple(phoneRoot, phone);
+  // Phone: coming back to Tamurt after a while checks for mail at once (Android may have
+  // paused it and cut its connections while it was away)
+  useEffect(() => {
+    if (!isAndroid && !phone) return;
+    let hiddenAt = 0;
+    const vis = () => {
+      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+      if (hiddenAt && Date.now() - hiddenAt > 20_000) app.getNewMail(null);
+      hiddenAt = 0;
+    };
+    document.addEventListener("visibilitychange", vis);
+    return () => document.removeEventListener("visibilitychange", vis);
+  }, [phone]);
   // Android: Share > Tamurt and mailto: links start a new email
   useEffect(() => {
     if (!isAndroid || !app.boot) return;
