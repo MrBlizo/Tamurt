@@ -1,4 +1,5 @@
-# Tamurt for Android: builds an installable test APK (debug-signed) for 64-bit phones.
+# Tamurt for Android: builds the APK the way a release is built (shrunk by R8), signed
+# with a throwaway test key, for 64-bit phones and the emulator.
 # Started by hand for now (Actions > Android > Run workflow); the APK is kept as an
 # artifact of the run for 14 days.
 name: Android
@@ -63,20 +64,26 @@ jobs:
           npx tauri icon icons/icon.png
           python3 android/apply.py
 
+      # a release build, so the emulator test runs exactly what phones get (R8 shrinking
+      # included: debug builds skip it and hid a crash in 0.8.0)
       - name: Build the APK
         run: |
           for n in 1 2 3 4; do
-            npx tauri android build --debug --apk --target aarch64 x86_64 && exit 0
+            npx tauri android build --apk --target aarch64 x86_64 && exit 0
             echo "Build attempt $n failed; trying again in $((n * 60)) s"; sleep $((n * 60))
           done
           exit 1
 
-      - name: Collect the APK
+      - name: Sign it with a throwaway test key
         run: |
           mkdir -p out
-          find gen/android -name "*.apk" -path "*debug*" -exec cp {} out/ \;
+          APK=$(find gen/android -name "*.apk" -path "*release*" | head -1)
+          echo "built: $APK"
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          keytool -genkeypair -keystore test.jks -storepass testtest -keypass testtest -alias t -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Tamurt test" -noprompt
+          "$BT/zipalign" -f 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks test.jks --ks-pass pass:testtest --ks-key-alias t --out "out/Tamurt-$(node -p "require('./package.json').version")-android-test.apk" aligned.apk
           ls -la out
-          for f in out/*.apk; do mv "$f" "out/Tamurt-$(node -p "require('./package.json').version")-android-test.apk"; break; done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -85,7 +92,7 @@ jobs:
           retention-days: 14
 
   # Starts the APK in an Android 14 emulator: it must open without crashing, get its
-  # Keystore key and keep its background mail service running.
+  # Keystore key and schedule its background mail check.
   emulator:
     needs: apk
     runs-on: ubuntu-latest
@@ -112,7 +119,7 @@ jobs:
             adb shell am start -W -n com.mrblizo.tamurt/.MainActivity
             sleep 40
             echo "== running:"; adb shell pidof com.mrblizo.tamurt || echo "NOT RUNNING"
-            echo "== services:"; adb shell dumpsys activity services com.mrblizo.tamurt | grep -E "MailService|isForeground" || echo "no MailService"
+            echo "== background check scheduled:"; adb shell dumpsys jobscheduler | grep -i "com.mrblizo.tamurt" | head -5 || echo "none"
             echo "== keystore key saved:"; adb shell run-as com.mrblizo.tamurt ls shared_prefs || true
             echo "== crashes:"; adb logcat -d -b crash | tail -40
             echo "== log:"; adb logcat -d | grep -iE "tamurt|AndroidRuntime|RustStdoutStderr|FATAL" | tail -80
