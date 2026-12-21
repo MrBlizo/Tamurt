@@ -334,3 +334,21 @@
 .phone-ui .manual-table td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .phone-ui .manual-table td input, .phone-ui .manual-table td select { width: 100%; }
 .phone-ui .manual-table .port { width: 100% !important; }
+
+/* search bar with the account button beside it; the account switcher sheet */
+.phone-ui .m3-headrow { display: flex; align-items: center; gap: 10px; }
+.phone-ui .m3-headrow .m3-pill-search { flex: 1; min-width: 0; padding-right: 12px; }
+.phone-ui .m3-headrow .m3-me { width: 48px; height: 48px; margin: 0; border: 0; font-size: 17px; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0,0,0,.25); cursor: pointer; }
+.phone-ui .m3-accounts { position: absolute; left: 0; right: 0; bottom: 0; z-index: 22; background: var(--m3-low); border-radius: 28px 28px 0 0; padding: 8px 12px 24px; max-height: 80%; overflow-y: auto; box-shadow: 0 -8px 32px rgba(0,0,0,.3); }
+.phone-ui .m3-handle { width: 32px; height: 4px; border-radius: 2px; background: var(--faint); margin: 6px auto 12px; }
+.phone-ui .m3-accounts-title { font-size: 14px; font-weight: 600; color: var(--muted); padding: 4px 12px 8px; }
+.phone-ui .m3-acc-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 8px 12px; border: 0; border-radius: 20px; background: none; color: var(--text); text-align: left; }
+.phone-ui .m3-acc-row.on { background: var(--m3-pill); }
+.phone-ui .m3-acc-av { width: 40px; height: 40px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 15px; flex-shrink: 0; }
+.phone-ui .m3-acc-av.all { background: var(--m3-container-top); color: var(--accent); }
+.phone-ui .m3-acc-av.plain { background: none; color: var(--muted); }
+.phone-ui .m3-acc-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.phone-ui .m3-acc-text b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-ui .m3-acc-text small { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-ui .m3-acc-count { font-size: 13px; font-weight: 700; color: var(--accent); }
+.phone-ui .m3-acc-sep { height: 1px; background: var(--m3-outline); margin: 8px 12px; }

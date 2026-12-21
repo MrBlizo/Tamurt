@@ -364,6 +364,13 @@ def main():
         try: ph.wait_for_selector(".m3-pickbar", state="detached", timeout=4000)
         except Exception: pass
         check(ph.locator(".m3-pickbar").count() == 0, "the X ends picking")
+        # the account button sits beside the search bar and opens the account switcher
+        pill = ph.locator(".m3-pill-search").bounding_box(); meb = ph.locator(".m3-headrow > .m3-me").bounding_box()
+        check(pill and meb and meb["x"] >= pill["x"] + pill["width"], f"the account button is outside the search bar: {pill} {meb}")
+        ph.locator(".m3-headrow > .m3-me").click(); ph.wait_for_timeout(500)
+        check(ph.locator(".m3-accounts .m3-acc-row", has_text="me@outlook.com").count() == 1, "the account switcher lists each account")
+        ph.locator(".m3-accounts .m3-acc-row", has_text="me@outlook.com").click(); ph.wait_for_timeout(500)
+        check(ph.locator(".m3-accounts").count() == 0 and ph.locator(".m3-headrow > .m3-me").get_attribute("title") == "me@outlook.com", "choosing an account shows its Inbox")
         ph.locator(".m3-pill-search button[title=Folders]").click()
         ph.wait_for_timeout(500)
         check(ph.locator(".m3-drawer").count() == 1, "the folder button slides the folders in from the side")

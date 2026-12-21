@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X,
+  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X, Layers, UserPlus, UserCog,
 } from "lucide-react";
 import { accountColor, initials, usePhone } from "../../util";
 import { Drawer, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
@@ -205,6 +205,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const [searching, setSearching] = useState(false);
   // long-press a row to pick several (Gmail's selection mode)
   const [picking, setPicking] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const setPhonePane = (p: "folders" | "list" | "message") => {
     if (p !== "list") window.history.pushState({ tamurtPane: p }, "");
     setPhonePaneState(p);
@@ -598,6 +599,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     const picked = actHeaders();
     const anyUnread = picked.some((m) => !m.read);
     const me = folder ? app.accountOf(folder.accountId) : app.accounts.find((a) => a.kind !== "local");
+    const mailAccounts = app.accounts.filter((a) => a.kind !== "local");
+    const allUnread = app.folders.filter((f) => f.role === "inbox").reduce((n, f) => n + (f.unread || 0), 0);
     return (
       <div className="mail-tab phone" ref={phoneRef}>
         <motion.div className="m3-headwrap" animate={{ marginTop: barAway && !searching && !picking ? -76 : 0, opacity: barAway && !searching && !picking ? 0 : 1 }} transition={SPRING}>
@@ -617,17 +620,26 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                 ])}><MoreVertical size={21} /></button>
               </motion.header>
             ) : (
-              <motion.div key="search" className={"m3-pill-search" + (searching ? " typing" : "")} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={SPRING}
-                onClick={() => { if (!searching) setSearching(true); }}>
-                {searching
-                  ? <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); setSearching(false); setQf((q) => ({ ...q, text: "" })); }}><ArrowLeft size={22} /></button>
-                  : <button className="m3-icon" title="Folders" onClick={(e) => { e.stopPropagation(); setPhonePane("folders"); }}><MenuIcon size={22} /></button>}
-                {searching
-                  ? <input autoFocus placeholder={`Search in ${title}`} value={qf.text} onChange={(e) => setQf((q) => ({ ...q, text: e.target.value }))} />
-                  : <span className="m3-pill-text">Search in mail</span>}
-                {searching
-                  ? qf.text && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQf((q) => ({ ...q, text: "" })); }}><X size={20} /></button>
-                  : <span className="m3-me" title={me?.email || "Tamurt"} style={{ background: me ? accountColor(me.sortOrder, me.id) : "var(--accent)" }}>{initials(me?.fullName || me?.email || "T")}</span>}
+              <motion.div key="search" className="m3-headrow" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={SPRING}>
+                <div className={"m3-pill-search" + (searching ? " typing" : "")} onClick={() => { if (!searching) setSearching(true); }}>
+                  {searching
+                    ? <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); setSearching(false); setQf((q) => ({ ...q, text: "" })); }}><ArrowLeft size={22} /></button>
+                    : <button className="m3-icon" title="Folders" onClick={(e) => { e.stopPropagation(); setPhonePane("folders"); }}><MenuIcon size={22} /></button>}
+                  {searching
+                    ? <input autoFocus placeholder={`Search in ${title}`} value={qf.text} onChange={(e) => setQf((q) => ({ ...q, text: e.target.value }))} />
+                    : <span className="m3-pill-text">Search in mail</span>}
+                  {searching && qf.text && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQf((q) => ({ ...q, text: "" })); }}><X size={20} /></button>}
+                </div>
+                <AnimatePresence initial={false}>
+                  {!searching && (
+                    <motion.button key="me" className="m3-me" title={folderKey.startsWith("u:") ? "All accounts" : me?.email || "Accounts"}
+                      style={{ background: folderKey.startsWith("u:") ? "var(--m3-container-top)" : me ? accountColor(me.sortOrder, me.id) : "var(--accent)" }}
+                      initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.5, opacity: 0 }} whileTap={{ scale: 0.9 }} transition={SPRING}
+                      onClick={() => setAccountsOpen(true)}>
+                      {folderKey.startsWith("u:") ? <Layers size={20} /> : initials(me?.fullName || me?.email || "T")}
+                    </motion.button>
+                  )}
+                </AnimatePresence>
               </motion.div>
             )}
           </AnimatePresence>
@@ -636,6 +648,43 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           <PullToRefresh busy={app.checking} onRefresh={refreshNow}>{list}</PullToRefresh>
         </div>
         {!picking && <Fab icon={<Pencil size={22} />} label="Compose" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
+        <AnimatePresence>
+          {accountsOpen && (
+            <>
+              <motion.div key="scrim" className="m3-scrim on" onClick={() => setAccountsOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
+              <motion.div key="sheet" className="m3-accounts" initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={SPRING}
+                drag="y" dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0, bottom: 0.6 }} onDragEnd={(_, i) => { if (i.offset.y > 80 || i.velocity.y > 500) setAccountsOpen(false); }}>
+                <div className="m3-handle" />
+                <div className="m3-accounts-title">Accounts</div>
+                {mailAccounts.length > 1 && (
+                  <button className={"m3-acc-row" + (folderKey === "u:inbox" ? " on" : "")} onClick={() => { selectFolder("u:inbox"); setAccountsOpen(false); }}>
+                    <span className="m3-acc-av all"><Layers size={20} /></span>
+                    <span className="m3-acc-text"><b>All inboxes</b><small>{mailAccounts.length} accounts</small></span>
+                    {allUnread > 0 && <span className="m3-acc-count">{allUnread}</span>}
+                  </button>
+                )}
+                {mailAccounts.map((a) => {
+                  const inbox = app.folders.find((f) => f.accountId === a.id && f.role === "inbox");
+                  const on = !!inbox && folderKey === `f:${inbox.id}`;
+                  return (
+                    <button key={a.id} className={"m3-acc-row" + (on ? " on" : "")} onClick={() => { if (inbox) selectFolder(`f:${inbox.id}`); setAccountsOpen(false); }}>
+                      <span className="m3-acc-av" style={{ background: accountColor(a.sortOrder, a.id) }}>{initials(a.fullName || a.email)}</span>
+                      <span className="m3-acc-text"><b>{a.fullName || a.name}</b><small>{a.email}</small></span>
+                      {(inbox?.unread || 0) > 0 && <span className="m3-acc-count">{inbox!.unread}</span>}
+                    </button>
+                  );
+                })}
+                <div className="m3-acc-sep" />
+                <button className="m3-acc-row" onClick={() => { setAccountsOpen(false); app.openDialog("accountWizard"); }}>
+                  <span className="m3-acc-av plain"><UserPlus size={20} /></span><span className="m3-acc-text"><b>Add another account</b></span>
+                </button>
+                <button className="m3-acc-row" onClick={() => { setAccountsOpen(false); app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings", params: {} }); }}>
+                  <span className="m3-acc-av plain"><UserCog size={20} /></span><span className="m3-acc-text"><b>Manage accounts</b></span>
+                </button>
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
         <Drawer open={phonePane === "folders"} onClose={back}>
           <div className="m3-drawer-head"><Logo size={30} /><span>Tamurt</span></div>
           <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
