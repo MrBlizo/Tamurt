@@ -354,6 +354,22 @@ fn idle_push_reports_new_mail_within_seconds() {
     eprintln!("push arrived after {took:?} (1.5 s of that was waiting before sending)");
 }
 
+/// Mail whose "new mail" line the IDLE wait never saw (it came between two waits, or the
+/// server was late) is still found at the end of the wait.
+#[test]
+fn mail_between_idle_turns_is_found() {
+    let (c, acc) = need_server!("between");
+    let mut s = admin(&c, &acc);
+    let next = s.select("INBOX").unwrap().uid_next.unwrap_or(0);
+    assert!(!net::inbox_grew_for_test(&mut s, next).unwrap(), "nothing new yet");
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "Between turns"));
+    // drop what the server says on the way, as the lost DONE reply does
+    s.noop().unwrap();
+    let _ = s.take_all_unsolicited().count();
+    assert!(net::inbox_grew_for_test(&mut s, next).unwrap(), "the new email is found");
+}
+
 #[test]
 fn server_renumbering_starts_the_folder_over() {
     let (c, acc) = need_server!("renumber");

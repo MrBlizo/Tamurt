@@ -2,35 +2,38 @@
 
 <h1 align="center">Tamurt</h1>
 
-<p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one Windows app.</p>
+<p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one app for Windows and Android.</p>
 
 Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/Tamurt/) · [Privacy policy](https://mrblizo.github.io/Tamurt/privacy.html)
 
 ## Features
 
-- Several IMAP and POP3 accounts, with server settings found automatically
-- Sign in with Google in your browser, or with a password / app password
-- Three-pane mail view with folders, threads, tags, quick filter and search
+- Gmail, Outlook and any IMAP or POP3 account, with server settings found automatically
+- Sign in with Google or Microsoft in your browser, or with a password / app password
+- Push mail: new messages show up within seconds, with a notification
+- Three-pane mail view with folders, threads, tags, quick filter and search; Focused and Other for Outlook, Gmail's tabs for Gmail
 - Writing mail with formatting, attachments, signatures and several identities
 - Drafts, Outbox and working offline
 - Undo send, scheduled send and "remind me if nobody replies"
 - Snooze, one-click unsubscribe with a Subscriptions page, and a Files view of every attachment
-- Ctrl+K command palette, and an optional PIN lock
+- Address book, calendar and tasks, kept in sync with Google Calendar, Contacts and Tasks or with Outlook
+- Ctrl+K command palette, and a lock with a PIN, Windows Hello or your fingerprint
 - OpenPGP encryption and signatures, and import from Thunderbird
 - Junk filter that learns, plus message filters (rules)
-- Address book, calendar and tasks
-- Light and dark themes
+- Light and dark themes, and a Material design Android app with "Share to Tamurt"
 - Updates itself from GitHub releases
 
-Passwords and sign-in tokens are encrypted with Windows' per-user encryption (DPAPI) before they are saved. Remote images in mail are blocked until you allow them.
+Passwords and sign-in tokens are encrypted before they are saved: with Windows' per-user encryption (DPAPI), or with a key in the Android Keystore. Remote images in mail are blocked until you allow them.
 
 ## Install
 
-Download the latest `Tamurt_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/tamurt/releases/latest). No administrator rights are needed. Tamurt checks for new versions on its own; you can also use **Settings > About Tamurt > Check for updates**.
+**Windows:** download the latest `Tamurt_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/tamurt/releases/latest). No administrator rights are needed. Tamurt checks for new versions on its own; you can also use **Settings > About Tamurt > Check for updates**.
+
+**Android:** download `Tamurt-x.y.z-android.apk` from the same page on your phone and open it. Android asks once to allow installs from your browser. Tamurt tells you when a new version is out.
 
 ## Build from source
 
-Requires Node.js 22 and Rust (stable), on Windows 10 or 11.
+Requires Node.js 22 and Rust (stable), on Windows 10 or 11. The Android app is built by `.github/workflows/android.yml` (Android SDK and NDK, `npx tauri android build`).
 
 ```powershell
 npm ci

@@ -1594,13 +1594,13 @@ fn idle_inbox_on(s: &mut ImapSession, max: Duration, stop: &dyn Fn() -> bool) ->
         return Ok(false);
     }
     drop(caps);
-    s.select("INBOX").map_err(err)?;
+    let next = s.select("INBOX").map_err(err)?.uid_next.unwrap_or(0);
     let started = std::time::Instant::now();
     let mut changed = false;
-    // short IDLE turns so a stop request or the time limit is noticed
+    // short IDLE turns so a stop request or the time limit is noticed, and a connection
+    // that died quietly is found within about two minutes
     while !changed && !stop() && started.elapsed() < max {
-        // two minutes a turn: a connection that died quietly is found within about three
-        let turn = (max - started.elapsed()).min(Duration::from_secs(120));
+        let turn = (max - started.elapsed()).min(Duration::from_secs(60));
         let outcome = s
             .idle()
             .timeout(turn)
@@ -1612,10 +1612,32 @@ fn idle_inbox_on(s: &mut ImapSession, max: Duration, stop: &dyn Fn() -> bool) ->
             .map_err(err)?;
         if matches!(outcome, imap::extensions::idle::WaitOutcome::MailboxChanged) {
             changed = true;
+        } else {
+            // the server's "new mail" line can come just as a turn ends, and is lost then
+            // (Gmail is also sometimes late with it): ask whether anything newer came in
+            changed = inbox_grew(s, next)?;
         }
     }
     let _ = s.logout();
     Ok(changed)
+}
+
+/// True when the selected mailbox got mail since `next` (its UIDNEXT then), or the server
+/// mentioned new or removed mail on the way.
+fn inbox_grew(s: &mut ImapSession, next: u32) -> R<bool> {
+    use imap::types::UnsolicitedResponse as U;
+    s.noop().map_err(err)?;
+    let told = s.take_all_unsolicited().any(|r| matches!(r, U::Exists(_) | U::Expunge(_) | U::Vanished { .. }));
+    if told || next == 0 {
+        return Ok(told);
+    }
+    // "n:*" always matches the newest message, so look for a UID that is really new
+    Ok(s.uid_search(format!("UID {next}:*")).map_err(err)?.iter().any(|&u| u >= next))
+}
+
+#[cfg(test)]
+pub fn inbox_grew_for_test(s: &mut ImapSession, next: u32) -> R<bool> {
+    inbox_grew(s, next)
 }
 
 fn is_gmail(acc: &Account) -> bool {

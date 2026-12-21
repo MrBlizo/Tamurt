@@ -120,7 +120,8 @@ jobs:
             sleep 40
             echo "== running:"; adb shell pidof com.mrblizo.tamurt || echo "NOT RUNNING"
             echo "== background check scheduled:"; adb shell dumpsys jobscheduler | grep -i "com.mrblizo.tamurt" | head -5 || echo "none"
-            echo "== keystore key saved:"; adb shell run-as com.mrblizo.tamurt ls shared_prefs || true
+            echo "== instant mail service:"; adb shell dumpsys activity services com.mrblizo.tamurt | grep -E "ServiceRecord|isForeground|foregroundId" | head -5
+            adb shell dumpsys activity services com.mrblizo.tamurt | grep -q "MailService" || { echo "MailService is NOT running"; exit 1; }
             echo "== crashes:"; adb logcat -d -b crash | tail -40
             echo "== log:"; adb logcat -d | grep -iE "tamurt|AndroidRuntime|RustStdoutStderr|FATAL" | tail -80
             adb exec-out screencap -p > shot.png
