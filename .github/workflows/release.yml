@@ -61,3 +61,10 @@ jobs:
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
+
+  store:
+    needs: windows
+    uses: ./.github/workflows/store.yml
+    with:
+      release: true
+    secrets: inherit

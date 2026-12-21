@@ -1,8 +1,9 @@
-**Tamurt 1.0.1.** The first public release of Tamurt, plus one fix. Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 1.0.2.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.0.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
-- **Android 7+:** `Tamurt-1.0.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Windows 10/11:** `Tamurt_1.0.2_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Microsoft Store package:** `Tamurt-1.0.2-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
+- **Android 7+:** `Tamurt-1.0.2-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -12,6 +13,9 @@
 - Calendar, contacts and tasks, kept in sync with Google or Outlook
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### New in 1.0.2
+- A Microsoft Store version of Tamurt: in it, the Store installs updates, and starting with Windows is set in Windows Settings > Apps > Startup.
 
 ### New in 1.0.1
 - Designed emails (newsletters, Outlook mail with black text) stay readable in the dark theme: they keep a light page, as in Thunderbird.

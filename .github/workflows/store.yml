@@ -1,15 +1,21 @@
-# Builds Tamurt's Microsoft Store package (MSIX) for Partner Center: run it from the Actions
-# tab ("Run workflow") after a release. The package is kept as the run's artifact
-# "Tamurt-store-msix"; upload it in Partner Center (app 9PMQDTLJNLTZ > Packages). The Store
+# Builds Tamurt's Microsoft Store package (MSIX) for Partner Center. Each release runs it and
+# attaches Tamurt-<version>-store.msix to the release; it can also be run by hand, and the
+# package is then kept as the run's artifact "Tamurt-store-msix"; upload it in Partner Center (app 9PMQDTLJNLTZ > Packages). The Store
 # signs it. This build has TAMURT_STORE set: no GitHub updates (the Store updates it), and
 # Windows' own Startup apps setting instead of Tamurt's startup switch.
 name: Store package
 
 on:
   workflow_dispatch:
+  # the Release workflow calls this too, and the package is then attached to the release
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   msix:
@@ -49,3 +55,11 @@ jobs:
           name: Tamurt-store-msix
           path: Tamurt-*-store.msix
           if-no-files-found: error
+      - name: Attach the package to the release
+        if: inputs.release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          gh release upload "v$v" "Tamurt-$v-store.msix" --clobber -R ${{ github.repository }}
