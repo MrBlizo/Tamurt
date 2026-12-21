@@ -198,10 +198,24 @@ fn rrule(d: &Value) -> Option<String> {
     })
 }
 
+/// The time zone this device is in, by name (Europe/Zurich); UTC if it can't be told.
+pub(crate) fn local_zone() -> String {
+    iana_time_zone::get_timezone().ok().filter(|z| !z.is_empty()).unwrap_or_else(|| "UTC".into())
+}
+
 pub fn google_body(d: &Value) -> Value {
+    google_body_in(d, &local_zone())
+}
+
+/// Google wants the time zone with every timed event: a repeating one is refused without it
+/// ("Missing time zone definition for start time"), and it decides where the repeats fall
+/// when clocks change.
+pub fn google_body_in(d: &Value, zone: &str) -> Value {
     let (start, end) = (d["start"].as_i64().unwrap_or(0), d["end"].as_i64().unwrap_or(0));
     let all_day = d["allDay"].as_bool().unwrap_or(false);
-    let when = |ms: i64| if all_day { json!({ "date": local_date(ms).format("%Y-%m-%d").to_string() }) } else { json!({ "dateTime": rfc3339(ms) }) };
+    let when = |ms: i64| {
+        if all_day { json!({ "date": local_date(ms).format("%Y-%m-%d").to_string() }) } else { json!({ "dateTime": rfc3339(ms), "timeZone": zone }) }
+    };
     let mut b = json!({
         "summary": d["title"].as_str().unwrap_or(""),
         "location": d["location"].as_str().unwrap_or(""),
@@ -516,9 +530,16 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
         conn.execute("DELETE FROM records WHERE id=?1", [del.id]).map_err(err)?;
         sent += 1;
     }
-    // new and changed events
+    // new and changed events; one the server refuses stays waiting and doesn't hold up the rest
+    let mut refused: Vec<String> = vec![];
     for rec in db::records(conn, "event")?.into_iter().filter(|r| r.parent_id == cal.id && r.data["dirty"].as_bool() == Some(true)) {
-        let id = push_event(provider, &token, &rec.data)?;
+        let id = match push_event(provider, &token, &rec.data) {
+            Ok(id) => id,
+            Err(e) => {
+                refused.push(format!("\"{}\": {e}", rec.data["title"].as_str().unwrap_or("(no title)")));
+                continue;
+            }
+        };
         let mut d = rec.data.clone();
         d["remoteId"] = json!(id);
         d.as_object_mut().map(|o| o.remove("dirty"));
@@ -537,6 +558,10 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
         out.notes.push(format!("Tasks: {e}"));
     }
     db::set_setting(conn, &format!("calendar.lastSync.{}", acc.id), &json!(now))?;
+    if let Some(first) = refused.first() {
+        let more = if refused.len() > 1 { format!(" ({} more events weren't sent either)", refused.len() - 1) } else { String::new() };
+        return Err(format!("Event {first}{more}"));
+    }
     Ok(out)
 }
 
@@ -640,8 +665,11 @@ mod tests {
     fn events_are_written_for_each_service() {
         let start = Utc.with_ymd_and_hms(2027, 1, 4, 9, 0, 0).unwrap().timestamp_millis();
         let d = json!({ "title": "Lab", "start": start, "end": start + 3_600_000, "allDay": false, "repeat": "weekly", "reminder": 10, "description": "", "location": "" });
-        let g = google_body(&d);
+        let g = google_body_in(&d, "Europe/Zurich");
         assert_eq!(g["start"]["dateTime"], "2027-01-04T09:00:00Z");
+        assert_eq!(g["start"]["timeZone"], "Europe/Zurich", "a repeating event carries its time zone");
+        assert_eq!(g["end"]["timeZone"], "Europe/Zurich");
+        assert!(!local_zone().is_empty());
         assert_eq!(g["recurrence"][0], "RRULE:FREQ=WEEKLY");
         assert_eq!(g["reminders"]["overrides"][0]["minutes"], 10);
         let m = graph_body(&d);

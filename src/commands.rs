@@ -273,14 +273,16 @@ pub(crate) fn server_queue(job: Box<dyn FnOnce() + Send>) {
     }
 }
 
-/// Waits until every change sent to the servers so far has been made (tests).
+/// Waits until every change sent to the servers so far has been made (tests). Tests run
+/// side by side and share the one queue, so on a slow machine this can take a while; a
+/// test that checks the server too early would fail for the wrong reason.
 #[cfg(test)]
 pub fn server_queue_flush() {
     let (tx, rx) = std::sync::mpsc::channel();
     server_queue(Box::new(move || {
         let _ = tx.send(());
     }));
-    let _ = rx.recv_timeout(std::time::Duration::from_secs(60));
+    rx.recv_timeout(std::time::Duration::from_secs(300)).expect("the server changes queued by the tests didn't finish within 5 minutes");
 }
 
 pub(crate) fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, op: &'static str) {

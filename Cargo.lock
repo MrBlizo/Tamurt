@@ -5010,12 +5010,13 @@ dependencies = [
 
 [[package]]
 name = "tamurt"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "chrono",
  "hex",
+ "iana-time-zone",
  "imap",
  "imap-proto",
  "jni 0.21.1",
