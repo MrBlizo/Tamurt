@@ -2,7 +2,7 @@ node_modules/
 dist/
 target/
 gen/schemas/
-shots/
+/shots/
 *.key
 *.key.pub
 .env
