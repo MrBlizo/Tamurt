@@ -15,6 +15,7 @@ mod tray;
 mod hello;
 mod focused;
 mod calsync;
+mod acctsync;
 mod apk_update;
 #[cfg(target_os = "android")]
 mod android;
@@ -119,6 +120,10 @@ pub fn run() {
             let db_path = dir.join("tamurt.sqlite");
             bring_over_postwell_data(&dir, &db_path);
             let conn = db::open(&db_path)?;
+            #[cfg(target_os = "android")]
+            if let Err(e) = android::remember_db_path(&db_path) {
+                eprintln!("background check setup: {e}");
+            }
             db::migrate(&conn)?;
             if let Err(e) = secrets::migrate_plaintext(&conn) {
                 eprintln!("Tamurt: could not encrypt saved passwords yet: {e}");
@@ -252,6 +257,7 @@ pub fn run() {
             send::focused_on,
             send::focused_off,
             send::calendar_sync_on,
+            commands::take_shared,
             send::calendar_sync_off,
             send::calendar_sync_now,
             commands::pgp_generate,

@@ -12,6 +12,7 @@ use crate::send;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -33,7 +34,11 @@ struct SyncState {
 }
 
 /// Starts the engine. Workers appear for new IMAP accounts and stop for removed ones.
+/// Set while the app runs its own mail watch (Android's background check then has nothing to do).
+pub static RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub fn start(app: AppHandle, db_path: PathBuf) {
+    RUNNING.store(true, Ordering::SeqCst);
     // the computer slept when the clock jumps ahead while this thread waited a few
     // seconds: the connections are dead then, so every account checks again at once
     let app_w = app.clone();
@@ -183,6 +188,51 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
             }
         }
     }
+}
+
+/// Android's periodic background check, with Tamurt closed: each account's Inbox once,
+/// filters and junk run, a notification for what's new, and synced calendars brought up
+/// to date. Returns how many new emails came in.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
+    if RUNNING.load(Ordering::SeqCst) {
+        return Ok(0);
+    }
+    let c = db::open(db_path)?;
+    if db::setting_bool(&c, "app.offline", false) {
+        return Ok(0);
+    }
+    let mut fresh = vec![];
+    for acc in db::accounts(&c)?.into_iter().filter(|a| a.kind == "imap") {
+        match net::imap_sync_inbox(&c, &acc) {
+            Ok(inc) => fresh.extend(incoming(&c, &acc, inc.ids)),
+            Err(e) => eprintln!("background check {}: {e}", acc.name),
+        }
+    }
+    let settings = (db::setting_bool(&c, "notify.alert", true), db::setting_bool(&c, "notify.primaryOnly", true));
+    if let Some((_title, _body)) = crate::tray::message(&fresh, settings) {
+        #[cfg(target_os = "android")]
+        let _ = crate::android::notify(&_title, &_body);
+    }
+    let _ = crate::calsync::sync_all(&c);
+    Ok(fresh.len())
+}
+
+/// Filters and junk checks for new Inbox mail; what's left to tell the person about.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn incoming(c: &rusqlite::Connection, acc: &db::Account, ids: Vec<i64>) -> Vec<send::NewMailItem> {
+    let mut fresh = vec![];
+    for id in ids {
+        let role: String = c
+            .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
+            .unwrap_or_default();
+        if role == "inbox" {
+            if let Ok(item) = send::process_incoming(c, acc, id) {
+                fresh.push(item);
+            }
+        }
+    }
+    fresh
 }
 
 /// Runs filters and junk checks on new Inbox mail, then tells the interface (notification).

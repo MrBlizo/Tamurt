@@ -97,6 +97,7 @@ export const api = {
   openExternal: (url: string) => invoke("open_external", { url }),
   helloAvailable: () => invoke<boolean>("hello_available"),
   helloVerify: () => invoke<boolean>("hello_verify"),
+  takeShared: () => invoke<{ to: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),

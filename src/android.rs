@@ -8,7 +8,8 @@
 //!   still go out while Tamurt's window is closed;
 //! - the "keep checking mail" background service, switched on and off from Settings.
 
-use jni::objects::{GlobalRef, JByteArray, JClass, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JString, JValue};
+use jni::sys::jint;
 use jni::{JNIEnv, JavaVM};
 use std::sync::OnceLock;
 
@@ -45,7 +46,7 @@ pub fn data_key() -> Option<&'static [u8; 32]> {
 }
 
 /// Runs `f` on this thread attached to Java, with the Notifier class.
-fn with_notifier(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<()>) -> Result<(), String> {
+fn with_notifier<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Result<T, String> {
     let vm = VM.get().ok_or("Android isn't ready yet.")?;
     let cls = NOTIFIER.get().ok_or("Android isn't ready yet.")?;
     let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
@@ -69,7 +70,31 @@ pub fn notify(title: &str, body: &str) -> Result<(), String> {
     })
 }
 
-/// Starts or stops the background service that keeps mail checks going.
+/// Android's scheduled background work (MailWorker.kt), every 15 minutes or so with
+/// Tamurt closed: checks each Inbox once and posts notifications. No lasting notification.
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_checkMail(mut env: JNIEnv, _c: JClass, path: JString) -> jint {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return -1,
+    };
+    std::panic::catch_unwind(|| crate::engine::check_once(std::path::Path::new(&p)))
+        .ok()
+        .and_then(|r| r.map_err(|e| eprintln!("background check: {e}")).ok())
+        .map(|n| n as jint)
+        .unwrap_or(-1)
+}
+
+/// Tells the Kotlin side where Tamurt's database is, for the background check.
+pub fn remember_db_path(path: &std::path::Path) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let s = env.new_string(path.to_string_lossy())?;
+        env.call_static_method(class, "setDbPath", "(Ljava/lang/String;)V", &[JValue::Object(&s)])?;
+        Ok(())
+    })
+}
+
+/// Turns the scheduled background check on or off.
 pub fn set_background(on: bool) -> Result<(), String> {
     with_notifier(|env, class| {
         env.call_static_method(class, "setBackground", "(Z)V", &[JValue::Bool(on as u8)])?;
@@ -86,4 +111,34 @@ pub fn open_url(url: &str) -> Result<(), String> {
     })
 }
 
+/// Whether the phone can confirm it's you (fingerprint, face or screen lock).
+pub fn bio_available() -> bool {
+    with_notifier(|env, class| env.call_static_method(class, "bioAvailable", "()Z", &[])?.z()).unwrap_or(false)
+}
 
+/// Shows Android's fingerprint / face prompt and waits for the answer.
+pub fn bio_verify(title: &str) -> Result<bool, String> {
+    let r = with_notifier(|env, class| {
+        let t = env.new_string(title)?;
+        env.call_static_method(class, "bioVerify", "(Ljava/lang/String;)I", &[JValue::Object(&t)])?.i()
+    })?;
+    match r {
+        1 => Ok(true),
+        0 => Ok(false),
+        _ => Err("The fingerprint prompt couldn't open. Unlock with your PIN.".into()),
+    }
+}
+
+/// What another app shared to Tamurt (Share > Tamurt, or a mailto: link), as JSON:
+/// {"to":[...],"subject":"","text":"","files":[{"path","name","mime"}]}. Taken once.
+pub fn take_shared() -> Result<Option<String>, String> {
+    with_notifier(|env, class| {
+        let o = env.call_static_method(class, "takeShared", "()Ljava/lang/String;", &[])?.l()?;
+        if o.is_null() {
+            return Ok(None);
+        }
+        let js = JString::from(o);
+        let s: String = env.get_string(&js)?.into();
+        Ok(Some(s))
+    })
+}

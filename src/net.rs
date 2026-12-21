@@ -367,12 +367,12 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
         "google-calendar" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
-            scope: "openid email https://www.googleapis.com/auth/calendar.events",
+            scope: "openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/tasks",
         }),
         "microsoft-calendar" => Some(OAuthProvider {
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-            scope: "openid email offline_access https://graph.microsoft.com/Calendars.ReadWrite",
+            scope: "openid email offline_access https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/Contacts.ReadWrite https://graph.microsoft.com/Tasks.ReadWrite",
         }),
         "google" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",

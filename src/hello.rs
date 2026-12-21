@@ -50,7 +50,18 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// Android: the phone's own prompt (fingerprint, face or screen lock), Notifier.bioVerify in Kotlin.
+#[cfg(target_os = "android")]
+mod imp {
+    pub fn available() -> bool {
+        crate::android::bio_available()
+    }
+    pub fn verify(message: &str) -> Result<bool, String> {
+        crate::android::bio_verify(message)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 mod imp {
     pub fn available() -> bool {
         false

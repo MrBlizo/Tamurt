@@ -15,6 +15,8 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // Before Rust starts: the key for saved passwords, and the notification channels.
     Notifier.init(this)
+    Notifier.activity = java.lang.ref.WeakReference(this)
+    Notifier.receiveShare(this, intent)
     Native.setKey(KeyVault.dataKey(this))
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -32,6 +34,12 @@ class MainActivity : TauriActivity() {
     ) {
       ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    if (Notifier.backgroundOn(this)) Notifier.startService(this)
+    Notifier.schedule(this, Notifier.backgroundOn(this))
+  }
+
+  // Share > Tamurt or a mailto: link while Tamurt is already open
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    Notifier.receiveShare(this, intent)
   }
 }

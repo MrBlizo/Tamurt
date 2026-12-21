@@ -1026,7 +1026,12 @@ pub async fn calendar_sync_on(app: tauri::AppHandle, state: State<'_, AppState>,
         crate::calsync::save_refresh(&c, account_id, &t.refresh)?;
         let acc = db::account(&c, account_id)?;
         let o = crate::calsync::sync_account(&c, &acc)?;
-        Ok(format!("Your calendar is synced ({} events).", o.added + o.changed))
+        let mut msg = format!("Calendar, contacts and tasks are synced ({} events).", o.added + o.changed);
+        for n in &o.notes {
+            msg.push(' ');
+            msg.push_str(n);
+        }
+        Ok(msg)
     })
     .await?;
     let _ = tauri::Emitter::emit(&app, "calendar-changed", account_id);

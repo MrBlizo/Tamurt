@@ -39,7 +39,7 @@ const PHONE_HINT: Record<string, string> = {
   reading: "Opening and marking mail",
   composition: "Writing, replies, signature",
   privacy: "Pictures, junk, lock, encryption",
-  calendar: "Sync with Gmail and Outlook, week start, reminders",
+  calendar: "Sync calendar, contacts and tasks; week start, reminders",
   tags: "Names and colours",
   about: "Version and updates",
 };
@@ -210,7 +210,7 @@ export function SettingsTab({ params }: { params?: any }) {
           <section>
             <h2>Calendar</h2>
             <h3>Sync with your accounts</h3>
-            <p className="muted small">Keep the calendar of a Gmail or Outlook account the same in Tamurt, on your phone and on the web. Changes go both ways.</p>
+            <p className="muted small">Keep the calendar, contacts and tasks of a Gmail or Outlook account the same in Tamurt, on your phone and on the web (Google Calendar, Contacts and Tasks; Outlook calendar, contacts and To Do). Changes go both ways.</p>
             <CalendarSyncPanel />
             <h3>Display</h3>
             <Field label="Start the week on"><select value={s("cal.weekStart")} onChange={(e) => set("cal.weekStart", Number(e.target.value))}>{[0, 1, 6].map((d) => <option key={d} value={d}>{new Date(2023, 0, 1 + d).toLocaleDateString(undefined, { weekday: "long" })}</option>)}</select></Field>
@@ -404,7 +404,7 @@ function BackgroundToggle() {
     try { await invoke("set_background_checks", { on: v }); app.setSetting("android.background", v); }
     catch (e) { app.toast(errText(e), "error"); }
   };
-  return <Toggle checked={on} onChange={change} label="Keep checking for new mail when Tamurt is closed (a quiet note stays in the notification bar)" />;
+  return <Toggle checked={on} onChange={change} label="Check for new mail when Tamurt is closed (about every 15 minutes, nothing stays in the notification bar)" />;
 }
 
 function AutostartToggle() {

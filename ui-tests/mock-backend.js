@@ -108,10 +108,16 @@
       records.push({ id: cal, kind: "calendar", parentId: 0, data: { name: a.email, color: "#1a73e8", visible: true, sync: { accountId, provider: "google-calendar" } } });
       const t = new Date(); t.setHours(10, 0, 0, 0);
       records.push({ id: ++recSeq, kind: "event", parentId: cal, data: { title: "Group meeting", start: t.getTime(), end: t.getTime() + 3600000, allDay: false, repeat: "none", reminder: null, location: "", description: "", remoteId: "g1" } });
-      return "Your calendar is synced (1 events).";
+      return "Calendar, contacts and tasks are synced (1 events).";
     },
     calendar_sync_off: ({ accountId }) => { allAccounts.find((x) => x.id === accountId).calendarSync = false; return null; },
     calendar_sync_now: () => [],
+    // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
+    take_shared: () => {
+      if (!new URLSearchParams(location.search).get("share") || window.__shareTaken) return null;
+      window.__shareTaken = true;
+      return { to: ["amina@example.org"], subject: "Lab photo", text: "Here it is", files: [{ filename: "sample.jpg", mime: "image/jpeg", dataB64: "SlBFR0RBVEE=", size: 8 }], skipped: [] };
+    },
     pgp_status: ({ recipients }) => ({ ownKey: true, haveKeys: recipients.map((r) => !r.includes("nokey")) }),
     pgp_list: () => [{ id: 1, own: true, fingerprint: "ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234", userIds: ["Test <test@gmail.com>"], email: "test@gmail.com", created: 0, source: "own" }],
     "plugin:event|listen": ({ event, handler }) => { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(handler); return handler; },

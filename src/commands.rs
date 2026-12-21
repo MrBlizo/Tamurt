@@ -1018,8 +1018,10 @@ fn sync_calendar_soon(app: &tauri::AppHandle, path: std::path::PathBuf, account_
 pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -> R<i64> {
     let c = conn!(state);
     let mut rec = rec;
-    // an event moved to another calendar leaves the old one's server and starts fresh in the new one
-    if rec.kind == "event" && rec.id > 0 {
+    // an event, task or contact moved to another calendar or address book leaves the old
+    // one's server and starts fresh in the new one
+    let synced_kind = matches!(rec.kind.as_str(), "event" | "task" | "contact");
+    if synced_kind && rec.id > 0 {
         let old_parent: i64 = c.query_row("SELECT parent_id FROM records WHERE id=?1", [rec.id], |r| r.get(0)).unwrap_or(rec.parent_id);
         if old_parent != rec.parent_id {
             if let Some(account) = crate::calsync::note_deleting(&c, rec.id) {
@@ -1031,7 +1033,7 @@ pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -
         }
     }
     let id = db::save_record(&c, &rec)?;
-    if rec.kind == "event" {
+    if synced_kind {
         if let Some(account) = crate::calsync::note_saved(&c, id) {
             sync_calendar_soon(&app, state.db_path.clone(), account);
         }
@@ -1359,5 +1361,80 @@ mod tests {
         assert!(!sig("photo.jpg", "image/jpeg", 1_200_000), "real photos stay");
         assert!(!sig("image001.png", "image/png", 400_000), "a big picture named image001 stays");
         assert!(!sig("contract.pdf", "application/pdf", 2_000), "documents always stay");
+    }
+}
+
+/// A file shared to Tamurt from another app, ready to attach.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFile {
+    pub filename: String,
+    pub mime: String,
+    pub data_b64: String,
+    pub size: usize,
+}
+
+/// What another Android app shared to Tamurt, to start a new email with.
+#[derive(serde::Serialize, Default)]
+pub struct Shared {
+    pub to: Vec<String>,
+    pub subject: String,
+    pub text: String,
+    pub files: Vec<SharedFile>,
+    /// files left out (too big or unreadable)
+    pub skipped: Vec<String>,
+}
+
+/// Android's Share > Tamurt and mailto: links: what came in since the last call, once.
+#[tauri::command]
+pub fn take_shared() -> R<Option<Shared>> {
+    #[cfg(target_os = "android")]
+    {
+        let Some(json) = crate::android::take_shared()? else { return Ok(None) };
+        return Ok(Some(read_shared(&json)));
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok(None)
+}
+
+#[allow(dead_code)]
+fn read_shared(json: &str) -> Shared {
+    use base64::Engine;
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let strs = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), ..Default::default() };
+    for f in v["files"].as_array().into_iter().flatten() {
+        let (path, name) = (f["path"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file").to_string());
+        match std::fs::read(path) {
+            Ok(bytes) if bytes.len() <= 25 * 1024 * 1024 => out.files.push(SharedFile {
+                filename: name,
+                mime: f["mime"].as_str().filter(|m| !m.is_empty()).unwrap_or("application/octet-stream").into(),
+                data_b64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                size: bytes.len(),
+            }),
+            _ => out.skipped.push(name),
+        }
+        // the copy was Tamurt's own (in its cache): not needed any more
+        let _ = std::fs::remove_file(path);
+    }
+    out
+}
+
+#[cfg(test)]
+mod shared_tests {
+    #[test]
+    fn shared_files_are_read_once() {
+        let dir = std::env::temp_dir().join(format!("tamurt-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("photo.jpg");
+        std::fs::write(&f, b"JPEGDATA").unwrap();
+        let json = serde_json::json!({ "to": ["a@b.c", ""], "subject": "Hi", "text": "see this", "files": [
+            { "path": f.to_string_lossy(), "name": "photo.jpg", "mime": "image/jpeg" },
+            { "path": dir.join("missing.pdf").to_string_lossy(), "name": "missing.pdf", "mime": "" } ] });
+        let s = super::read_shared(&json.to_string());
+        assert_eq!(s.to, vec!["a@b.c"]);
+        assert_eq!((s.files.len(), s.files[0].size, s.files[0].data_b64.as_str()), (1, 8, "SlBFR0RBVEE="));
+        assert_eq!(s.skipped, vec!["missing.pdf"]);
+        assert!(!f.exists(), "Tamurt's own copy is removed after reading");
     }
 }

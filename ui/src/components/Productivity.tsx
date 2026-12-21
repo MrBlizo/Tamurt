@@ -4,7 +4,7 @@ import { isAndroid } from "../util";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
-  AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, ScanFace, ShieldCheck, Undo2,
+  AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, Fingerprint, ScanFace, ShieldCheck, Undo2,
 } from "lucide-react";
 import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
 import { useApp } from "../store";
@@ -401,8 +401,8 @@ export function AppLock() {
       <div className="app-lock-box">
         <Lock size={34} />
         <h2>Tamurt is locked</h2>
-        <p className="muted">{hello ? "Use Windows Hello or your PIN to open your email." : "Enter your PIN to open your email."}</p>
-        {hello && <button className="btn primary" disabled={busy} onClick={tryHello}><ScanFace size={15} /> Use Windows Hello</button>}
+        <p className="muted">{hello ? (isAndroid ? "Use your fingerprint, face or PIN to open your email." : "Use Windows Hello or your PIN to open your email.") : "Enter your PIN to open your email."}</p>
+        {hello && <button className="btn primary" disabled={busy} onClick={tryHello}>{isAndroid ? <Fingerprint size={15} /> : <ScanFace size={15} />} {isAndroid ? "Use fingerprint or face" : "Use Windows Hello"}</button>}
         <input type="password" inputMode="numeric" autoComplete="off" autoFocus value={pin} maxLength={12} aria-label="PIN"
           onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={(e) => { if (e.key === "Enter") tryPin(); }} />
         <button className={hello ? "btn" : "btn primary"} disabled={busy || pin.length < 4} onClick={tryPin}>{busy ? "Checking..." : "Unlock"}</button>
@@ -462,10 +462,10 @@ function HelloToggle() {
     if (on) { app.setSetting("lock.hello", false); return; }
     try {
       // confirm once, so it's only turned on by someone who can pass it
-      if (await api.helloVerify()) { app.setSetting("lock.hello", true); app.toast("Windows Hello unlocks Tamurt now.", "ok"); }
+      if (await api.helloVerify()) { app.setSetting("lock.hello", true); app.toast(isAndroid ? "Your fingerprint or face unlocks Tamurt now." : "Windows Hello unlocks Tamurt now.", "ok"); }
     } catch (e) { app.toast(errText(e), "error"); }
   };
-  return <Toggle checked={on} onChange={flip} label="Unlock with Windows Hello (face, fingerprint or Windows PIN); your Tamurt PIN still works" />;
+  return <Toggle checked={on} onChange={flip} label={isAndroid ? "Unlock with your fingerprint, face or screen lock; your Tamurt PIN still works" : "Unlock with Windows Hello (face, fingerprint or Windows PIN); your Tamurt PIN still works"} />;
 }
 
 // ------------------------------------------------------------------ what the scheduler reports

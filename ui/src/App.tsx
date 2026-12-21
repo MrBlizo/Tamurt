@@ -163,6 +163,20 @@ export default function App() {
   const phoneRoot = useRef<HTMLDivElement>(null);
   const phoneContent = useRef<HTMLDivElement>(null);
   useRipple(phoneRoot, phone);
+  // Android: Share > Tamurt and mailto: links start a new email
+  useEffect(() => {
+    if (!isAndroid || !app.boot) return;
+    const take = () => api.takeShared().then((sh) => {
+      if (!sh) return;
+      actions.newMessageWith({ to: sh.to, subject: sh.subject, text: sh.text, attachments: sh.files });
+      if (sh.skipped.length) app.toast(`Not attached (larger than 25 MB or unreadable): ${sh.skipped.join(", ")}`, "error");
+    }).catch(() => {});
+    take();
+    const onShow = () => { if (document.visibilityState === "visible") setTimeout(take, 150); };
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); };
+  }, [!!app.boot]);
   // switching screens: the new one rises and fades in
   const lastActive = useRef(app.active);
   useEffect(() => {

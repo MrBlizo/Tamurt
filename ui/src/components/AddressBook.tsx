@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { MoreVertical, ArrowLeft, BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Upload, Download, Plus, Phone, Building2, Cake, Globe, StickyNote, X, BookPlus } from "lucide-react";
+import { Cloud, MoreVertical, ArrowLeft, BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Upload, Download, Plus, Phone, Building2, Cake, Globe, StickyNote, X, BookPlus } from "lucide-react";
 import { api, errText, Rec } from "../api";
 import { useApp } from "../store";
 import { avatarColor, downloadText, initials, parseVcards, pickFile, toVcard, usePhone } from "../util";
@@ -122,7 +122,8 @@ export function AddressBookTab() {
 
   const current = contacts.find((c) => c.id === sel);
   const currentList = lists.find((l) => l.id === selList);
-  const defaultBook = book.startsWith("b:") ? Number(book.slice(2)) : books.find((b) => b.data.kind === "personal")?.id || books[0]?.id || 0;
+  // new contacts go to a synced account's address book when there is one (they reach the phone too)
+  const defaultBook = book.startsWith("b:") ? Number(book.slice(2)) : books.find((b) => b.data.sync)?.id || books.find((b) => b.data.kind === "personal")?.id || books[0]?.id || 0;
 
   const saveContact = async (c: Contact) => {
     const id = await api.saveRecord({ id: editing?.rec?.id || 0, kind: "contact", parentId: editBook || defaultBook, data: c });
@@ -193,7 +194,7 @@ export function AddressBookTab() {
           {bookItem("fav", "Favorites", <Star size={16} />, contacts.filter((c) => c.data.favorite).length)}
           {books.map((b) => (
             <React.Fragment key={b.id}>
-              {bookItem(`b:${b.id}`, b.data.name, <BookUser size={16} />, contacts.filter((c) => c.parentId === b.id).length, (e) => {
+              {bookItem(`b:${b.id}`, b.data.name, b.data.sync ? <Cloud size={16} /> : <BookUser size={16} />, contacts.filter((c) => c.parentId === b.id).length, (e) => {
                 e.preventDefault();
                 showMenu(e.clientX, e.clientY, [
                   { label: "Rename...", onClick: () => app.openDialog("prompt", { title: "Rename Address Book", label: "Name", initial: b.data.name, onOk: async (n: string) => { await api.saveRecord({ ...b, data: { ...b.data, name: n } }); load(); } }) },

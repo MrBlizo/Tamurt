@@ -126,7 +126,8 @@ export function TaskDialog({ task, onClose }: { task: Rec<Partial<TaskData>>; on
   useEffect(() => { api.records<CalData>("calendar").then(setCals); }, []);
   const [d, setD] = useState<TaskData>({ title: "", due: null, start: null, priority: 5, percent: 0, completed: false, description: "", ...task.data } as TaskData);
   const [cal, setCal] = useState(task.parentId || 0);
-  useEffect(() => { if (!cal && cals.length) setCal(cals[0].id); }, [cals]);
+  // a new task goes to a synced account (Google Tasks, Microsoft To Do) when there is one
+  useEffect(() => { if (!cal && cals.length) setCal(cals.find((c) => c.data.sync)?.id || cals[0].id); }, [cals]);
   const save = async () => {
     if (!d.title.trim()) return;
     await api.saveRecord({ id: task.id, kind: "task", parentId: cal, data: { ...d, completed: d.percent >= 100 || d.completed, completedAt: d.completed ? d.completedAt || Date.now() : null } });
@@ -162,7 +163,7 @@ export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; on
   const app = useApp();
   const [busy, setBusy] = useState<number | "all" | null>(null);
   const can = app.accounts.filter((a) => a.oauthProvider === "google" || a.oauthProvider === "microsoft");
-  if (!can.length) return compact ? null : <p className="muted small">Calendar sync works with Gmail and Outlook accounts that sign in with Google or Microsoft.</p>;
+  if (!can.length) return compact ? null : <p className="muted small">Sync works with Gmail and Outlook accounts that sign in with Google or Microsoft.</p>;
   const on = async (id: number) => {
     setBusy(id);
     try { app.toast(await api.calendarSyncOn(id), "ok"); await app.refresh(); onChange?.(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(null); }
@@ -170,7 +171,7 @@ export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; on
   const off = async (id: number) => { await api.calendarSyncOff(id); await app.refresh(); onChange?.(); };
   const now = async () => {
     setBusy("all");
-    try { const errs = await api.calendarSyncNow(); errs.forEach((e) => app.toast(e, "error")); if (!errs.length) app.toast("Calendars are up to date", "ok"); onChange?.(); } finally { setBusy(null); }
+    try { const errs = await api.calendarSyncNow(); errs.forEach((e) => app.toast(e, "error")); if (!errs.length) app.toast("Calendars, contacts and tasks are up to date", "ok"); onChange?.(); } finally { setBusy(null); }
   };
   const synced = can.filter((a) => a.calendarSync);
   const left = can.filter((a) => !a.calendarSync);
@@ -179,7 +180,7 @@ export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; on
       {!compact && synced.map((a) => (
         <div key={a.id} className="cal-sync-row">
           <Cloud size={16} className="ok-icon" />
-          <span className="grow ellipsis">{a.email}<span className="muted small"> · synced</span></span>
+          <span className="grow ellipsis">{a.email}<span className="muted small"> · calendar, contacts and tasks synced</span></span>
           <button className="btn small" onClick={() => off(a.id)}>Stop syncing</button>
         </div>
       ))}
@@ -188,7 +189,7 @@ export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; on
           {!compact && <CloudOff size={16} className="muted" />}
           {compact
             ? <button className="link-btn" disabled={busy !== null} onClick={() => on(a.id)}><Cloud size={13} /> {busy === a.id ? "Waiting for the browser..." : `Sync ${a.email}`}</button>
-            : <><span className="grow ellipsis">{a.email}</span><button className="btn small primary" disabled={busy !== null} onClick={() => on(a.id)}>{busy === a.id ? "Waiting for the browser..." : "Sync calendar"}</button></>}
+            : <><span className="grow ellipsis">{a.email}</span><button className="btn small primary" disabled={busy !== null} onClick={() => on(a.id)}>{busy === a.id ? "Waiting for the browser..." : "Sync"}</button></>}
         </div>
       ))}
       {synced.length > 0 && (
@@ -541,7 +542,7 @@ export function TasksTab() {
   };
   const addQuick = async () => {
     if (!quick.trim() || !cals.length) return;
-    await api.saveRecord({ id: 0, kind: "task", parentId: cals[0].id, data: { title: quick.trim(), due: null, priority: 5, percent: 0, completed: false, description: "" } });
+    await api.saveRecord({ id: 0, kind: "task", parentId: (cals.find((c) => c.data.sync) || cals[0]).id, data: { title: quick.trim(), due: null, priority: 5, percent: 0, completed: false, description: "" } });
     setQuick("");
     load();
   };

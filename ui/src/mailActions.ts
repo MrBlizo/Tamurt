@@ -135,6 +135,16 @@ export function useMailActions() {
       const c = blankCompose(app, accountId);
       app.openCompose({ ...c, to: to || [] });
     },
+    /** A new email from something shared by another app (Android's Share > Tamurt, mailto: links). */
+    newMessageWith(extra: { to?: string[]; subject?: string; text?: string; attachments?: { filename: string; mime: string; dataB64: string; size: number }[] }) {
+      const c = blankCompose(app);
+      const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
+      app.openCompose({
+        ...c, to: extra.to || [], subject: extra.subject || c.subject,
+        bodyHtml: extra.text ? `<p>${esc(extra.text)}</p>${c.bodyHtml || ""}` : c.bodyHtml,
+        attachments: [...(c.attachments || []), ...(extra.attachments || [])],
+      });
+    },
     async reply(id: number, mode: "reply" | "all" | "sender" = "reply") {
       await withErr(async () => app.openCompose(buildReply(app, await open(id), mode)));
     },

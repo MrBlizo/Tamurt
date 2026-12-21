@@ -11,11 +11,29 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.lang.ref.WeakReference
+import java.io.File
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.IntentCompat
+import androidx.fragment.app.FragmentActivity
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** New-mail notifications and the background service, called from Rust (src/android.rs). */
+/** New-mail notifications and the scheduled background check, called from Rust (src/android.rs). */
 object Notifier {
   const val MAIL = "mail"
-  const val CHECKING = "checking"
+  private const val CHECKING = "checking" // the old always-on service's channel, removed
+  private const val WORK = "tamurt-mail-check"
   private const val PREFS = "tamurt.background"
   private const val TAMURT_GREEN = 0xFF1B6E63.toInt()
   private var app: Context? = null
@@ -28,10 +46,8 @@ object Notifier {
       nm.createNotificationChannel(NotificationChannel(MAIL, "New mail", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "An alert for each new email (Primary or Focused only, unless you change it in Tamurt's settings)."
       })
-      nm.createNotificationChannel(NotificationChannel(CHECKING, "Checking for mail", NotificationManager.IMPORTANCE_MIN).apply {
-        description = "A quiet note while Tamurt keeps checking for new mail with the app closed."
-        setShowBadge(false)
-      })
+      // versions before 0.7.5 kept a "checking for mail" notice up; its channel goes away
+      nm.deleteNotificationChannel(CHECKING)
     }
   }
 
@@ -51,6 +67,8 @@ object Notifier {
     val n = NotificationCompat.Builder(c, MAIL)
       .setSmallIcon(R.drawable.ic_stat_tamurt)
       .setColor(TAMURT_GREEN)
+      // the Tamurt logo beside the text: phones that draw their own app icon show this one too
+      .setLargeIcon(android.graphics.BitmapFactory.decodeResource(c.resources, R.mipmap.ic_launcher))
       .setContentTitle(title)
       .setContentText(body.lineSequence().firstOrNull() ?: "")
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -75,33 +93,134 @@ object Notifier {
     }
   }
 
-  /** Hands a downloaded Tamurt update to Android's installer, which asks to confirm. */
 
   fun backgroundOn(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true)
 
+  fun dbPath(c: Context): String? = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("db", null)
+
+  /** Rust tells where Tamurt's database is, for the background check. */
+  @JvmStatic
+  fun setDbPath(path: String) {
+    val c = app ?: return
+    c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("db", path).apply()
+  }
+
+  /** Settings > "Check for new mail when Tamurt is closed". */
   @JvmStatic
   fun setBackground(on: Boolean) {
     val c = app ?: return
     c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", on).apply()
-    if (on) startService(c) else c.stopService(Intent(c, MailService::class.java))
+    schedule(c, on)
   }
 
-  fun startService(c: Context) {
-    try {
-      ContextCompat.startForegroundService(c, Intent(c, MailService::class.java))
-    } catch (_: Exception) {
-      // Android may refuse while the app is in the background; it starts next time Tamurt opens.
+  /** The periodic background check, run by Android's WorkManager: no lasting notification. */
+  fun schedule(c: Context, on: Boolean) {
+    val wm = WorkManager.getInstance(c)
+    if (!on) {
+      wm.cancelUniqueWork(WORK)
+      return
     }
+    val req = PeriodicWorkRequestBuilder<MailWorker>(15, TimeUnit.MINUTES)
+      .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+      .build()
+    wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req)
   }
 
-  fun checkingNotification(c: Context) =
-    NotificationCompat.Builder(c, CHECKING)
-      .setSmallIcon(R.drawable.ic_stat_tamurt)
-      .setColor(TAMURT_GREEN)
-      .setContentTitle("Tamurt is checking for new mail")
-      .setContentText("You can turn this off in Tamurt's settings.")
-      .setPriority(NotificationCompat.PRIORITY_MIN)
-      .setOngoing(true)
-      .setContentIntent(openApp(c))
-      .build()
+  // ---------------------------------------------------------------- fingerprint / face unlock
+
+  /** The screen Tamurt runs in (set by MainActivity); the prompt needs it. */
+  var activity: WeakReference<FragmentActivity>? = null
+
+  private fun authenticators() =
+    if (Build.VERSION.SDK_INT >= 30) BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    else BiometricManager.Authenticators.BIOMETRIC_WEAK
+
+  @JvmStatic
+  fun bioAvailable(): Boolean {
+    val c = app ?: return false
+    return BiometricManager.from(c).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS
+  }
+
+  /** Shows Android's prompt and waits: 1 it's you, 0 cancelled or refused, -1 couldn't show. */
+  @JvmStatic
+  fun bioVerify(title: String): Int {
+    val a = activity?.get() ?: return -1
+    val done = CountDownLatch(1)
+    var result = -1
+    a.runOnUiThread {
+      try {
+        val prompt = BiometricPrompt(a, ContextCompat.getMainExecutor(a), object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { result = 1; done.countDown() }
+          override fun onAuthenticationError(code: Int, msg: CharSequence) { result = 0; done.countDown() }
+        })
+        val info = BiometricPrompt.PromptInfo.Builder()
+          .setTitle(title)
+          .setSubtitle("Use your fingerprint, face or screen lock")
+        if (Build.VERSION.SDK_INT >= 30) info.setAllowedAuthenticators(authenticators())
+        else info.setAllowedAuthenticators(authenticators()).setNegativeButtonText("Use my Tamurt PIN")
+        prompt.authenticate(info.build())
+      } catch (_: Exception) {
+        result = -1
+        done.countDown()
+      }
+    }
+    done.await(3, TimeUnit.MINUTES)
+    return result
+  }
+
+  // ---------------------------------------------------------------- Share > Tamurt, mailto: links
+
+  @Volatile private var shared: String? = null
+
+  /** Keeps what another app shared (text, addresses, files copied into Tamurt's cache) for Rust. */
+  fun receiveShare(c: Context, i: Intent?) {
+    if (i == null) return
+    val act = i.action ?: return
+    if (act != Intent.ACTION_SEND && act != Intent.ACTION_SEND_MULTIPLE && act != Intent.ACTION_SENDTO && act != Intent.ACTION_VIEW) return
+    val data = i.data
+    if (act == Intent.ACTION_VIEW && data?.scheme != "mailto") return
+    val o = JSONObject()
+    val to = JSONArray()
+    var subject = i.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
+    var text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
+    if (data?.scheme == "mailto") {
+      val raw = data.toString().removePrefix("mailto:")
+      raw.substringBefore('?').split(',').map { Uri.decode(it).trim() }.filter { it.isNotEmpty() }.forEach { to.put(it) }
+      raw.substringAfter('?', "").split('&').forEach { kv ->
+        val k = kv.substringBefore('=').lowercase()
+        val v = Uri.decode(kv.substringAfter('=', ""))
+        if (k == "subject" && subject.isEmpty()) subject = v
+        if (k == "body" && text.isEmpty()) text = v
+        if (k == "to") v.split(',').filter { it.isNotBlank() }.forEach { to.put(it.trim()) }
+      }
+    }
+    i.getStringArrayExtra(Intent.EXTRA_EMAIL)?.forEach { to.put(it) }
+    val uris = ArrayList<Uri>()
+    if (act == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris.add(it) }
+    if (act == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris.addAll(it) }
+    val files = JSONArray()
+    val dir = File(c.cacheDir, "shared").apply { mkdirs() }
+    for ((n, u) in uris.withIndex()) {
+      try {
+        var name = "file-${n + 1}"
+        c.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+          if (cur.moveToFirst() && !cur.isNull(0)) name = cur.getString(0)
+        }
+        val out = File(dir, "${System.nanoTime()}-${name.replace('/', '_')}")
+        c.contentResolver.openInputStream(u)?.use { input -> out.outputStream().use { input.copyTo(it) } } ?: continue
+        files.put(JSONObject().put("path", out.absolutePath).put("name", name).put("mime", c.contentResolver.getType(u) ?: ""))
+      } catch (_: Exception) {
+        // a file the sharing app didn't let Tamurt read: left out
+      }
+    }
+    o.put("to", to).put("subject", subject).put("text", text).put("files", files)
+    shared = o.toString()
+  }
+
+  @JvmStatic
+  fun takeShared(): String? {
+    val s = shared
+    shared = null
+    return s
+  }
 }

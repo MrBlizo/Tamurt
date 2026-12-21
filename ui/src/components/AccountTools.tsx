@@ -322,15 +322,15 @@ export function AccountSettingsTab({ params }: { params?: any }) {
                 )}
                 {(form.oauthProvider === "google" || form.oauthProvider === "microsoft") && form.oauthSignedIn && (
                   <>
-                    <h3>Calendar</h3>
-                    <p className="muted small">Sync this account's {form.oauthProvider === "google" ? "Google Calendar" : "Outlook calendar"} with Tamurt, both ways, so the same events show on your phone, laptop and the web. It needs one more sign-in that only gives Tamurt your calendar.</p>
+                    <h3>Calendar, contacts and tasks</h3>
+                    <p className="muted small">Sync this account's {form.oauthProvider === "google" ? "Google Calendar, Contacts and Tasks" : "Outlook calendar, contacts and To Do tasks"} with Tamurt, both ways, so the same events, people and tasks show on your phone, laptop and the web. It needs one more sign-in that only gives Tamurt those three.</p>
                     {app.accountOf(form.id)?.calendarSync ? (
                       <div className="row2">
-                        <span className="muted">Calendar sync is on.</span>
-                        <button className="btn" disabled={!!busy} onClick={async () => { setBusy("cal"); try { await api.calendarSyncOff(form.id); await app.refresh(); app.toast("Calendar sync is off.", "ok"); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>Turn off</button>
+                        <span className="muted">Calendar, contacts and tasks are synced.</span>
+                        <button className="btn" disabled={!!busy} onClick={async () => { setBusy("cal"); try { await api.calendarSyncOff(form.id); await app.refresh(); app.toast("Sync is off.", "ok"); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>Turn off</button>
                       </div>
                     ) : (
-                      <button className="btn" disabled={!!busy} onClick={async () => { setBusy("cal"); try { app.toast(await api.calendarSyncOn(form.id), "ok"); await app.refresh(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "cal" ? "Waiting for browser..." : "Sync calendar..."}</button>
+                      <button className="btn" disabled={!!busy} onClick={async () => { setBusy("cal"); try { app.toast(await api.calendarSyncOn(form.id), "ok"); await app.refresh(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "cal" ? "Waiting for browser..." : "Sync calendar, contacts and tasks..."}</button>
                     )}
                   </>
                 )}

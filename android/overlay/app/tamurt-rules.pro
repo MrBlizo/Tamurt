@@ -4,4 +4,4 @@
 -keep class com.mrblizo.tamurt.Native { *; }
 -keep class com.mrblizo.tamurt.Notifier { *; }
 -keep class com.mrblizo.tamurt.KeyVault { *; }
--keep class com.mrblizo.tamurt.MailService { *; }
+-keep class com.mrblizo.tamurt.MailWorker { *; }

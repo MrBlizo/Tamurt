@@ -22,7 +22,7 @@ type R<T> = Result<T, String>;
 
 const GOOGLE: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const GRAPH: &str = "https://graph.microsoft.com/v1.0/me";
-pub const MS_SCOPE: &str = "offline_access https://graph.microsoft.com/Calendars.ReadWrite";
+pub const MS_SCOPE: &str = "offline_access https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/Contacts.ReadWrite https://graph.microsoft.com/Tasks.ReadWrite";
 const DAY_MS: i64 = 86_400_000;
 /// events this far back and ahead are kept in step
 const PAST_DAYS: i64 = 180;
@@ -61,11 +61,15 @@ pub fn turn_off(conn: &Connection, account_id: i64) -> R<()> {
         conn.execute("DELETE FROM records WHERE kind IN ('event','task') AND parent_id=?1", [cal.id]).map_err(err)?;
         conn.execute("DELETE FROM records WHERE id=?1", [cal.id]).map_err(err)?;
     }
+    if let Some(book) = crate::acctsync::book_of(conn, account_id)? {
+        conn.execute("DELETE FROM records WHERE kind IN ('contact','list') AND parent_id=?1", [book.id]).map_err(err)?;
+        conn.execute("DELETE FROM records WHERE id=?1", [book.id]).map_err(err)?;
+    }
     conn.execute("DELETE FROM records WHERE kind='caldel' AND json_extract(data,'$.accountId')=?1", [account_id]).map_err(err)?;
     Ok(())
 }
 
-fn token(conn: &Connection, acc: &Account) -> R<String> {
+pub(crate) fn token(conn: &Connection, acc: &Account) -> R<String> {
     if let Some((t, exp)) = ACCESS.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&acc.id).cloned())) {
         if exp > db::now_ms() + 60_000 {
             return Ok(t);
@@ -129,7 +133,7 @@ pub struct Remote {
     pub reminder: Option<i64>,
 }
 
-fn local_midnight(d: NaiveDate) -> i64 {
+pub(crate) fn local_midnight(d: NaiveDate) -> i64 {
     Local
         .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
         .earliest()
@@ -137,7 +141,7 @@ fn local_midnight(d: NaiveDate) -> i64 {
         .unwrap_or_else(|| Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).timestamp_millis())
 }
 
-fn local_date(ms: i64) -> NaiveDate {
+pub(crate) fn local_date(ms: i64) -> NaiveDate {
     Local.timestamp_millis_opt(ms).single().map(|t| t.date_naive()).unwrap_or_else(|| Utc.timestamp_millis_opt(ms).unwrap().date_naive())
 }
 
@@ -308,7 +312,7 @@ fn explain(provider: &str, code: u16, body: &str) -> String {
     }
 }
 
-fn call(provider: &str, method: &str, url: &str, token: &str, body: Option<&Value>) -> R<Value> {
+pub(crate) fn call(provider: &str, method: &str, url: &str, token: &str, body: Option<&Value>) -> R<Value> {
     let agent = crate::net::agent()?;
     let mut req = agent.request(method, url).set("Authorization", &format!("Bearer {token}"));
     if provider == "microsoft-calendar" {
@@ -330,7 +334,7 @@ fn call(provider: &str, method: &str, url: &str, token: &str, body: Option<&Valu
     }
 }
 
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
@@ -397,6 +401,8 @@ pub struct Outcome {
     pub added: usize,
     pub changed: usize,
     pub removed: usize,
+    /// problems with contacts or tasks (the calendar itself synced)
+    pub notes: Vec<String>,
 }
 
 /// Puts the server's copy of an event into Tamurt's event data; true when something changed.
@@ -494,7 +500,18 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
     for del in db::records(conn, "caldel")?.into_iter().filter(|r| r.data["accountId"].as_i64() == Some(acc.id)) {
         let id = del.data["remoteId"].as_str().unwrap_or("");
         if !id.is_empty() {
-            call(provider, "DELETE", &event_url(provider, id), &token, None)?;
+            let url = match del.data["what"].as_str().unwrap_or("event") {
+                "contact" => crate::acctsync::contact_url(provider, id),
+                "task" => crate::acctsync::task_url(provider, del.data["list"].as_str().unwrap_or(""), id),
+                _ => event_url(provider, id),
+            };
+            if let Err(e) = call(provider, "DELETE", &url, &token, None) {
+                // a service whose access wasn't given (contacts or tasks unticked) keeps its queue
+                if del.data["what"].as_str().unwrap_or("event") == "event" {
+                    return Err(e);
+                }
+                continue;
+            }
         }
         conn.execute("DELETE FROM records WHERE id=?1", [del.id]).map_err(err)?;
         sent += 1;
@@ -512,29 +529,45 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
     let now = db::now_ms();
     let mut out = merge(conn, cal.id, &remote, (now - PAST_DAYS * DAY_MS, now + AHEAD_DAYS * DAY_MS))?;
     out.sent = sent;
+    // contacts and tasks: each on its own, so one that wasn't allowed doesn't stop the others
+    if let Err(e) = crate::acctsync::sync_contacts(conn, acc, provider, &token) {
+        out.notes.push(format!("Contacts: {e}"));
+    }
+    if let Err(e) = crate::acctsync::sync_tasks(conn, acc, provider, &token, cal.id) {
+        out.notes.push(format!("Tasks: {e}"));
+    }
     db::set_setting(conn, &format!("calendar.lastSync.{}", acc.id), &json!(now))?;
     Ok(out)
 }
 
-/// An event in a synced calendar was saved in Tamurt: mark it to be sent.
+/// The account whose synced calendar or address book holds this record, with its kind.
+fn owner(conn: &Connection, id: i64) -> Option<(i64, String, Value)> {
+    let (kind, parent, data): (String, i64, String) =
+        conn.query_row("SELECT kind, parent_id, data FROM records WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?;
+    let account = match kind.as_str() {
+        "event" | "task" => synced_calendar(conn, parent)?,
+        "contact" => crate::acctsync::synced_book(conn, parent)?,
+        _ => return None,
+    };
+    Some((account, kind, serde_json::from_str(&data).ok()?))
+}
+
+/// An event, task or contact of a synced account was saved in Tamurt: mark it to be sent.
 /// Returns the account to sync, if any.
-pub fn note_saved(conn: &Connection, event_id: i64) -> Option<i64> {
-    let (parent, data): (i64, String) = conn.query_row("SELECT parent_id, data FROM records WHERE id=?1 AND kind='event'", [event_id], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
-    let account = synced_calendar(conn, parent)?;
-    let mut d: Value = serde_json::from_str(&data).ok()?;
+pub fn note_saved(conn: &Connection, id: i64) -> Option<i64> {
+    let (account, _, mut d) = owner(conn, id)?;
     d["dirty"] = json!(true);
-    conn.execute("UPDATE records SET data=?2 WHERE id=?1", params![event_id, d.to_string()]).ok()?;
+    conn.execute("UPDATE records SET data=?2 WHERE id=?1", params![id, d.to_string()]).ok()?;
     Some(account)
 }
 
-/// An event is about to be deleted in Tamurt: remember to delete it on the server too.
-pub fn note_deleting(conn: &Connection, event_id: i64) -> Option<i64> {
-    let (parent, data): (i64, String) = conn.query_row("SELECT parent_id, data FROM records WHERE id=?1 AND kind='event'", [event_id], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
-    let account = synced_calendar(conn, parent)?;
-    let d: Value = serde_json::from_str(&data).ok()?;
+/// An event, task or contact is about to be deleted in Tamurt: remember to delete it on the server too.
+pub fn note_deleting(conn: &Connection, id: i64) -> Option<i64> {
+    let (account, kind, d) = owner(conn, id)?;
     let remote = d["remoteId"].as_str().unwrap_or("");
     if !remote.is_empty() {
-        db::save_record(conn, &Record { id: 0, kind: "caldel".into(), parent_id: 0, data: json!({ "accountId": account, "remoteId": remote }) }).ok()?;
+        let data = json!({ "accountId": account, "remoteId": remote, "what": kind, "list": d["remoteList"].as_str().unwrap_or("") });
+        db::save_record(conn, &Record { id: 0, kind: "caldel".into(), parent_id: 0, data }).ok()?;
     }
     Some(account)
 }
