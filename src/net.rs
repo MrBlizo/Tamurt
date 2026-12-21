@@ -833,18 +833,33 @@ impl Write for AnyStream {
 fn tcp(host: &str, port: i64) -> R<TcpStream> {
     let addr = (host, port as u16).to_socket_addrs().map_err(|e| format!("Can't find server {host}: {e}"))?.next().ok_or("No address")?;
     let s = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|e| format!("Can't connect to {host}:{port}: {e}"))?;
-    s.set_read_timeout(Some(Duration::from_secs(60))).ok();
+    s.set_read_timeout(Some(READ_TIMEOUT)).ok();
     Ok(s)
 }
 
+/// How long any read from a mail server may wait.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 impl imap::extensions::idle::SetReadTimeout for AnyStream {
+    /// After each IDLE wait the imap crate asks for "no timeout". A connection that died
+    /// without a sign (new Wi-Fi, a router dropping it, the phone switching to mobile data)
+    /// would then block the next read forever and push mail would stop until a restart, so
+    /// "no timeout" means the usual one.
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> imap::Result<()> {
         let tcp = match self {
             AnyStream::Plain(s) => s,
             AnyStream::Tls(s) => s.get_mut(),
         };
-        TcpStream::set_read_timeout(tcp, timeout).map_err(imap::Error::Io)
+        TcpStream::set_read_timeout(tcp, Some(timeout.unwrap_or(READ_TIMEOUT))).map_err(imap::Error::Io)
     }
+}
+
+/// The address this device uses to reach the internet, or None when it's offline. Nothing
+/// is sent: a UDP socket only picks its route. A change means a new network.
+pub fn local_route() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    s.connect(("1.1.1.1", 53)).ok()?;
+    s.local_addr().ok().map(|a| a.ip())
 }
 
 struct XOAuth2 {
@@ -1584,7 +1599,8 @@ fn idle_inbox_on(s: &mut ImapSession, max: Duration, stop: &dyn Fn() -> bool) ->
     let mut changed = false;
     // short IDLE turns so a stop request or the time limit is noticed
     while !changed && !stop() && started.elapsed() < max {
-        let turn = (max - started.elapsed()).min(Duration::from_secs(240));
+        // two minutes a turn: a connection that died quietly is found within about three
+        let turn = (max - started.elapsed()).min(Duration::from_secs(120));
         let outcome = s
             .idle()
             .timeout(turn)
@@ -2173,5 +2189,29 @@ mod agent_tests {
             }
         }
         assert!(bad.is_empty(), "use crate::net::agent() instead of ureq's default agent at {bad:?}");
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+    use imap::extensions::idle::SetReadTimeout;
+
+    /// A server that stops answering must not hang a read forever, even after the imap
+    /// crate asks for "no timeout" at the end of an IDLE wait.
+    #[test]
+    fn no_timeout_means_the_usual_one() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+        let mut s = AnyStream::Plain(tcp);
+        s.set_read_timeout(None).unwrap();
+        let AnyStream::Plain(t) = &s else { unreachable!() };
+        assert_eq!(t.read_timeout().unwrap(), Some(READ_TIMEOUT));
+        s.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let _held = server.accept().unwrap();
+        let started = std::time::Instant::now();
+        let mut buf = [0u8; 8];
+        assert!(s.read(&mut buf).is_err(), "a silent server gives a timeout, not data");
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

@@ -42,14 +42,24 @@ pub fn start(app: AppHandle, db_path: PathBuf) {
     // the computer slept when the clock jumps ahead while this thread waited a few
     // seconds: the connections are dead then, so every account checks again at once
     let app_w = app.clone();
-    std::thread::spawn(move || loop {
-        let before = std::time::SystemTime::now();
-        std::thread::sleep(Duration::from_secs(5));
-        let gap = std::time::SystemTime::now().duration_since(before).unwrap_or_default();
-        if gap > Duration::from_secs(25) {
-            eprintln!("woke up after {} s: checking mail again", gap.as_secs());
-            net::wake_all();
-            let _ = app_w.emit("system-woke", gap.as_secs());
+    // and the same when the network changes (another Wi-Fi, back online, mobile data):
+    // connections on the old network may be dead without a sign
+    std::thread::spawn(move || {
+        let mut route = net::local_route();
+        loop {
+            let before = std::time::SystemTime::now();
+            std::thread::sleep(Duration::from_secs(5));
+            let gap = std::time::SystemTime::now().duration_since(before).unwrap_or_default();
+            let now = net::local_route();
+            if gap > Duration::from_secs(25) {
+                eprintln!("woke up after {} s: checking mail again", gap.as_secs());
+                net::wake_all();
+                let _ = app_w.emit("system-woke", gap.as_secs());
+            } else if now != route && now.is_some() {
+                eprintln!("network changed: checking mail again");
+                net::wake_all();
+            }
+            route = now;
         }
     });
     // synced calendars (Google Calendar, Outlook): every 10 minutes, and soon after waking
@@ -183,8 +193,9 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
             }
             Ok(false) => {}
             Err(e) => {
+                // usually a connection that died: connect again soon
                 eprintln!("idle {}: {e}", acc.name);
-                pause(Duration::from_secs(30));
+                pause(Duration::from_secs(5));
             }
         }
     }
