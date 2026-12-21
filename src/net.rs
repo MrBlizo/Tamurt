@@ -2150,3 +2150,28 @@ mod sign_in_tests {
         assert_eq!(id_token_email("garbage"), "");
     }
 }
+
+#[cfg(test)]
+mod agent_tests {
+    /// Every web request must go through `agent()`: ureq has no TLS backend of its own here,
+    /// so ureq::get / ureq::post / ureq::request fail on every https address
+    /// (one-click unsubscribe did, up to 0.8.1).
+    #[test]
+    fn every_web_request_uses_the_tls_agent() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut bad = vec![];
+        for f in std::fs::read_dir(dir).unwrap().flatten() {
+            let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains("\"ureq::") {
+                    continue; // this test's own list
+                }
+                if ["ureq::get(", "ureq::post(", "ureq::put(", "ureq::delete(", "ureq::request("].iter().any(|c| code.contains(c)) {
+                    bad.push(format!("{}:{}", f.file_name().to_string_lossy(), n + 1));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "use crate::net::agent() instead of ureq's default agent at {bad:?}");
+    }
+}

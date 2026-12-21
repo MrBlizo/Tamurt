@@ -69,7 +69,10 @@ pub fn unsubscribe(conn: &Connection, id: i64) -> R<Outcome> {
         .map_err(err)?;
     let u: Unsub = serde_json::from_str(&unsub).map_err(|_| "This email has no unsubscribe link.".to_string())?;
     let out = if u.one_click {
-        let resp = ureq::post(&u.http)
+        // Tamurt's own HTTP agent: ureq is built without a TLS backend of its own, so the
+        // plain ureq::post couldn't make any https request ("no TLS backend is configured")
+        let resp = crate::net::agent()?
+            .post(&u.http)
             .set("Content-Type", "application/x-www-form-urlencoded")
             .timeout(std::time::Duration::from_secs(20))
             .send_string("List-Unsubscribe=One-Click");
@@ -77,7 +80,10 @@ pub fn unsubscribe(conn: &Connection, id: i64) -> R<Outcome> {
             Ok(r) if r.status() < 300 => Outcome { kind: "done".into(), url: String::new(), to: String::new(), subject: String::new(), sender: sender.clone() },
             Ok(r) => return Err(format!("The sender's server answered {} {}. Try again later, or use the link in the email.", r.status(), r.status_text())),
             Err(ureq::Error::Status(code, _)) => return Err(format!("The sender's server answered {code}. Try again later, or use the link in the email.")),
-            Err(e) => return Err(format!("Couldn't reach the sender's server: {e}")),
+            Err(e) => {
+                let host = u.http.split('/').nth(2).unwrap_or("the sender's server");
+                return Err(format!("Couldn't reach {host}: {e}. Try again later, or use the link in the email."));
+            }
         }
     } else if !u.mailto.is_empty() {
         let (to, query) = u.mailto.split_once('?').unwrap_or((&u.mailto, ""));
