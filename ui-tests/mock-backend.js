@@ -89,6 +89,8 @@
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
         bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
         attachments: [{ id: 501, filename: "logo.png", mime: "image/png", size: 68, contentId: "logo@shop" }, { id: 502, filename: "photo.png", mime: "image/png", size: 68, contentId: "" }] };
+      if (window.__colourMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", attachments: [], bodyHtml: '<p id="c" style="color:#222222">Dark text set by the email</p>' };
+      if (window.__simpleMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", attachments: [], bodyHtml: '<p id="c">Plain HTML without colours</p>' };
       return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" };
     },
     get_attachment: ({ id }) => ({ filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),

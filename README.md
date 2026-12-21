@@ -6,6 +6,22 @@
 
 Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/Tamurt/) · [Privacy policy](https://mrblizo.github.io/Tamurt/privacy.html)
 
+<p align="center"><img src="docs/shots/desktop-mail-light.png" alt="Tamurt on Windows: two accounts, the Inbox with Gmail-style tabs and an email open" width="900"></p>
+
+<p align="center">
+  <img src="docs/shots/phone-inbox-light.png" alt="Android: Inbox" width="200">
+  <img src="docs/shots/phone-email.png" alt="Android: reading an email" width="200">
+  <img src="docs/shots/phone-calendar.png" alt="Android: calendar" width="200">
+  <img src="docs/shots/phone-inbox-dark.png" alt="Android: dark theme" width="200">
+</p>
+
+<p align="center">
+  <img src="docs/shots/desktop-calendar.png" alt="Week calendar synced with Google" width="445">
+  <img src="docs/shots/desktop-mail-dark.png" alt="Dark theme on Windows" width="445">
+</p>
+
+<sub>Screenshots use invented sample mail (`tools/screenshots`).</sub>
+
 ## Features
 
 - Gmail, Outlook and any IMAP or POP3 account, with server settings found automatically

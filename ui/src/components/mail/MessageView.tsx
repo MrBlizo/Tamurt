@@ -56,6 +56,9 @@ export function blockRemoteImages(html: string) {
 
 const domainOf = (a: string) => (a.split("@")[1] || "").toLowerCase();
 
+/** colour set by the email itself: a CSS colour or background, or an old-style colour attribute */
+const OWN_COLOURS_RE = /(^|[\s;"'{])(color|background(-color)?)\s*:|\s(bgcolor|color|text)\s*=/i;
+
 export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remote: boolean; bodyAs: string; dark: boolean; zoom: number; cids?: Record<string, string> }) {
   let inner: string;
   if (opts.bodyAs === "plain" || !m.bodyHtml) inner = `<pre class="pw-plain">${plainToHtml(m.bodyText || "")}</pre>`;
@@ -67,21 +70,25 @@ export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remo
   const csp = opts.remote
     ? "default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src *"
     : "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:";
-  const fg = opts.dark ? "#e3e6ec" : "#1d2330";
-  const bg = opts.dark ? "#1b1f27" : "#ffffff";
+  // an email that sets its own colours (most designed mail, and Outlook's black text) would
+  // be unreadable on a dark page: in dark mode it keeps a light page, as Thunderbird does
+  const ownColours = opts.bodyAs !== "plain" && !!m.bodyHtml && OWN_COLOURS_RE.test(inner);
+  const dark = opts.dark && !ownColours;
+  const fg = dark ? "#e3e6ec" : "#1d2330";
+  const bg = dark ? "#1b1f27" : "#ffffff";
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>
 html{background:${bg}}
 body{font:14px/1.55 "Segoe UI",system-ui,sans-serif;color:${fg};margin:14px 22px 30px;word-wrap:break-word;zoom:${opts.zoom}%}
-blockquote{border-left:3px solid #0e9f9a;margin:8px 0;padding:2px 0 2px 12px;color:${opts.dark ? "#aab2c0" : "#4b5566"}}
-.pw-quote-header{color:${opts.dark ? "#aab2c0" : "#4b5566"};margin-top:12px}
+blockquote{border-left:3px solid #0e9f9a;margin:8px 0;padding:2px 0 2px 12px;color:${dark ? "#aab2c0" : "#4b5566"}}
+.pw-quote-header{color:${dark ? "#aab2c0" : "#4b5566"};margin-top:12px}
 pre.pw-plain{white-space:pre-wrap;font-family:"Cascadia Mono",Consolas,monospace;font-size:13px}
 .pwq{color:#0e7c86}
 img{max-width:100%;height:auto}
-img[data-pw-blocked]{background:${opts.dark ? "#262b34" : "#f1f3f6"};border-radius:3px}
-a{color:${opts.dark ? "#6cc7f0" : "#1660c6"}}
+img[data-pw-blocked]{background:${dark ? "#262b34" : "#f1f3f6"};border-radius:3px}
+a{color:${dark ? "#6cc7f0" : "#1660c6"}}
 table.pw-fwd th{text-align:right;padding-right:6px;color:#667}
-.pw-signature{color:${opts.dark ? "#98a1b0" : "#5d6777"}}
+.pw-signature{color:${dark ? "#98a1b0" : "#5d6777"}}
 ::selection{background:#bde4e2}
 </style></head><body>${inner}</body></html>`;
 }

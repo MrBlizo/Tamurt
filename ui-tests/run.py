@@ -277,6 +277,21 @@ def main():
         check(page.frame_locator(".msg-frame").locator("#banner").get_attribute("src") == "https://cdn.example.org/banner.png", "Show pictures loads them")
         check(page.locator(".remote-bar").count() == 0, "and the bar goes away")
 
+        # dark theme: an email with its own dark text keeps a light page; a plain one goes dark
+        dk = browser.new_page(viewport={"width": 1200, "height": 800})
+        dk.add_init_script(MOCK)
+        dk.goto(url.replace("n=20000", "n=50&theme=dark"))
+        dk.wait_for_selector(".card-row", timeout=10000)
+        def frame_bg(row, flag):
+            r = dk.locator(".card-row").nth(row)
+            dk.evaluate(f"() => window.{flag} = {r.get_attribute('data-id')}")
+            r.click()
+            dk.wait_for_timeout(700)
+            return dk.frame_locator(".msg-frame").locator("html").evaluate("e => getComputedStyle(e).backgroundColor")
+        check(frame_bg(1, "__colourMail") == "rgb(255, 255, 255)", "dark theme: an email with its own dark text is shown on a light page")
+        check(frame_bg(3, "__simpleMail") == "rgb(27, 31, 39)", "dark theme: an email without its own colours follows the dark theme")
+        dk.close()
+
         # Gmail-style conversations: my reply from Sent shows inside the Inbox conversation
         page.locator(".tab", has_text="Mail").first.click()
         page.locator(".folder-row", has_text="Inbox").first.click()

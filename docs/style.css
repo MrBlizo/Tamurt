@@ -23,3 +23,10 @@ nav.top a { color: var(--sand); text-decoration: none; font-weight: 600; }
 nav.top img { width: 30px; }
 footer { text-align: center; padding: 28px; color: var(--muted); font-size: 14px; border-top: 1px solid #eadfcb; }
 footer a { margin: 0 8px; }
+.btn.second { margin-left: 8px; }
+.shots { max-width: 1100px; margin: -36px auto 0; padding: 0 24px; }
+.shots img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: 0 18px 50px rgba(15,61,56,.18), 0 2px 6px rgba(15,61,56,.12); background: #fff; }
+.shots .phones { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; max-width: 900px; margin: 40px auto 0; }
+.shots .phones img { border-radius: 22px; border: 6px solid #1c2421; }
+.shots .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 40px; }
+@media (max-width: 700px) { .shots .phones { grid-template-columns: 1fr 1fr; } .shots .pair { grid-template-columns: 1fr; } .btn.second { margin: 10px 0 0; } }
