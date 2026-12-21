@@ -40,6 +40,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
       - run: npm ci
+      - name: Release notes from .github/RELEASE_NOTES.md
+        id: notes
+        shell: pwsh
+        run: |
+          $f = ".github/RELEASE_NOTES.md"
+          $body = if (Test-Path $f) { Get-Content $f -Raw } else { "Download the Tamurt setup file below. If Tamurt is already installed, it updates itself." }
+          "body<<END_OF_NOTES`n$body`nEND_OF_NOTES" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -50,7 +57,7 @@ jobs:
           TAMURT_MS_CLIENT_ID: ${{ secrets.TAMURT_MS_CLIENT_ID }}
         with:
           tagName: v__VERSION__
-          releaseName: Tamurt v__VERSION__
-          releaseBody: Download the Tamurt setup file below. If Tamurt is already installed, it updates itself.
+          releaseName: Tamurt __VERSION__
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
