@@ -56,6 +56,8 @@ pub struct Boot {
     version: String,
     data_dir: String,
     oauth_built_in: serde_json::Value,
+    /// built for the Microsoft Store (TAMURT_STORE set at build time): the Store updates it
+    store: bool,
 }
 
 #[tauri::command]
@@ -86,6 +88,7 @@ pub fn bootstrap(state: State<AppState>) -> R<Boot> {
             "google": net::built_in_keys("google").is_some(),
             "microsoft": net::built_in_keys("microsoft").is_some(),
         }),
+        store: crate::STORE_BUILD,
     })
 }
 

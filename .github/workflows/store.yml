@@ -1,0 +1,51 @@
+# Builds Tamurt's Microsoft Store package (MSIX) for Partner Center: run it from the Actions
+# tab ("Run workflow") after a release. The package is kept as the run's artifact
+# "Tamurt-store-msix"; upload it in Partner Center (app 9PMQDTLJNLTZ > Packages). The Store
+# signs it. This build has TAMURT_STORE set: no GitHub updates (the Store updates it), and
+# Windows' own Startup apps setting instead of Tamurt's startup switch.
+name: Store package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Build Tamurt for the Store
+        env:
+          TAMURT_STORE: "1"
+          TAMURT_GOOGLE_CLIENT_ID: ${{ secrets.TAMURT_GOOGLE_CLIENT_ID }}
+          TAMURT_GOOGLE_CLIENT_SECRET: ${{ secrets.TAMURT_GOOGLE_CLIENT_SECRET }}
+          TAMURT_MS_CLIENT_ID: ${{ secrets.TAMURT_MS_CLIENT_ID }}
+        run: npx tauri build --config tauri.ci.conf.json --no-bundle
+      - name: Pack the MSIX
+        shell: pwsh
+        run: |
+          $v = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory pkg | Out-Null
+          Copy-Item target\release\tamurt.exe pkg\
+          Copy-Item store\Assets pkg\Assets -Recurse
+          # the Store wants four version numbers, the last one 0
+          (Get-Content store\AppxManifest.xml -Raw).Replace("__VERSION__", "$v.0") | Set-Content pkg\AppxManifest.xml -Encoding utf8
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx) { throw "makeappx.exe was not found: the Windows SDK is missing on this runner. Install it (for example with the microsoft/setup-msbuild action) and run again." }
+          & $makeappx.FullName pack /d pkg /p "Tamurt-$v-store.msix" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx could not pack the MSIX (exit $LASTEXITCODE). Check store\AppxManifest.xml and the files in store\Assets." }
+          Get-Item "Tamurt-$v-store.msix" | Format-List Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tamurt-store-msix
+          path: Tamurt-*-store.msix
+          if-no-files-found: error

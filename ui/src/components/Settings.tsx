@@ -310,7 +310,7 @@ export function About() {
       <p>Version {app.boot?.version} · Published by MrBlizo</p>
       <p className="muted">Mail, contacts, calendar and tasks in one window.</p>
       <p className="muted small">Help and feedback: <a href="mailto:welcome.tamurt@proton.me" onClick={(e) => { e.preventDefault(); api.openExternal("mailto:welcome.tamurt@proton.me"); }}>welcome.tamurt@proton.me</a></p>
-      {isAndroid ? <ApkUpdatePanel /> : <UpdatePanel />}
+      {isAndroid ? <ApkUpdatePanel /> : app.boot?.store ? <p className="muted small">Tamurt from the Microsoft Store is updated by the Store.</p> : <UpdatePanel />}
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>
       <p className="muted small">Built with Tauri, React, SQLite and the Lucide icon set (ISC licence).</p>
     </section>
@@ -436,14 +436,16 @@ function InstantMail() {
 function AutostartToggle() {
   const app = useApp();
   const [on, setOn] = useState(false);
-  useEffect(() => { autostartIsOn().then(setOn).catch(() => {}); }, []);
+  useEffect(() => { if (!app.boot?.store) autostartIsOn().then(setOn).catch(() => {}); }, []);
   const change = async (v: boolean) => {
     try { await (v ? autostartOn() : autostartOff()); setOn(v); }
     catch (e) { app.toast(`Couldn't change the Windows startup setting: ${e}`, "error"); }
   };
   return (
     <>
-      <Toggle checked={on} onChange={change} label="Start Tamurt when I sign in to Windows (in the notification area)" />
+      {app.boot?.store
+        ? <p className="muted small">To start Tamurt when you sign in, turn it on in Windows Settings &gt; Apps &gt; Startup.</p>
+        : <Toggle checked={on} onChange={change} label="Start Tamurt when I sign in to Windows (in the notification area)" />}
       <Toggle checked={app.setting<boolean>("app.closeToTray")} onChange={(v) => app.setSetting("app.closeToTray", v)}
         label="Keep Tamurt running in the notification area when I close the window, so new mail still arrives" />
     </>

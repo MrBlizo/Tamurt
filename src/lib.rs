@@ -2,6 +2,10 @@
 //!
 //! The whole app; `main.rs` starts it on desktops and Tauri starts `run` on Android.
 
+/// True in the Microsoft Store package (built with TAMURT_STORE set): no GitHub updates, and
+/// Windows' own Startup apps setting instead of Tamurt's startup switch.
+pub const STORE_BUILD: bool = option_env!("TAMURT_STORE").is_some();
+
 mod category;
 mod commands;
 mod db;
@@ -113,8 +117,11 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            // the Microsoft Store build is updated by the Store, never from GitHub
             #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            if !STORE_BUILD {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("tamurt.sqlite");

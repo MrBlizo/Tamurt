@@ -15,7 +15,7 @@ export function Welcome() {
   const hasAccount = app.accounts.some((a) => a.kind !== "local");
 
   useEffect(() => {
-    if (!isAndroid) autostartIsOn().then(setAutostart).catch(() => {});
+    if (!isAndroid && !app.boot?.store) autostartIsOn().then(setAutostart).catch(() => {});
   }, []);
 
   const toggleAutostart = async (on: boolean) => {
@@ -68,7 +68,7 @@ export function Welcome() {
               ))}
             </div>
             <div className="welcome-options">
-              {!isAndroid && <Toggle checked={autostart} onChange={toggleAutostart} label="Start Tamurt when I sign in to Windows (in the notification area)" />}
+              {!isAndroid && !app.boot?.store && <Toggle checked={autostart} onChange={toggleAutostart} label="Start Tamurt when I sign in to Windows (in the notification area)" />}
               <Toggle checked={app.setting<boolean>("notify.alert")} onChange={(v) => app.setSetting("notify.alert", v)} label="Show a notification when new mail arrives" />
               <Toggle checked={app.setting<boolean>("app.autoUpdate")} onChange={(v) => app.setSetting("app.autoUpdate", v)} label={isAndroid ? "Check for new versions automatically" : "Download and install updates automatically"} />
             </div>

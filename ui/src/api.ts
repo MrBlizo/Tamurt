@@ -26,7 +26,7 @@ export interface Tag { key: string; name: string; color: string; order?: number 
 export interface Identity { name: string; email: string; replyTo: string; organization: string; signature: string; signatureHtml: boolean; isDefault: boolean; composeHtml: boolean }
 export interface Boot {
   accounts: Account[]; folders: Folder[]; tags: Rec<Tag>[]; identities: Rec<Identity>[];
-  settings: Record<string, any>; screenshot: boolean; version: string; dataDir: string; openOnStart?: string | null; oauthBuiltIn?: Record<string, boolean>;
+  settings: Record<string, any>; screenshot: boolean; version: string; dataDir: string; openOnStart?: string | null; oauthBuiltIn?: Record<string, boolean>; store?: boolean;
 }
 export interface ComposeAttachment { existingId?: number | null; filename: string; mime: string; dataB64?: string | null; size?: number }
 export interface Compose {
