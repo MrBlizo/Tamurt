@@ -22,8 +22,9 @@ import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
-import { PhoneTopBar, SPRING, useRipple } from "./components/Phone";
-import { AnimatePresence, motion } from "motion/react";
+import { ArrangeTabs, PhoneTopBar, SPRING, useRipple } from "./components/Phone";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { calm, setMotion, SNAP } from "./motion";
 import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
 
@@ -78,8 +79,11 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
 
 function DialogHost() {
   const app = useApp();
-  const d = app.dialog;
-  if (!d) return null;
+  return <AnimatePresence>{app.dialog && <OpenDialog key={app.dialog.kind} d={app.dialog} />}</AnimatePresence>;
+}
+
+function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
+  const app = useApp();
   const close = app.closeDialog;
   const p = d.props || {};
   switch (d.kind) {
@@ -101,17 +105,22 @@ function DialogHost() {
   }
 }
 
+const isPhoneNow = () => window.matchMedia("(max-width: 700px)").matches;
+
 function Toasts() {
   const app = useApp();
   return (
     <div className="toasts">
+      <AnimatePresence mode="popLayout">
       {app.toasts.map((t) => (
-        <div key={t.id} className={"toast " + (t.kind || "info")}>
+        <motion.div key={t.id} layout className={"toast " + (t.kind || "info")} initial={{ y: 26, opacity: 0, scale: 0.96 }} animate={{ y: 0, opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.13 } }} transition={SPRING}
+          drag={isPhoneNow() ? "x" : false} dragSnapToOrigin dragElastic={0.7} onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 90) app.dismissToast(t.id); }}>
           {t.kind === "error" ? <AlertCircle size={16} /> : t.kind === "ok" ? <CheckCircle2 size={16} /> : <Info size={16} />}
           <span>{t.text}</span>
           {t.action && <button className="link-btn" onClick={() => { app.dismissToast(t.id); t.action!.run(); }}>{t.action.label}</button>}
-        </div>
+        </motion.div>
       ))}
+      </AnimatePresence>
     </div>
   );
 }
@@ -121,8 +130,9 @@ function MailAlerts() {
   const preview = app.setting<boolean>("notify.showPreview");
   return (
     <div className="mail-alerts">
+      <AnimatePresence>
       {app.alerts.map((a) => (
-        <div key={a.id} className="mail-alert" role="alert">
+        <motion.div key={a.id} layout className="mail-alert" role="alert" initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0, transition: { duration: 0.16 } }} transition={SPRING}>
           <div className="ma-head"><Logo size={18} /> <b>{a.items.length} new message{a.items.length > 1 ? "s" : ""}</b><button className="icon-btn tiny" onClick={() => app.dismissAlert(a.id)}><X size={12} /></button></div>
           {preview && a.items.slice(0, 3).map((m) => (
             <div key={m.id} className="ma-item" onClick={() => { app.focusMessage(m.folderId, m.id); app.dismissAlert(a.id); }}>
@@ -132,8 +142,9 @@ function MailAlerts() {
             </div>
           ))}
           {a.items.length > 3 && <div className="muted small">and {a.items.length - 3} more</div>}
-        </div>
+        </motion.div>
       ))}
+      </AnimatePresence>
     </div>
   );
 }
@@ -190,18 +201,22 @@ export default function App() {
     window.addEventListener("focus", onShow);
     return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); };
   }, [!!app.boot]);
+  setMotion(app.setting<string>("app.motion") || "full");
   // switching screens: the new one rises and fades in
   const lastActive = useRef(app.active);
   useEffect(() => {
-    if (!phone || lastActive.current === app.active) return;
+    if (lastActive.current === app.active) return;
     lastActive.current = app.active;
-    const el = phoneContent.current?.querySelector(`[data-tab="${CSS.escape(app.active)}"]`) as HTMLElement | null;
-    el?.animate([{ opacity: 0, transform: "translateY(18px) scale(.99)" }, { opacity: 1, transform: "none" }], { duration: 360, easing: "cubic-bezier(.2,0,0,1)" });
+    if (calm()) return;
+    const el = document.querySelector(`[data-tab="${CSS.escape(app.active)}"]`) as HTMLElement | null;
+    el?.animate([{ opacity: phone ? 0 : 0.35, transform: phone ? "translateY(18px) scale(.99)" : "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: phone ? 360 : 170, easing: "cubic-bezier(.2,0,0,1)" });
   }, [app.active, phone]);
   setAccountColors(app.accounts, app.setting<Record<string, string>>("accounts.colors"));
   const searchRef = useRef<HTMLInputElement>(null);
   const [altMenu, setAltMenu] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const press = useRef({ t: 0 as any, held: false });
   const theme = app.setting<string>("app.theme");
   const resolvedTheme = theme === "system" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
   const offline = app.setting<boolean>("app.offline");
@@ -541,13 +556,20 @@ export default function App() {
   ];
 
   if (phone) {
-    // Android and narrow windows: one screen at a time, Android's bottom navigation bar
-    const tabs: [string, string, React.ReactNode][] = [
-      ["mail", "Mail", <Mail size={22} />], ["addressbook", "Contacts", <BookUser size={22} />], ["calendar", "Calendar", <CalendarDays size={22} />],
-      ["tasks", "Tasks", <ListTodo size={22} />], ["settings", "Settings", <Gear size={22} />],
-    ];
-    const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "snoozed" || space === "files" || space === "subscriptions")) || (k === "settings" && space === "accountSettings");
+    // Android and narrow windows: one screen at a time, Android's bottom navigation bar.
+    // Holding the bar opens "Arrange tabs"; screens left out stay in the side panel.
+    const allTabs = PHONE_TABS;
+    const picked = (app.setting<string[]>("phone.tabs") || []).filter((k) => allTabs.some((t) => t.key === k));
+    const barKeys = picked.length >= 3 && picked.includes("mail") ? picked : PHONE_BAR;
+    const tabs = barKeys.map((k) => { const t = allTabs.find((x) => x.key === k)!; return [t.key, t.label, t.icon] as [string, string, React.ReactNode]; });
+    const goTab = (k: string) => (k === "files" || k === "snoozed" || k === "subscriptions" ? openView(k) : openSpace(k));
+    const has = (k: string) => barKeys.includes(k);
+    const pr = press.current;
+    const pressStart = () => { pr.held = false; clearTimeout(pr.t); pr.t = setTimeout(() => { pr.held = true; try { navigator.vibrate?.(16); } catch {} setArranging(true); }, 480); };
+    const pressEnd = () => clearTimeout(pr.t);
+    const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || (["snoozed", "files", "subscriptions", "addressbook", "calendar", "tasks", "settings"].includes(space || "") && !has(space!)) || (space === "accountSettings" && !has("settings")))) || (k === "settings" && space === "accountSettings");
     return (
+      <MotionConfig reducedMotion={calm() ? "always" : "never"}>
       <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }}>
         <div className="m3-content" ref={phoneContent}>
           {app.tabs.map((t) => (
@@ -559,9 +581,9 @@ export default function App() {
             </div>
           ))}
         </div>
-        <nav className="m3-navbar">
+        <nav className="m3-navbar" title="Hold to arrange tabs" onPointerDown={pressStart} onPointerUp={pressEnd} onPointerCancel={pressEnd} onPointerLeave={pressEnd} onContextMenu={(e) => { e.preventDefault(); setArranging(true); }}>
           {tabs.map(([k, l, ic]) => (
-            <button key={k} className={"m3-nav-item" + (isOn(k) ? " on" : "")} onClick={() => { if (!isOn(k)) { try { navigator.vibrate?.(6); } catch {} } openSpace(k); }}>
+            <button key={k} className={"m3-nav-item" + (isOn(k) ? " on" : "")} onClick={() => { if (pr.held) { pr.held = false; return; } if (!isOn(k)) { try { navigator.vibrate?.(6); } catch {} } goTab(k); }}>
               <span className="m3-nav-pill">
                 {isOn(k) && <motion.span layoutId="m3-nav-ind" className="m3-nav-ind" transition={SPRING} />}
                 <motion.span className="m3-nav-ic" animate={isOn(k) ? { scale: [0.82, 1.08, 1], y: [2, -1, 0] } : { scale: 1, y: 0 }} transition={{ duration: 0.36, ease: [0.2, 0, 0, 1] }}>{ic}</motion.span>
@@ -577,6 +599,9 @@ export default function App() {
             </button>
           ))}
         </nav>
+        <AnimatePresence>
+          {arranging && <ArrangeTabs all={allTabs} bar={barKeys} onChange={(b) => app.setSetting("phone.tabs", b)} onClose={() => setArranging(false)} />}
+        </AnimatePresence>
         <ComposeHost />
         <DialogHost />
         <ReminderWatcher />
@@ -588,10 +613,12 @@ export default function App() {
         <MenuHost />
         <AppLock />
       </div>
+      </MotionConfig>
     );
   }
 
   return (
+    <MotionConfig reducedMotion={calm() ? "always" : "never"}>
     <div className={`app theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }} onContextMenu={(e) => { if (!(e.target as HTMLElement).closest("input,textarea,[contenteditable]")) e.preventDefault(); }}>
       {showMenuBar && (
         <div className="menubar" onMouseLeave={() => undefined}>
@@ -603,19 +630,22 @@ export default function App() {
       <div className="tabbar">
         <div className="brand" title="Tamurt"><Logo size={22} /></div>
         <div className="tabs" role="tablist">
+          <AnimatePresence initial={false}>
           {app.tabs.map((t) => (
-            <div key={t.id} role="tab" aria-selected={t.id === app.active} className={"tab" + (t.id === app.active ? " active" : "")} onClick={() => app.selectTab(t.id)}
+            <motion.div key={t.id} role="tab" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8, transition: { duration: 0.1 } }} transition={SNAP} aria-selected={t.id === app.active} className={"tab" + (t.id === app.active ? " active" : "")} onClick={() => app.selectTab(t.id)}
               onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); app.closeTab(t.id); } }}
               onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
                 { label: "Close Tab", shortcut: "Ctrl+W", disabled: t.id === "mail", onClick: () => app.closeTab(t.id) },
                 { label: "Close Other Tabs", onClick: () => app.tabs.filter((x) => x.id !== t.id).forEach((x) => app.closeTab(x.id)) },
               ]); }}
               title={t.title}>
+              {t.id === app.active && <motion.span layoutId="tab-line" className="tab-line" transition={SNAP} />}
               {TAB_ICON[t.kind]}
               <span className="tab-title">{t.title}</span>
               {t.id !== "mail" && <button className="tab-close" onClick={(e) => { e.stopPropagation(); app.closeTab(t.id); }}><X size={12} /></button>}
-            </div>
+            </motion.div>
           ))}
+          </AnimatePresence>
         </div>
         <GlobalSearch inputRef={searchRef} />
         <button className="icon-btn app-menu-btn" title="Tamurt menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={18} /></button>
@@ -625,17 +655,18 @@ export default function App() {
           <nav className="spaces">
             {[["mail", "Mail", <Mail size={20} />], ["addressbook", "Address Book", <BookUser size={20} />], ["calendar", "Calendar", <CalendarDays size={20} />], ["tasks", "Tasks", <ListTodo size={20} />]].map(([k, l, ic]) => (
               <button key={k as string} className={"space-btn" + (space === k || (k === "mail" && (space === "message" || space === "search" || space === "source")) ? " on" : "")} title={l as string} onClick={() => openSpace(k as string)}>
-                {ic}
+                {(space === k || (k === "mail" && (space === "message" || space === "search" || space === "source"))) && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}
+                <span className="space-ic">{ic}</span>
                 {k === "mail" && inboxUnread > 0 && <span className="space-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
               </button>
             ))}
             <div className="grow" />
-            <button className={"space-btn" + (space === "settings" || space === "accountSettings" ? " on" : "")} title="Settings" onClick={() => openSpace("settings")}><Gear size={20} /></button>
+            <button className={"space-btn" + (space === "settings" || space === "accountSettings" ? " on" : "")} title="Settings" onClick={() => openSpace("settings")}>{(space === "settings" || space === "accountSettings") && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}<span className="space-ic"><Gear size={20} /></span></button>
           </nav>
         )}
         <div className="content">
           {app.tabs.map((t) => (
-            <div key={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
+            <div key={t.id} data-tab={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
               <TabContent tab={t} active={t.id === app.active} />
             </div>
           ))}
@@ -668,7 +699,16 @@ export default function App() {
       <MenuHost />
       <AppLock />
     </div>
+    </MotionConfig>
   );
 }
+
+const PHONE_BAR = ["mail", "addressbook", "calendar", "tasks", "settings"];
+const PHONE_TABS = [
+  { key: "mail", label: "Mail", icon: <Mail size={22} /> }, { key: "addressbook", label: "Contacts", icon: <BookUser size={22} /> },
+  { key: "calendar", label: "Calendar", icon: <CalendarDays size={22} /> }, { key: "tasks", label: "Tasks", icon: <ListTodo size={22} /> },
+  { key: "settings", label: "Settings", icon: <Gear size={22} /> }, { key: "files", label: "Files", icon: <Paperclip size={22} /> },
+  { key: "snoozed", label: "Snoozed", icon: <AlarmClock size={22} /> }, { key: "subscriptions", label: "Newsletters", icon: <MailMinus size={22} /> },
+];
 
 export { DEFAULTS, Bell };

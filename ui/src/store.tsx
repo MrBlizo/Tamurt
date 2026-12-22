@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+import { calm } from "./motion";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
@@ -69,6 +71,8 @@ export const DEFAULTS: Record<string, any> = {
   "lock.enabled": false,
   "lock.minutes": 10,
   "app.closeToTray": true,
+  "app.motion": "full",
+  "phone.tabs": ["mail", "addressbook", "calendar", "tasks", "settings"],
 };
 
 export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files";
@@ -127,6 +131,9 @@ interface Ctx {
 const C = createContext<Ctx>(null as any);
 export const useApp = () => useContext(C);
 
+/** Where the mouse or finger last pressed: the theme change opens from there. */
+const lastPoint = { x: 0, y: 0 };
+if (typeof window !== "undefined") window.addEventListener("pointerdown", (e) => { lastPoint.x = e.clientX; lastPoint.y = e.clientY; }, { capture: true, passive: true });
 let toastSeq = 1;
 let composeSeq = 1;
 
@@ -188,7 +195,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setting = useCallback(<T,>(key: string): T => (key in settingsRef.current ? settingsRef.current[key] : DEFAULTS[key]) as T, []);
   const setSetting = useCallback((key: string, value: any) => {
-    setSettings((s) => ({ ...s, [key]: value }));
+    const apply = () => setSettings((s) => ({ ...s, [key]: value }));
+    // light and dark swap as a circle that opens from where you clicked
+    const doc = document as any;
+    if (key === "app.theme" && doc.startViewTransition && !calm()) {
+      const { x, y } = lastPoint;
+      const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      doc.startViewTransition(() => flushSync(apply)).ready.then(() =>
+        document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+          { duration: 420, easing: "cubic-bezier(.3,0,.1,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+    } else apply();
     api.setSetting(key, value).catch(() => {});
   }, []);
 

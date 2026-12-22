@@ -645,7 +645,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           </AnimatePresence>
         </motion.div>
         <div className="phone-body">
-          <PullToRefresh busy={app.checking} onRefresh={refreshNow}>{list}</PullToRefresh>
+          <PullToRefresh busy={app.checking} result={/new message/.test(app.status) ? app.status.replace(/ received$/, "") : undefined} onRefresh={refreshNow}>{list}</PullToRefresh>
         </div>
         {!picking && <Fab icon={<Pencil size={22} />} label="Compose" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
         <AnimatePresence>
@@ -688,6 +688,11 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         <Drawer open={phonePane === "folders"} onClose={back}>
           <div className="m3-drawer-head"><Logo size={30} /><span>Tamurt</span></div>
           <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
+          <div className="m3-drawer-more">
+            {([["addressbook", "Contacts"], ["calendar", "Calendar"], ["tasks", "Tasks"], ["files", "Files"], ["snoozed", "Snoozed"], ["subscriptions", "Newsletters"], ["settings", "Settings"]] as const)
+              .filter(([k]) => !(app.setting<string[]>("phone.tabs") || []).includes(k))
+              .map(([k, l]) => <button key={k} className="m3-row" onClick={() => { back(); app.openTab({ id: k, kind: k, title: l }); }}><span className="m3-row-text"><span className="m3-row-title">{l}</span></span></button>)}
+          </div>
         </Drawer>
         <Sheet show={phonePane === "message" && !!single} id={single?.id ?? 0}>
           {single && (

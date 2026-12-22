@@ -81,6 +81,9 @@ export function SettingsTab({ params }: { params?: any }) {
             <Field label="Density">
               <div className="seg">{[["compact", "Compact"], ["normal", "Normal"], ["relaxed", "Relaxed"]].map(([v, l]) => <button key={v} className={s("app.density") === v ? "on" : ""} onClick={() => set("app.density", v)}>{l}</button>)}</div>
             </Field>
+            <Field label="Animations" hint="Reduced also follows Windows and Android when they ask for less motion.">
+              <div className="seg">{[["full", "Full"], ["reduced", "Reduced"]].map(([v, l]) => <button key={v} className={s("app.motion") === v ? "on" : ""} onClick={() => set("app.motion", v)}>{l}</button>)}</div>
+            </Field>
             <Field label="Font size"><input type="range" min={11} max={17} value={s("app.fontSize")} onChange={(e) => set("app.fontSize", Number(e.target.value))} /> <span className="muted">{s("app.fontSize")} px</span></Field>
             <h3>{isAndroid ? "New mail" : "Startup"}</h3>
             {isAndroid ? <><InstantMail /><BackgroundToggle /></> : <AutostartToggle />}

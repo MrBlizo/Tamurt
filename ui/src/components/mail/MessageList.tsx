@@ -9,6 +9,7 @@ import { MenuItem, menuAt, showMenu } from "../Menu";
 import { whenText } from "../Productivity";
 import { Chip, EmptyState, SPRING, SwipeRow } from "../Phone";
 import { motion } from "motion/react";
+import { calm, folded, origin } from "../../motion";
 
 export interface QuickFilter {
   open: boolean; sticky: boolean; unread: boolean; starred: boolean; contact: boolean; attachment: boolean; tags: string[];
@@ -257,6 +258,27 @@ export function MessageList(props: {
     if (top < el.scrollTop) el.scrollTop = top - (props.mode === "cards" ? sizes.group : 0);
     else if (top + h > el.scrollTop + el.clientHeight) el.scrollTop = top + h - el.clientHeight;
   }, [props.focusId]);
+  // When emails leave or arrive, the others glide to their new places instead of jumping.
+  // Places are counted from the top of the list, so scrolling never sets this off.
+  const placed = useRef(new Map<number, number>());
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    const before = placed.current, now = new Map<number, number>();
+    posRef.current.forEach((v, id) => now.set(id, v[0]));
+    placed.current = now;
+    if (!el || !before.size || calm() || Date.now() - folded.at < 900) return;
+    const shown = [...el.querySelectorAll<HTMLElement>("[data-id]")].filter((n) => n.offsetParent);
+    const fresh = shown.filter((n) => !before.has(Number(n.dataset.id)));
+    // another folder, search or sort order: nothing to follow
+    if (fresh.length > Math.max(4, shown.length / 3)) return;
+    const lo = el.scrollTop - 200, hi = el.scrollTop + el.clientHeight + 200;
+    for (const n of shown) {
+      const id = Number(n.dataset.id), to = now.get(id) ?? 0, from = before.get(id);
+      if (to < lo || to > hi) continue;
+      if (from === undefined) n.animate([{ opacity: 0, transform: "translateX(-18px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,0,0,1)" });
+      else if (from !== to && Math.abs(from - to) < 600) n.animate([{ transform: `translateY(${from - to}px)` }, { transform: "none" }], { duration: 230, easing: "cubic-bezier(.2,0,0,1)" });
+    }
+  }, [props.rows]);
   const OVERSCAN = 900;
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -460,7 +482,7 @@ export function MessageList(props: {
                 <div data-id={m.id} draggable={!ph} onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
                   className={"card-row" + (sel && (!ph || ph.picking) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
                   style={{ paddingLeft: 14 + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
-                  onClick={(e) => props.onRowClick(r, e)} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
+                  onClick={(e) => { origin.rect = ph ? e.currentTarget.getBoundingClientRect() : null; props.onRowClick(r, e); }} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
                   <div className="ol-pick">
                     {picked
                       ? <motion.div className="avatar picked-check" initial={{ rotateY: 90 }} animate={{ rotateY: 0 }} transition={SPRING}><Check size={20} /></motion.div>
