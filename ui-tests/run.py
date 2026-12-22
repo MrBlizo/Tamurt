@@ -588,7 +588,7 @@ def main():
         tc = browser.new_context(viewport={"width": 412, "height": 892}, has_touch=True, user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
         tp = tc.new_page()
         tp.add_init_script(MOCK)
-        tp.goto(url.replace("n=20000", "n=50"))
+        tp.goto(url.replace("n=20000", "n=50&trash=1"))
         tp.wait_for_selector(".mail-tab.phone .card-row", timeout=10000)
         tp.wait_for_timeout(800)
         cdp = tc.new_cdp_session(tp)

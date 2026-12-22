@@ -56,8 +56,9 @@
   let cb = 1;
   const calls = [];
   const handlers = {
-    bootstrap: () => ({ accounts: allAccounts, folders, tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
-    list_folders: () => folders,
+    bootstrap: () => ({ accounts: allAccounts, folders: handlers.list_folders(), tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    // ?trash=1: the first account also has a Trash (some checks count the folders)
+    list_folders: () => folders.concat(new URLSearchParams(location.search).get("trash") ? [{ id: 99, accountId: 1, parentId: null, name: "Trash", role: "trash", remotePath: "Trash", favorite: false, sortOrder: 9, unread: 0, total: 0, size: 0 }] : []),
     list_accounts: () => allAccounts,
     list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil),
     list_conversations: ({ folderIds }) => {
