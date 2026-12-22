@@ -47,6 +47,13 @@ jobs:
           (Get-Content store\AppxManifest.xml -Raw).Replace("__VERSION__", "$v.0") | Set-Content pkg\AppxManifest.xml -Encoding utf8
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $makeappx) { throw "makeappx.exe was not found: the Windows SDK is missing on this runner. Install it (for example with the microsoft/setup-msbuild action) and run again." }
+          # resources.pri lets Windows pick the right icon size and the unplated taskbar icons;
+          # without it every icon is shown small on the accent colour
+          $makepri = Join-Path $makeappx.DirectoryName "makepri.exe"
+          & $makepri createconfig /cf priconfig.xml /dq en-US /pv 10.0.0 /o
+          if ($LASTEXITCODE -ne 0) { throw "makepri could not write priconfig.xml (exit $LASTEXITCODE). Check that the Windows SDK on the runner has makepri.exe next to makeappx.exe." }
+          & $makepri new /pr pkg /cf priconfig.xml /mn pkg\AppxManifest.xml /of pkg\resources.pri /o
+          if ($LASTEXITCODE -ne 0) { throw "makepri could not index store\Assets (exit $LASTEXITCODE). Check the icon file names: they must follow the name.targetsize-N or name.scale-N pattern." }
           & $makeappx.FullName pack /d pkg /p "Tamurt-$v-store.msix" /o
           if ($LASTEXITCODE -ne 0) { throw "makeappx could not pack the MSIX (exit $LASTEXITCODE). Check store\AppxManifest.xml and the files in store\Assets." }
           Get-Item "Tamurt-$v-store.msix" | Format-List Name, Length
