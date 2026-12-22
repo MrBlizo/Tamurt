@@ -89,11 +89,14 @@
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
         bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
         attachments: [{ id: 501, filename: "logo.png", mime: "image/png", size: 68, contentId: "logo@shop" }, { id: 502, filename: "photo.png", mime: "image/png", size: 68, contentId: "" }] };
+      if (window.__files) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "Files", bodyHtml: "", attachments: window.__files.map(({ b64, ...f }) => f) };
       if (window.__colourMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", attachments: [], bodyHtml: '<p id="c" style="color:#222222">Dark text set by the email</p>' };
       if (window.__simpleMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", attachments: [], bodyHtml: '<p id="c">Plain HTML without colours</p>' };
       return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" };
     },
-    get_attachment: ({ id }) => ({ filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
+    read_email_file: () => ({ subject: "Fwd: Table for four", from: "Nadia <nadia@example.com>", to: "sara@example.com", date: 1798000000000, text: "", html: '<p>Booked for <b>8 pm</b>.</p><img src="https://t.example.org/x.png"><script>parent.hacked=1</' + 'script><b onclick="parent.hacked=2" onmouseover="parent.hacked=3">hover</b><svg onload="parent.hacked=4"></svg>' }),
+    read_sheet: () => [{ name: "Old", rows: [["Month", "Rent"], ["Jan", 780]] }],
+    get_attachment: ({ id }) => (window.__files ? ((f) => ({ filename: f.filename, mime: f.mime, dataB64: f.b64 }))(window.__files.find((f) => f.id === id)) : { filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)

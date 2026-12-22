@@ -7,6 +7,7 @@ import {
   AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, Fingerprint, ScanFace, ShieldCheck, Undo2,
 } from "lucide-react";
 import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
+import { FileGlyph, openFiles } from "./Viewer";
 import { useApp } from "../store";
 import { useMailActions } from "../mailActions";
 import { MenuItem } from "./Menu";
@@ -254,14 +255,14 @@ export function FilesTab() {
         <div className="empty-state"><Paperclip size={34} /><div>No files found.</div></div>
       ) : (
         <div className="tool-list" role="list">
-          {shown.map((f) => (
-            <div key={f.id} className="tool-row file-row" role="listitem" onDoubleClick={() => api.saveAttachment(f.id, true).catch((e) => app.toast(errText(e), "error"))}>
-              {isImage(f.mime) ? <ImageIcon size={18} className="muted" /> : <FileText size={18} className="muted" />}
+          {shown.map((f, i) => (
+            <div key={f.id} className="tool-row file-row" role="listitem" tabIndex={0} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(shown, i, e.currentTarget); }} onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); openFiles(shown, i, e.currentTarget); } }}>
+              <FileGlyph file={f} size={18} />
               <div className="grow ellipsis">
                 <div className="ellipsis"><b>{f.filename}</b> <span className="muted small">{fmtSize(f.size)}</span></div>
                 <div className="muted small ellipsis">{f.from} · {f.subject || "(no subject)"} · {fmtDate(f.date, "short")}</div>
               </div>
-              <button className="btn small" onClick={() => api.saveAttachment(f.id, true).catch((e) => app.toast(errText(e), "error"))}>Open</button>
+              <button className="btn small" onClick={(e) => openFiles(shown, i, e.currentTarget.closest(".file-row"))}>Open</button>
               <button className="btn small" onClick={async () => { try { const p = await api.saveAttachment(f.id, false); if (p) app.toast(`Saved to ${p}`, "ok"); } catch (e) { app.toast(errText(e), "error"); } }}>Save</button>
               <button className="btn small" onClick={() => actions.openInTab({ id: f.messageId, subject: f.subject } as MsgHeader)}>Email</button>
             </div>

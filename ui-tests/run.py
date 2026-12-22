@@ -513,6 +513,151 @@ def main():
         hello.locator(".app-lock button", has_text="Use Windows Hello").click()
         hello.wait_for_timeout(300)
         check(hello.locator(".app-lock").count() == 0, "Windows Hello unlocks Tamurt")
+        # files open inside Tamurt, each in a sealed frame
+        import base64, json
+        vf = browser.new_page(viewport={"width": 1400, "height": 860})
+        files = [{"id": 900 + i, "filename": n, "mime": "application/octet-stream", "size": 1000, "b64": base64.b64encode(d).decode()} for i, (n, d) in enumerate(
+            [(n, (ROOT / "tests" / "files" / n).read_bytes()) for n in ("roadmap.pdf", "rental-contract.docx", "budget.xlsx", "roadmap.pptx")]
+            + [("old.xls", b"x"), ("notes.txt", "Room 204\nمرحبا".encode()), ("list.csv", b'a;b\n"x;y";2\n'), ("mail.eml", b"x"), ("setup.exe", b"MZ"), ("broken.pdf", b"nothing")])]
+        vf.add_init_script(MOCK)
+        vf.add_init_script("window.__files = " + json.dumps(files))
+        vf.goto(url.replace("n=20000", "n=50"))
+        vf.wait_for_selector(".card-row", timeout=10000)
+        vf.locator(".card-row").nth(1).click()
+
+        def view(name, text, info=""):
+            vf.locator(".attach-item", has_text=name).first.click()
+            try:
+                vf.wait_for_selector(".vw-pill", timeout=20000)
+                fr = next(f for f in reversed(vf.frames) if f.parent_frame == vf.main_frame and f.evaluate("!!(document.getElementById('root') || {}).childElementCount"))
+                fr.wait_for_function("t => document.body.textContent.includes(t)", arg=text, timeout=8000)
+                ok = info in vf.locator(".vw-name span").first.inner_text()
+            except Exception as e:  # noqa: BLE001 - the check below reports it
+                print(e); fr, ok = None, False
+            check(ok, f"{name} opens inside Tamurt and shows its text")
+            return fr
+
+        def shut():
+            vf.keyboard.press("Escape")
+            vf.wait_for_function("() => !document.querySelector('.vw')", timeout=3000)
+
+        fr = view("roadmap.pdf", "Q1 roadmap", "3 pages")
+        sealed = fr.evaluate("""async () => { let net = 'open', win = 'open', store = 'open';
+          try { await fetch('https://example.com/'); } catch { net = 'shut'; } try { parent.document.body; } catch { win = 'shut'; } try { localStorage.x = 1; } catch { store = 'shut'; }
+          return [net, win, store, typeof window.__TAURI_INTERNALS__, typeof window.ipc].join(); }""")
+        check(sealed == "shut,shut,shut,undefined,undefined", f"a file's frame reaches no network, no mail and no commands: {sealed}")
+        vf.keyboard.press("Control+f")
+        vf.locator(".vw-find input").fill("elena")
+        vf.wait_for_timeout(900)
+        check(vf.locator(".vw-count").inner_text() == "1 of 1" and vf.locator(".vw-page").inner_text().startswith("2"), "Find in a PDF goes to the page that has the word")
+        vf.keyboard.press("Escape")
+        shut()
+        view("rental-contract.docx", "Blue Square Homes", "2 pages"); shut()
+        fr = view("budget.xlsx", "780.00 CHF", "15 rows")
+        check(vf.locator(".vw-tabs button").all_inner_texts() == ["Budget", "Long list"], "a workbook shows its sheets as tabs")
+        vf.locator(".vw-tabs button").nth(1).click()
+        vf.wait_for_timeout(300)
+        check(fr.evaluate("document.querySelectorAll('.cells .c').length") < 400, "only the cells near the screen are drawn (3,001 rows)")
+        vf.keyboard.press("Control+f")
+        vf.locator(".vw-find input").fill("Row 2741")
+        vf.wait_for_timeout(250)
+        check(fr.evaluate("(document.querySelector('.now') || {}).textContent") == "Row 2741", "Find in a workbook scrolls to the cell")
+        vf.locator("[title='Zoom in']").click()
+        vf.wait_for_timeout(250)
+        check(fr.evaluate("!!document.querySelector('.now')"), "zooming a workbook keeps the place")
+        shot(vf, "20-viewer-sheet")
+        vf.keyboard.press("Escape")
+        shut()
+        view("roadmap.pptx", "Revenue by quarter", "3 slides")
+        shot(vf, "21-viewer-slides"); shut()
+        view("old.xls", "Rent"); shut()
+        view("notes.txt", "مرحبا", "2 lines"); shut()
+        view("list.csv", "x;y", "2 rows"); shut()
+        fr = view("mail.eml", "Booked for")
+        fr.locator("b", has_text="hover").click()
+        check(vf.evaluate("window.hacked") is None and fr.locator("img").count() == 0, "scripts and web pictures in a saved email do nothing")
+        shut()
+        for name, what in (("setup.exe", "a program is offered to save, not run"), ("broken.pdf", "a damaged file says so")):
+            vf.locator(".attach-item", has_text=name).first.click()
+            vf.wait_for_selector(".vw-msg", timeout=10000)
+            check("can't be shown here" in vf.locator(".vw-msg").inner_text(), what)
+            shut()
+        vf.close()
+
+        # the phone's gestures, with real touches
+        tc = browser.new_context(viewport={"width": 412, "height": 892}, has_touch=True, user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+        tp = tc.new_page()
+        tp.add_init_script(MOCK)
+        tp.goto(url.replace("n=20000", "n=50"))
+        tp.wait_for_selector(".mail-tab.phone .card-row", timeout=10000)
+        tp.wait_for_timeout(800)
+        cdp = tc.new_cdp_session(tp)
+
+        def drag(x0, y0, x1, y1, steps=16, hold=60):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y0}]})
+            for i in range(1, steps + 1):
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x0 + (x1 - x0) * i / steps, "y": y0 + (y1 - y0) * i / steps}]})
+                tp.wait_for_timeout(10)
+            tp.wait_for_timeout(hold)
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+        def count(cmd):
+            return tp.evaluate("c => window.__mock.calls.filter((x) => x === c).length", cmd)
+
+        was = count("get_new_mail")
+        drag(200, 320, 200, 380)
+        tp.wait_for_timeout(500)
+        check(count("get_new_mail") == was, "a short pull does not check for mail")
+        drag(200, 320, 200, 560)
+        tp.wait_for_timeout(300)
+        check(count("get_new_mail") == was + 1 and tp.locator(".ptr-words").inner_text() != "", "pulling the list down checks for mail")
+        tp.wait_for_timeout(2600)
+        check(tp.locator(".ptr-words").inner_text().strip() == "" and tp.evaluate("document.querySelector('.ptr-scene').offsetHeight") == 0, "the sunrise folds away when the check is done")
+        y = tp.locator(".card-row").nth(1).bounding_box()["y"] + 30
+        drag(60, y, 130, y)
+        tp.wait_for_timeout(500)
+        check(count("archive_messages") == 0, "a short swipe springs back")
+        drag(60, y, 280, y)
+        tp.wait_for_timeout(1200)
+        check(count("archive_messages") == 1, "a long swipe to the right archives")
+        nav = tp.locator(".m3-navbar").bounding_box()
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": nav["y"] + 36}]})
+        tp.wait_for_timeout(600)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        tp.wait_for_timeout(500)
+        check(tp.locator(".arr-sheet").count() == 1 and tp.locator(".arr-note").inner_text() == "", "holding the bottom bar opens Arrange tabs")
+        a = tp.locator('[data-arr="tasks"]').bounding_box()
+        drag(a["x"] + 20, a["y"] + 30, 150, a["y"] - 90)
+        tp.wait_for_timeout(500)
+        a, bar = tp.locator('[data-arr="files"]').bounding_box(), tp.locator(".arr-bar").bounding_box()
+        drag(a["x"] + 30, a["y"] + 30, bar["x"] + bar["width"] * 0.3, bar["y"] + 36)
+        tp.wait_for_timeout(500)
+        tp.locator(".arr-foot .btn").tap()
+        tp.wait_for_timeout(500)
+        labels = tp.locator(".m3-nav-label").all_inner_texts()
+        check("Files" in labels and "Tasks" not in labels and labels[0] == "Mail", f"tabs are dragged in and out of the bar: {labels}")
+        shot(tp, "22-phone-tabs")
+        # things that can't be undone need the button held until it fills
+        tp.evaluate("""async () => { const fs = await window.__TAURI_INTERNALS__.invoke('list_folders'); const id = fs.find((f) => f.role === 'trash').id; window.__mock.msgs.slice(20, 23).forEach((m) => { m.folderId = id; }); }""")
+        tp.locator(".m3-icon[title='Folders']").tap()
+        tp.wait_for_timeout(600)
+        tp.locator(".folder-row", has_text="Trash").first.tap()
+        tp.wait_for_timeout(700)
+        tp.locator("button", has_text="Empty Trash").first.tap()
+        tp.wait_for_timeout(500)
+        hb = tp.locator(".hold-btn").bounding_box()
+
+        def hold(ms):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": hb["x"] + 60, "y": hb["y"] + 24}]})
+            tp.wait_for_timeout(ms)
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            tp.wait_for_timeout(600)
+
+        hold(350)
+        check(count("empty_folder") == 0 and tp.locator(".hold-btn").count() == 1, "letting go of the hold button early deletes nothing")
+        hold(1200)
+        check(count("empty_folder") == 1, "holding it until it fills empties the Trash")
+        tc.close()
         browser.close()
     httpd.shutdown()
     print(f"\n{len(failures)} failed" if failures else "\nall UI tests passed")

@@ -11,6 +11,7 @@ mod commands;
 mod db;
 mod e2e;
 mod engine;
+mod files;
 #[cfg(desktop)]
 mod tray;
 #[cfg(mobile)]
@@ -279,6 +280,8 @@ pub fn run() {
             commands::list_messages,
             commands::get_message,
             commands::get_attachment,
+            files::read_sheet,
+            files::read_email_file,
             commands::save_attachment,
             commands::get_raw,
             commands::set_flag,

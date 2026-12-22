@@ -69,7 +69,7 @@ export function ConfirmDialog({ title, text, okLabel = "OK", danger, onOk, onClo
   if (isPhone()) return (
     <Dialog title={title} onClose={onClose} className="sheet confirm" width={440}
       footer={<><button className="btn" onClick={onClose}>Cancel</button>{danger
-        ? <HoldButton label={`Hold: ${okLabel}`} className="danger" onDone={() => { onOk(); onClose(); }} />
+        ? <HoldButton label={`Hold to ${okLabel.toLowerCase()}`} className="danger" onDone={() => { onOk(); onClose(); }} />
         : <button autoFocus className="btn primary" onClick={() => { onOk(); onClose(); }}>{okLabel}</button>}</>}>
       <p className="confirm-text">{text}</p>
       {danger && <p className="muted small">Hold the button until it fills. Letting go early cancels.</p>}

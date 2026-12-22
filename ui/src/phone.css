@@ -380,3 +380,9 @@
 .phone-ui .arr-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
 .phone-ui .arr-foot .btn { height: 44px; border-radius: 22px; padding: 0 26px; }
 .phone-ui .arr-note { font-size: 13px; color: var(--muted); }
+/* a bottom sheet covers the notice instead of the notice catching its touches */
+.phone-ui:has(.m3-accounts) .toasts { z-index: 5; }
+
+.phone-ui .dialog-footer .btn { justify-content: center; }
+.phone-ui .folder-banner { padding: 10px 16px; gap: 12px; }
+.phone-ui .folder-banner .btn { margin-left: auto; flex-shrink: 0; }

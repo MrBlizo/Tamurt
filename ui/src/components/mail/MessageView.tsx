@@ -9,6 +9,7 @@ import { useSnooze, useUnsubscribe } from "../Productivity";
 import { useMailActions } from "../../mailActions";
 import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, parseIcs, splitAddrs, nameOf, addrOf } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
+import { FileGlyph, openFiles } from "../Viewer";
 
 const REMOTE_RE = /(\b(src|background|poster)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:)/i;
 
@@ -93,11 +94,6 @@ table.pw-fwd th{text-align:right;padding-right:6px;color:#667}
 </style></head><body>${inner}</body></html>`;
 }
 
-function fileIcon(mime: string) {
-  if (mime.startsWith("image/")) return <ImageIcon size={18} />;
-  if (mime.includes("calendar")) return <CalendarPlus size={18} />;
-  return <FileText size={18} />;
-}
 
 function AddressList({ label, value }: { label: string; value: string }) {
   const app = useApp();
@@ -423,19 +419,21 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
             <button className="btn small" onClick={async () => { for (const a of m.attachments) await api.saveAttachment(a.id, false); app.toast(`Saved ${m.attachments.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save All</button>
           </div>
           <div className="attach-list">
-            {m.attachments.map((a) => (
-              <div key={a.id} className="attach-item" title={a.filename}
-                onDoubleClick={() => api.saveAttachment(a.id, true).then((p) => app.toast(`Opened ${p}`)).catch((e) => app.toast(errText(e), "error"))}
+            {m.attachments.map((a, i) => (
+              <div key={a.id} className="attach-item" title={`Open ${a.filename}`} role="button" tabIndex={0}
+                onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(m.attachments, i, e.currentTarget); }}
+                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); openFiles(m.attachments, i, e.currentTarget); } }}
                 onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
-                  { label: "Open", onClick: () => api.saveAttachment(a.id, true).catch((err) => app.toast(errText(err), "error")) },
+                  { label: "Open", onClick: () => openFiles(m.attachments, i) },
+                  { label: "Open in another app", onClick: () => api.saveAttachment(a.id, true).catch((err) => app.toast(errText(err), "error")) },
                   { label: "Save to Downloads", onClick: () => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok")) },
                   ...(a.mime.includes("calendar") ? [{ label: "Add to Calendar", onClick: addToCalendar }] : []),
                 ]); }}>
-                {fileIcon(a.mime)}
+                <FileGlyph file={a} />
                 <span className="attach-name">{a.filename}</span>
                 <span className="attach-size">{fmtSize(a.size)}</span>
                 <button className="icon-btn tiny" title="Save" onClick={() => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok"))}><Download size={13} /></button>
-                <button className="icon-btn tiny" title="Open" onClick={() => api.saveAttachment(a.id, true).catch((e) => app.toast(errText(e), "error"))}><ExternalLink size={13} /></button>
+                <button className="icon-btn tiny" title="Open in another app" onClick={() => api.saveAttachment(a.id, true).catch((e) => app.toast(errText(e), "error"))}><ExternalLink size={13} /></button>
               </div>
             ))}
           </div>

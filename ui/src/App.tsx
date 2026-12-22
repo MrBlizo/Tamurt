@@ -22,6 +22,7 @@ import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
+import { ViewerHost } from "./components/Viewer";
 import { ArrangeTabs, PhoneTopBar, SPRING, useRipple } from "./components/Phone";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { calm, setMotion, SNAP } from "./motion";
@@ -606,6 +607,7 @@ export default function App() {
         <DialogHost />
         <ReminderWatcher />
         <TimedEvents />
+        <ViewerHost />
         <MailAlerts />
         <Toasts />
         {isAndroid ? <ApkUpdateBanner /> : <UpdateBanner />}
@@ -692,7 +694,8 @@ export default function App() {
       <ReminderWatcher />
       <TimedEvents />
       {palette && <CommandPalette commands={paletteCommands()} onClose={() => setPalette(false)} />}
-      <MailAlerts />
+      <ViewerHost />
+        <MailAlerts />
       <Toasts />
       {isAndroid ? <ApkUpdateBanner /> : <UpdateBanner />}
       {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}

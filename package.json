@@ -11,12 +11,17 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@aiden0z/pptx-renderer": "1.4.0",
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-autostart": "^2.7.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "docx-preview": "0.4.1",
+    "fflate": "0.8.4",
     "lucide-react": "^0.460.0",
     "motion": "^12.43.0",
+    "numfmt": "4.2.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

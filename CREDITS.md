@@ -18,6 +18,12 @@ calendar data are original to Tamurt.
 | mail-parser | Reading messages | Apache-2.0 / MIT |
 | native-tls | Secure connections | MIT / Apache-2.0 |
 | ureq | Server settings lookup and sign-in | MIT / Apache-2.0 |
+| PDF.js (pdfjs-dist) | Showing PDF files | Apache-2.0 |
+| docx-preview, JSZip | Showing Word files | Apache-2.0 / MIT |
+| @aiden0z/pptx-renderer, Apache ECharts | Showing PowerPoint files and their charts | Apache-2.0 |
+| fflate, numfmt | Reading Excel files and number formats | MIT |
+| calamine | Reading .xls, .xlsb and .ods spreadsheets | MIT |
+| Motion (motion/react) | Movement in the interface | MIT |
 | serde, serde_json, chrono, base64, png, rand, sha2 | Data handling | MIT / Apache-2.0 |
 
 No fonts, sounds or pictures were taken from other products. The interface uses
