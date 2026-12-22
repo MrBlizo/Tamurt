@@ -5010,7 +5010,7 @@ dependencies = [
 
 [[package]]
 name = "tamurt"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
