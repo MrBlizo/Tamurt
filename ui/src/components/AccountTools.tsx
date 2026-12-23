@@ -1,4 +1,6 @@
-import { accountColor, initials, isAndroid } from "../util";
+import { accountColor, escapeHtml, initials, isAndroid } from "../util";
+import { RichText } from "./RichText";
+import { AwaySettings } from "./Writing";
 import React, { useEffect, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Plus, Minus, Trash2, HardDrive, Filter } from "lucide-react";
 import { api, Account, errText, Identity, Rec } from "../api";
@@ -171,7 +173,23 @@ export function FiltersDialog({ accountId: initialAcc, onClose }: { accountId?: 
 
 // ---------------------------------------------------------------- account settings tab
 
-type Section = "account" | "server" | "copies" | "composition" | "junk" | "smtp" | "identities";
+type Section = "away" | "account" | "server" | "copies" | "composition" | "junk" | "smtp" | "identities";
+
+/** The signature with formatting and pictures; one written as plain text before is taken over. */
+function SignatureField({ id, onChange }: { id: Identity; onChange: (p: Partial<Identity>) => void }) {
+  const [code, setCode] = useState(false);
+  const html = id.signatureHtml ? id.signature : escapeHtml(id.signature || "").replace(/\n/g, "<br>");
+  return (
+    <div className="field signature-field">
+      <span className="field-label">Signature</span>
+      <span className="field-input">
+        {code ? <textarea rows={7} aria-label="Signature as HTML" className="mono" value={html} onChange={(e) => onChange({ signature: e.target.value, signatureHtml: true })} />
+          : <RichText label="Signature" value={html} onChange={(v) => onChange({ signature: v, signatureHtml: true })} />}
+        <button type="button" className="link-btn" onClick={() => setCode(!code)}>{code ? "Back to the editor" : "Edit as HTML"}</button>
+      </span>
+    </div>
+  );
+}
 
 /** All accounts, and the pages of the one that is opened. `list` shows only the list (used while searching). */
 export function AccountsSettings({ accountId, n, list }: { accountId?: number; n?: number; list?: boolean }) {
@@ -222,7 +240,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
   const setIdent = (id: number, patch: Partial<Identity>) => setIdents(idents.map((i) => (i.id === id ? { ...i, data: { ...i.data, ...patch } } : i)));
   const real = form.kind === "imap" || form.kind === "pop3";
 
-  const nav: [Section, string][] = [["account", "You and signature"], ["identities", "Other addresses"], ["server", "Server and sign-in"], ["smtp", "Sending"], ["copies", "Folders"], ["composition", "Writing"], ["junk", "Junk mail"]];
+  const nav: [Section, string][] = [["account", "You and signature"], ["identities", "Other addresses"], ["server", "Server and sign-in"], ["smtp", "Sending"], ["copies", "Folders"], ["composition", "Writing"], ["away", "Automatic reply"], ["junk", "Junk mail"]];
 
   return (
     <div className="account-page">
@@ -259,8 +277,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
                     <Field label="Email address"><input value={ident.data.email} onChange={(e) => { setIdent(ident.id, { email: e.target.value }); set({ email: e.target.value }); }} /></Field>
                     <Field label="Reply-to address"><input value={ident.data.replyTo} onChange={(e) => setIdent(ident.id, { replyTo: e.target.value })} placeholder="Recipients will reply to this other address" /></Field>
                     <Field label="Organization"><input value={ident.data.organization} onChange={(e) => setIdent(ident.id, { organization: e.target.value })} /></Field>
-                    <Field label="Signature text"><textarea rows={5} value={ident.data.signature} onChange={(e) => setIdent(ident.id, { signature: e.target.value })} /></Field>
-                    <Toggle checked={ident.data.signatureHtml} onChange={(v) => setIdent(ident.id, { signatureHtml: v })} label="Use HTML (e.g., <b>bold</b>)" />
+                    <SignatureField key={ident.id} id={ident.data} onChange={(p) => setIdent(ident.id, p)} />
                   </>
                 )}
                 <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
@@ -276,7 +293,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
                       <Field label="Name"><input value={i.data.name} onChange={(e) => setIdent(i.id, { name: e.target.value })} /></Field>
                       <Field label="Email"><input value={i.data.email} onChange={(e) => setIdent(i.id, { email: e.target.value })} /></Field>
                     </div>
-                    <Field label="Signature"><textarea rows={3} value={i.data.signature} onChange={(e) => setIdent(i.id, { signature: e.target.value })} /></Field>
+                    <SignatureField id={i.data} onChange={(p) => setIdent(i.id, p)} />
                     <div className="row2">
                       <label className="check"><input type="radio" checked={i.data.isDefault} onChange={() => setIdents(idents.map((x) => ({ ...x, data: { ...x.data, isDefault: x.id === i.id } })))} /> Default</label>
                       <Toggle checked={i.data.composeHtml} onChange={(v) => setIdent(i.id, { composeHtml: v })} label="Compose in HTML" />
@@ -373,6 +390,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
                 <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
               </section>
             )}
+            {section === "away" && <AwaySettings account={form} />}
             {section === "junk" && (
               <section>
                 <h2>Junk mail</h2>

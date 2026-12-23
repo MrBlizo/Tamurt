@@ -455,12 +455,28 @@ pub fn running(c: &Connection) -> Vec<i64> {
 
 // ---------------------------------------------------------------- commands
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Now {
+    way: &'static str,
+    reply: AutoReply,
+    error: String,
+}
+
 #[tauri::command]
-pub async fn autoreply_read(state: tauri::State<'_, crate::commands::AppState>, account_id: i64) -> R<AutoReply> {
+pub async fn autoreply_read(state: tauri::State<'_, crate::commands::AppState>, account_id: i64) -> R<Now> {
     let path = state.db_path.clone();
     crate::send::blocking(move || {
         let c = db::open(&path)?;
-        read(&c, &db::account(&c, account_id)?)
+        let acc = db::account(&c, account_id)?;
+        let way = way(&acc);
+        if !matches!(way, "outlook" | "sieve") {
+            return Ok(Now { way, reply: AutoReply::default(), error: String::new() });
+        }
+        Ok(match read(&c, &acc) {
+            Ok(reply) => Now { way, reply, error: String::new() },
+            Err(error) => Now { way, reply: AutoReply::default(), error },
+        })
     })
     .await
 }

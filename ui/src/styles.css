@@ -1185,3 +1185,62 @@ svg.up { transform: rotate(180deg); }
 .app.phone-ui .dialog .row2 { flex-direction: column; display: flex; align-items: stretch; gap: 0; }
 .app.phone-ui .dialog .row2 > * { min-width: 0; width: 100%; }
 .app.phone-ui .dialog input[type="datetime-local"], .app.phone-ui .dialog input[type="date"], .app.phone-ui .dialog input[type="time"] { min-height: 48px; border-radius: 12px; padding: 0 10px; font-size: 16px; }
+
+/* ---- 1.8: writing: small editor, snippets, personal emails, automatic reply */
+.rich-text { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.rich-text:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rich-text .format-bar { padding: 4px 8px; }
+.rich-area { min-height: 92px; max-height: 320px; overflow: auto; padding: 10px 14px; outline: none; line-height: 1.5; }
+.rich-text.tall .rich-area { min-height: 190px; }
+.rich-area img, .fill-preview img, .merge-text img { max-width: 100%; height: auto; }
+.field-hint.bad { color: var(--danger); padding: 6px 12px; }
+.signature-field .field-input { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; }
+.signature-field .link-btn { align-self: flex-start; }
+textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+.picture-bar { position: fixed; z-index: 1200; display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.picture-bar .btn.on { border-color: var(--accent); color: var(--accent); }
+.field-tag { display: inline-block; margin: 2px 4px 2px 0; padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--text); font-size: 12px; }
+.snippet-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.snippets input.wide { width: 100%; }
+.snippet-row { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 0; border-radius: 9px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.snippet-row:hover, .snippet-row:focus-visible { background: var(--hover); }
+.snippet-row .grow, .merge-row .grow { min-width: 0; display: flex; flex-direction: column; }
+.snippet-row small, .merge-row small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snippet-row kbd { flex: none; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; font: 12px "Cascadia Mono", Consolas, monospace; color: var(--muted); }
+.fill-preview { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--surface2); max-height: 220px; overflow: auto; }
+.dimmed { opacity: .5; }
+.dialog.merge { max-width: calc(100vw - 32px); }
+.merge-body { display: grid; grid-template-columns: 330px 1fr; gap: 20px; height: min(560px, calc(100vh - 240px)); }
+.merge-side, .merge-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+.merge-side .seg { align-self: stretch; } .merge-side .seg button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text); } .merge-side .seg button.on { background: var(--accent-soft); font-weight: 600; }
+.merge-search { display: flex; align-items: center; gap: 8px; } .merge-search input { flex: 1; min-width: 0; }
+.merge-lists { display: flex; flex-wrap: wrap; gap: 6px; }
+.merge-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border2); border-radius: 10px; padding: 4px; }
+.merge-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 9px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.merge-row:hover { background: var(--hover); } .merge-row.on { background: var(--accent-soft); }
+.merge-row b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .merge-row.all { color: var(--muted); }
+.merge-row .bad { color: var(--danger); flex: none; }
+.merge-side textarea { width: 100%; resize: vertical; }
+.merge-nav { display: flex; align-items: center; gap: 8px; }
+.merge-subject { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+.merge-text { flex: 1; min-height: 80px; overflow: auto; padding: 12px 16px; border: 1px solid var(--border2); border-radius: 10px; line-height: 1.55; overflow-wrap: anywhere; }
+.merge-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); text-align: center; } .merge-empty p { max-width: 300px; margin: 0; }
+.merge-main > p { margin: 0; }
+.merge-main .notice { border-radius: 8px; border: 0; }
+.merge-when { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.merge-sum { text-align: start; }
+.top-note.away > svg { color: var(--accent); }
+.subject-text, .rr-subject, .card-snippet, .hdr-subject { unicode-bidi: plaintext; text-align: left; }
+.hdr-subject { text-align: start; }
+@media (max-width: 760px) { .merge-body { grid-template-columns: 1fr; height: auto; } .merge-list { max-height: 34vh; } }
+.account-page .field + .field, .account-page .row2 + .field, .account-page .field + .check, .account-page .dimmed .field { margin-top: 10px; }
+
+/* an email that is still being downloaded */
+.arriving { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin-top: 28px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.arriving.small { margin: 10px 14px 16px; }
+.arriving-bar { height: 5px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.arriving-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s linear; }
+.arriving-bar.waiting i { width: 34%; animation: arriving 1.3s ease-in-out infinite; }
+@keyframes arriving { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.files-away { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; background: var(--surface2); }
+.files-away > svg { flex: none; color: var(--muted); }

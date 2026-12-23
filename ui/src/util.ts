@@ -1,3 +1,4 @@
+import { fillFields, withNames } from "./fields";
 import { starts } from "./recur";
 import { useEffect, useState } from "react";
 export const DAY = 86_400_000;
@@ -69,20 +70,11 @@ export function nameOf(s: string) {
  * Fills a template's fields. {{date}}, {{my name}} and {{my email}} are known when the
  * email is started; {{name}} and {{first name}} come from the first recipient at send time.
  */
-export function fillTemplate(text: string, f: { name?: string; myName?: string; myEmail?: string }) {
+export function fillTemplate(text: string, f: { name?: string; myName?: string; myEmail?: string }, html = false) {
   if (!text.includes("{{")) return text;
-  const first = (f.name || "").split(/\s+/)[0] || "";
-  const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
-  return text.replace(/\{\{\s*(first name|name|date|my name|my email)\s*\}\}/gi, (all, key: string) => {
-    switch (key.toLowerCase()) {
-      case "date": return today;
-      case "my name": return f.myName ?? all;
-      case "my email": return f.myEmail ?? all;
-      case "name": return f.name ?? all;
-      case "first name": return f.name !== undefined ? first : all;
-      default: return all;
-    }
-  });
+  const who = f.name === undefined ? {} : withNames({}, f.name);
+  const known: Record<string, string | undefined> = { ...who, date: new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }), "my name": f.myName, "my email": f.myEmail };
+  return fillFields(text, (k) => known[k], html);
 }
 
 export function splitAddrs(s: string): string[] {
@@ -305,4 +297,14 @@ export function parseVcards(text: string) {
       notes: get("NOTE").replace(/\\n/g, "\n"), nickname: get("NICKNAME"), website: get("URL"), favorite: false,
     };
   });
+}
+
+/** What the text looks like without formatting, for plain-text emails. */
+export function htmlToText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("br").forEach((b) => b.replaceWith("\n"));
+  doc.querySelectorAll("li").forEach((l) => l.prepend("- "));
+  // each paragraph is a line of its own
+  doc.querySelectorAll("p,div,li,h1,h2,h3,h4,tr,blockquote").forEach((b) => { if (b.nextSibling && !/\n$/.test(b.textContent || "")) b.append("\n"); });
+  return (doc.body.textContent || "").replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }

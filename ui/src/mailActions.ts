@@ -1,7 +1,7 @@
 import { api, Account, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
 import { tell, useApp } from "./store";
 import { buildDoc } from "./mailDoc";
-import { isAndroid, escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
+import { htmlToText, isAndroid, escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
 
 type App = ReturnType<typeof useApp>;
 
@@ -30,12 +30,34 @@ export function signatureHtml(id: Identity | undefined | null) {
   return `<div class="pw-signature">-- <br>${body}</div>`;
 }
 
+/** The signature of a plain-text email. */
+export function signatureText(id: Identity | undefined | null) {
+  const text = !id?.signature ? "" : id.signatureHtml ? htmlToText(id.signature) : id.signature;
+  return text ? `\n\n-- \n${text}` : "";
+}
+
+/** Pictures inside a stored email ("cid:...") as part of its text, so an answer, a forward or an
+ *  opened draft shows and sends them again instead of listing them as attachments. */
+export async function withPictures(m: FullMessage): Promise<FullMessage> {
+  const html = m.bodyHtml.toLowerCase();
+  const inside = m.attachments.filter((a) => a.contentId && a.mime.startsWith("image/") && a.size < 5_000_000 && html.includes(`cid:${a.contentId.toLowerCase()}`));
+  if (!inside.length) return m;
+  const got: Record<string, string> = {};
+  const done = new Set<number>();
+  for (const a of inside) {
+    const d = await api.attachment(a.id).catch(() => null);
+    if (d?.dataB64) { got[a.contentId!.toLowerCase()] = `data:${d.mime};base64,${d.dataB64}`; done.add(a.id); }
+  }
+  const bodyHtml = m.bodyHtml.replace(/cid:([^"'()\s>]+)/gi, (all, id: string) => { let k = id; try { k = decodeURIComponent(id); } catch { /* as it is */ } return got[k.toLowerCase()] || got[id.toLowerCase()] || all; });
+  return { ...m, bodyHtml, attachments: m.attachments.filter((a) => !done.has(a.id)) };
+}
+
 export function blankCompose(app: App, accountId?: number): Compose & { quoteHtml?: string } {
   const { accountId: acc, id } = defaultIdentity(app, accountId ?? app.accounts[0]?.id ?? 0);
   const html = id?.data.composeHtml ?? app.setting<boolean>("compose.html");
   return {
     accountId: acc, fromName: id?.data.name || "", fromAddr: id?.data.email || "", to: [], cc: [], bcc: [], replyTo: id?.data.replyTo || "",
-    subject: "", bodyHtml: `<p><br></p>${signatureHtml(id?.data)}`, bodyText: id?.data.signature ? `\n\n-- \n${id.data.signature}` : "",
+    subject: "", bodyHtml: `<p><br></p>${signatureHtml(id?.data)}`, bodyText: signatureText(id?.data),
     isHtml: html, attachments: [], inReplyTo: "", references: "", priority: 3, receipt: false,
   };
 }
@@ -183,28 +205,45 @@ export function useMailActions() {
     },
     async reply(id: number, mode: "reply" | "all" | "sender" = "reply", text?: string) {
       await withErr(async () => {
-        const c = buildReply(app, await open(id), mode);
+        const c = buildReply(app, await withPictures(await open(id)), mode);
         app.openCompose(text ? { ...c, bodyHtml: textToHtml(text) + c.bodyHtml, bodyText: text + c.bodyText } : c);
       });
     },
     async forward(id: number, how?: "inline" | "attachment", to?: string) {
       await withErr(async () => {
-        const c = await buildForward(app, await open(id), how || app.setting("compose.forwardAs"));
+        const as = how || app.setting<"inline" | "attachment">("compose.forwardAs");
+        const c = await buildForward(app, as === "inline" ? await withPictures(await open(id)) : await open(id), as);
         app.openCompose(to ? { ...c, to: splitAddrs(to) } : c);
       });
     },
     async newFromTemplate(id: number) {
       await withErr(async () => {
-        const c = composeFromStored(app, await open(id), false);
+        const c = composeFromStored(app, await withPictures(await open(id)), false);
         const me = { myName: c.fromName, myEmail: c.fromAddr };
-        app.openCompose({ ...c, subject: fillTemplate(c.subject, me), bodyHtml: fillTemplate(c.bodyHtml, me), bodyText: fillTemplate(c.bodyText, me) });
+        app.openCompose({ ...c, subject: fillTemplate(c.subject, me), bodyHtml: fillTemplate(c.bodyHtml, me, true), bodyText: fillTemplate(c.bodyText, me) });
       });
     },
     async editAsNew(id: number) {
-      await withErr(async () => app.openCompose(composeFromStored(app, await open(id), false)));
+      await withErr(async () => app.openCompose(composeFromStored(app, await withPictures(await open(id)), false)));
     },
     async openDraft(id: number) {
-      await withErr(async () => app.openCompose(composeFromStored(app, await open(id), true)));
+      await withErr(async () => app.openCompose(composeFromStored(app, await withPictures(await open(id)), true)));
+    },
+    /** An event or a task that starts from an email, and leads back to it. */
+    async plan(kind: "event" | "task", id: number) {
+      await withErr(async () => {
+        const m = await open(id);
+        const text = (m.bodyText || htmlToText(m.bodyHtml)).split(/\n(?:On .* wrote:|-{3,} ?(?:Original|Forwarded))/i)[0].trim().slice(0, 1500);
+        const from = `From ${m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr}, ${fmtDate(m.date, "full")}`;
+        const data: Record<string, any> = { title: normSubject(m.subject) || `Email from ${m.fromName || m.fromAddr}`, description: `${from}\n\n${text}`, mail: { mid: m.messageId, subject: m.subject } };
+        if (kind === "event") {
+          // the next full hour, tomorrow when the day is nearly over
+          const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+          if (d.getHours() < 7 || d.getHours() > 20) { d.setDate(d.getDate() + (d.getHours() > 20 ? 1 : 0)); d.setHours(9); }
+          Object.assign(data, { start: d.getTime(), end: d.getTime() + 3_600_000 });
+        }
+        app.openDialog(kind, { [kind]: { id: 0, kind, parentId: 0, data } });
+      });
     },
     openInTab(h: MsgHeader) {
       app.openTab({ kind: "message", title: h.subject || "(no subject)", params: { id: h.id } });

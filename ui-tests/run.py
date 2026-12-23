@@ -164,6 +164,9 @@ def main():
         page.keyboard.press("Enter")
         before = len(page.evaluate("() => window.__mock.calls"))
         page.locator(".compose-win .btn.primary", has_text="Send").first.click()
+        page.wait_for_selector(".dialog", timeout=3000)
+        check("one name" in page.locator(".dialog").inner_text(), "one first name for two recipients: Tamurt asks before it sends")
+        page.locator(".dialog .btn.primary", has_text="Send anyway").click()
         page.wait_for_timeout(400)
         check(page.locator(".toast", has_text="Sending...").count() == 1, "after Send, a Sending... toast offers Undo")
         check(page.locator(".compose-win").count() == 0, "the editor closes while the email waits")
@@ -829,6 +832,67 @@ def main():
         fr.locator("b", has_text="hover").click()
         check(vf.evaluate("window.hacked") is None and fr.locator("img").count() == 0, "scripts and web pictures in a saved email do nothing")
         shut()
+        # scanned pages keep their words in pictures of their own (JBIG2, fax, JPEG 2000); 1.6 showed only the paper
+        sc = browser.new_page(viewport={"width": 1000, "height": 700})
+        odd = [(n, (ROOT / "tests" / "files" / n).read_bytes()) for n in ("scan-jbig2.pdf", "scan-jbig2-symbols.pdf", "scan-fax.pdf", "scan-jpeg2000.pdf", "no-fonts-inside.pdf", "odd-names.xlsx", "backslash.xlsx")]
+        odd += [("export.xlsx", "Name;Order\nAya;17\n".encode()), ("page.xlsx", b"<html><table><tr><td>Aya</td><td>17</td></tr></table></html>"), ("locked.xlsx", b"\xd0\xcf\x11\xe0" + b"\0" * 1020 + "EncryptedPackage".encode("utf-16-le") + b"\0" * 600)]
+        sc.add_init_script(MOCK)
+        sc.add_init_script("window.__files = " + json.dumps([{"id": 900 + i, "filename": n, "mime": "application/octet-stream", "size": len(d), "b64": base64.b64encode(d).decode()} for i, (n, d) in enumerate(odd)]))
+        sc.goto(url.replace("n=20000", "n=50"))
+        sc.wait_for_selector(".card-row", timeout=10000)
+        sc.locator(".card-row").nth(1).click()
+        sc.wait_for_timeout(400)
+        sc.locator(".attach-foot .link-btn", has_text="Show all").click()
+        INK = """() => { const c = document.querySelector('canvas'); if (!c) return 0; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 110) n++; return n; }"""
+        for n, least in (("scan-jbig2.pdf", 3000), ("scan-jbig2-symbols.pdf", 3000), ("scan-fax.pdf", 3000), ("scan-jpeg2000.pdf", 3000), ("no-fonts-inside.pdf", 1600)):
+            sc.locator(".attach-item", has_text=n).first.click()
+            sc.wait_for_selector(".vw-pill", timeout=20000)
+            ink = 0
+            for _ in range(30):
+                ink = max([f.evaluate(INK) for f in sc.frames if f.parent_frame == sc.main_frame] or [0])
+                if ink >= least:
+                    break
+                sc.wait_for_timeout(200)
+            check(least <= ink < 200000, f"{n}: the words of the page are drawn ({ink} dark points)")
+            if n == "scan-jbig2.pdf":
+                shot(sc, "20b-viewer-scan")
+            sc.keyboard.press("Escape")
+            sc.wait_for_function("() => !document.querySelector('.vw')", timeout=3000)
+        for n, words in (("odd-names.xlsx", "text"), ("backslash.xlsx", "text"), ("export.xlsx", "Aya"), ("page.xlsx", "Aya")):
+            sc.locator(".attach-item", has_text=n).first.click()
+            sc.wait_for_selector(".vw-pill, .vw-msg", timeout=20000)
+            check(any(words in f.evaluate("(document.querySelector('.cells') || {}).textContent || ''") for f in sc.frames if f.parent_frame == sc.main_frame), f"{n}: an unusual workbook opens")
+            sc.keyboard.press("Escape")
+            sc.wait_for_function("() => !document.querySelector('.vw')", timeout=3000)
+        sc.locator(".attach-item", has_text="locked.xlsx").first.click()
+        sc.wait_for_selector(".vw-msg", timeout=10000)
+        check("password" in sc.locator(".vw-msg").inner_text(), "a workbook with a password says so")
+        sc.close()
+        # an email that is still coming from the server says so instead of an empty page
+        sl = browser.new_page(viewport={"width": 1200, "height": 800})
+        sl.add_init_script(MOCK)
+        sl.add_init_script("window.__away_files = Array.from({length: 23}, (_, i) => [1000 + i, 1, 200000])")
+        sl.goto(url.replace("n=20000", "n=50"))
+        sl.wait_for_selector(".card-row", timeout=10000)
+        sl.locator(".card-row").nth(1).click()
+        sl.wait_for_timeout(400)
+        before = sl.locator(".hdr-subject").inner_text()
+        row = sl.locator(".card-row").nth(5)
+        found = sl.evaluate("""async (s) => { for (let id = 1; id < 60; id++) { const l = await window.__TAURI_INTERNALS__.invoke('peek_message', { id }); if (l.subject === s) { window.__slow = { id, ms: 1800 }; return id; } } return 0; }""", row.locator(".subject-text").inner_text())
+        check(found > 0, "the slow email of this test is in the list")
+        row.click()
+        sl.wait_for_selector(".arriving", timeout=1500)
+        check(sl.locator(".hdr-subject").inner_text() != before and "21.4 MB" in sl.locator(".arriving").inner_text(), "a large email shows its subject and that it is being downloaded")
+        shot(sl, "20c-downloading")
+        sl.wait_for_selector(".arriving", state="detached", timeout=5000)
+        check(sl.locator(".action-bar").count() == 1, "then the email itself")
+        sl.locator(".folder-row, .fp-row, button", has_text="Files").first.click()
+        sl.wait_for_selector(".files-away", timeout=5000)
+        check("23 older emails have files" in sl.locator(".files-away").inner_text(), "Files says which files aren't here yet")
+        sl.locator(".files-away .btn").click()
+        sl.wait_for_selector(".files-away", state="detached", timeout=5000)
+        check(sl.evaluate("window.__got.length") == 23, "and downloads them all when asked")
+        sl.close()
         for name, what in (("setup.exe", "a program is offered to save, not run"), ("broken.pdf", "a damaged file says so")):
             vf.locator(".attach-item", has_text=name).first.click()
             vf.wait_for_selector(".vw-msg", timeout=10000)

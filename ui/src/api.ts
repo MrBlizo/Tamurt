@@ -69,6 +69,8 @@ export interface TbScan { profile: string; profiles: string[]; accounts: TbAccou
 export interface TbImported { accounts: number; contacts: number; events: number; messages: number; folders: number; notes: string[] }
 
 export interface PgpKey { id: number; own: boolean; fingerprint: string; userIds: string[]; email: string; created: number; source: string }
+export interface Snippet { name: string; short: string; html: string }
+export interface AutoReply { on: boolean; from: number | null; to: number | null; subject: string; text: string; days: number; contactsOnly: boolean }
 export interface Security { encrypted: boolean; signature: "" | "good" | "bad" | "unknown"; signer: string; error: string }
 
 export const api = {
@@ -87,6 +89,10 @@ export const api = {
   accounts: () => invoke<Account[]>("list_accounts"),
   messages: (folderIds: number[]) => invoke<MsgHeader[]>("list_messages", { folderIds }),
   message: (id: number) => invoke<FullMessage>("get_message", { id }),
+  /** what is here of an email already, while the rest is on its way */
+  peek: (id: number) => invoke<FullMessage>("peek_message", { id }),
+  filesNotHere: () => invoke<[id: number, accountId: number, size: number][]>("files_not_here"),
+  downloadEmails: (ids: number[]) => invoke("download_emails", { ids }),
   attachment: (id: number) => invoke<{ filename: string; mime: string; dataB64: string }>("get_attachment", { id }),
   readInvite: (id: number, mine: string[]) => invoke<Invite | null>("read_invite", { id, mine }),
   inviteAnswer: (id: number, me: string, name: string, status: string) => invoke<{ to: string; subject: string; text: string; calendar: string }>("invite_answer", { id, me, name, status }),
@@ -170,6 +176,12 @@ export const api = {
   findMessage: (messageId: string) => invoke<[number, number] | null>("find_message", { messageId }),
   calendarSyncNow: () => invoke<string[]>("calendar_sync_now"),
   saveDraft: (m: Compose) => invoke<number>("save_draft", { m }),
+  sendPersonal: (m: Compose, people: { to: string; subject: string; bodyHtml: string; bodyText: string }[], gap: number, start: number | null) => invoke<[string, number]>("send_personal", { m, people, gap, start }),
+  cancelPersonal: (group: string) => invoke<number>("cancel_personal", { group }),
+  tableFile: (dataB64: string) => invoke<{ name: string; rows: any[][] }[]>("table_file", { dataB64 }),
+  autoreplyRead: (accountId: number) => invoke<{ way: "outlook" | "sieve" | "gmail" | ""; reply: AutoReply; error: string }>("autoreply_read", { accountId }),
+  autoreplyWrite: (accountId: number, reply: AutoReply) => invoke("autoreply_write", { accountId, reply }),
+  autoreplyRunning: () => invoke<number[]>("autoreply_running"),
   saveTemplate: (m: Compose) => invoke<number>("save_template", { m }),
   send: (m: Compose, later: boolean) => invoke<SendResult>("send_message", { m, later }),
   wakeMail: () => invoke("wake_mail"),

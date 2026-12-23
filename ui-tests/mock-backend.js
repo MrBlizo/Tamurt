@@ -92,7 +92,12 @@
     hello_available: () => !!new URLSearchParams(location.search).get("hello"),
     hello_verify: () => { window.__helloCalls = (window.__helloCalls || 0) + 1; return !!window.__helloOk; },
     set_app_pin: () => null,
+    peek_message: ({ id }) => ({ ...msgs.find((x) => x.id === id), size: 22400000, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", bodyHtml: "", attachments: [] }),
+    files_not_here: () => window.__away_files || [],
+    download_emails: ({ ids }) => { (window.__got = window.__got || []).push(...ids); return new Promise((r) => setTimeout(r, 60)); },
     get_message: ({ id }) => {
+      // window.__slow = { id, ms }: an email that takes a while to come from the server
+if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() + w.ms; if (Date.now() < w.until) return new Promise((r) => setTimeout(() => r(window.__TAURI_INTERNALS__.invoke("get_message", { id })), w.until - Date.now() + 5)); }
       const m = msgs.find((x) => x.id === id); m.downloaded = true;
       if (window.__html) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "x", bodyHtml: window.__html, attachments: [] };
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
@@ -165,6 +170,11 @@
     import_calendar: (a) => { window.__import = a; return 3; },
     export_calendar: () => "C:\\Users\\me\\Downloads\\Home.ics",
     find_message: ({ messageId }) => { const m = msgs.find((x) => x.messageId === messageId); return m ? [m.folderId, m.id] : null; },
+    send_personal: ({ m, people, gap, start }) => { window.__personal = { m, people, gap, start }; return ["g1", start || now + 10000]; },
+    cancel_personal: () => (window.__cancelled = window.__personal?.people.length || 0),
+    autoreply_read: ({ accountId }) => window.__away?.[accountId] || { way: "sieve", reply: { on: false, from: null, to: null, subject: "", text: "", days: 7, contactsOnly: false }, error: "" },
+    autoreply_write: ({ accountId, reply }) => { (window.__away = window.__away || {})[accountId] = { way: "sieve", reply, error: "" }; },
+    autoreply_running: () => Object.entries(window.__away || {}).filter(([, v]) => v.reply.on).map(([k]) => Number(k)),
     pause_account: ({ id, paused }) => { settings["account.prefs"] = { ...(settings["account.prefs"] || {}), [id]: { ...(settings["account.prefs"]?.[id] || {}), paused } }; return settings["account.prefs"]; },
     // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
     take_shared: () => {

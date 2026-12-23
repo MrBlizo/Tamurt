@@ -83,7 +83,7 @@ body{font:16px/1.6 "Segoe UI",Roboto,system-ui,sans-serif;color:${fg};margin:0;p
 body>p:first-child{margin-top:0}
 blockquote{border-left:3px solid ${opts.accent || "#0e9f9a"};margin:8px 0;padding:2px 0 2px 12px;color:${dark ? "#aab2c0" : "#4b5566"}}
 .pw-quote-header{color:${dark ? "#aab2c0" : "#4b5566"};margin-top:12px}
-.pw-plain{white-space:pre-wrap;${opts.mono ? 'font-family:"Cascadia Mono",Consolas,monospace;font-size:13.5px' : ""}}
+.pw-plain{white-space:pre-wrap;unicode-bidi:plaintext;text-align:start;${opts.mono ? 'font-family:"Cascadia Mono",Consolas,monospace;font-size:13.5px' : ""}}
 .pwq{color:${dark ? "#7fc4c0" : "#0e7c86"}}
 img{max-width:100%;height:auto}
 img[data-pw-blocked]{background:${dark ? "#262b34" : "#f1f3f6"};border-radius:3px}

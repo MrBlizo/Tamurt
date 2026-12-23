@@ -2,7 +2,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, SlidersHorizontal, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote } from "lucide-react";
 import { api, errText, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -25,6 +25,7 @@ import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches }
 import { FolderPropsDialog, MessageTab, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
+import { AwayNote, SnippetsDialog } from "./components/Writing";
 import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
@@ -125,6 +126,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "restore": return <RestoreDialog onClose={close} />;
     case "moveOut": return <MoveOutDialog onClose={close} />;
     case "moveIn": return <MoveInDialog onClose={close} />;
+    case "snippets": return <SnippetsDialog onClose={close} />;
     case "arrangeBar": return <ArrangeBarDialog onClose={close} />;
     case "quickSteps": return <QuickStepsDialog onClose={close} />;
     case "pickTime": return <PickTimeDialog {...p} onClose={close} />;
@@ -562,6 +564,7 @@ export default function App() {
       c("tb", "Actions", "Import from Thunderbird", () => app.openDialog("thunderbirdImport"), ic(<Upload size={14} />)),
       c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
       c("backup", "Actions", "Make a backup", () => app.openDialog("backup"), ic(<DatabaseBackup size={14} />)),
+      c("snippets", "Actions", "Snippets", () => app.openDialog("snippets"), ic(<TextQuote size={14} />)),
       c("quick", "Actions", "Quick steps", () => app.openDialog("quickSteps"), ic(<Zap size={14} />)),
       c("keys", "Help", "Keyboard shortcuts", () => openSettings("shortcuts"), ic(<Info size={14} />), "F1"),
     ];
@@ -604,6 +607,7 @@ export default function App() {
     return (
       <MotionConfig reducedMotion={calm() ? "always" : "never"}>
       <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}${app.setting("phone.hideBar") !== false ? " hide-bar" : ""}`} style={{ fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") }}>
+        <AwayNote />
         <div className="m3-content" ref={phoneContent}>
           {app.tabs.map((t) => (
             <div key={t.id} data-tab={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
@@ -710,6 +714,7 @@ export default function App() {
           </AnimatePresence>
         </div>
       )}
+      <AwayNote />
       {!app.setting("view.statusBar") && (offline || trouble) && (
         <div className={"top-note" + (offline ? "" : " bad")} role="status">{offline ? <WifiOff size={14} /> : <AlertCircle size={14} />}<span>{offline ? "You are working offline. Emails you send wait in the Outbox." : app.status}</span>
           <button className="link-btn" onClick={() => (offline ? app.setSetting("app.offline", false) : app.getNewMail(null))}>{offline ? "Go online" : "Try again"}</button>

@@ -2,19 +2,30 @@ import { hint, hit, keysOf } from "../shortcuts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Lock, LockOpen, PenLine } from "lucide-react";
 import {
-  MoreHorizontal, Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
-  AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette,
+  MoreHorizontal, Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
+  AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette, PilcrowLeft, PilcrowRight, TextQuote,
 } from "lucide-react";
 import { cleanHtml, restoreRemote } from "../cleanHtml";
-import { api, Compose as ComposeData, ComposeAttachment, errText, Rec } from "../api";
+import { api, Compose as ComposeData, ComposeAttachment, errText, Rec, Snippet } from "../api";
 import { timeChoices, whenText } from "./Productivity";
 import { PhoneTopBar } from "./Phone";
 import { usePhone } from "../util";
 import { listen } from "@tauri-apps/api/event";
 import { ComposeWin, tell, useApp } from "../store";
-import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate } from "../util";
+import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate, htmlToText } from "../util";
 import { menuAt } from "./Menu";
-import { signatureHtml } from "../mailActions";
+import { signatureHtml, signatureText } from "../mailActions";
+import { fieldsIn, fillFields } from "../fields";
+import { turnSelection, turnWhileWriting } from "../direction";
+import { exec, OnTop, PictureBar } from "./RichText";
+import { FillDialog, MergeDialog, SnippetsDialog, useSnippets, writingMenu } from "./Writing";
+
+/** What the person wrote, without the email they answer. */
+function htmlOwn(html: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("blockquote[type=cite],.pw-quote-header,.pw-fwd-header,.pw-fwd").forEach((e) => e.remove());
+  return doc.body.innerHTML;
+}
 
 interface Suggest { label: string; value: string; isList?: boolean; members?: string[] }
 
@@ -138,8 +149,6 @@ function ContactsSidebar({ onAdd }: { onAdd: (field: "to" | "cc" | "bcc", v: str
   );
 }
 
-const exec = (cmd: string, val?: string) => document.execCommand(cmd, false, val);
-
 export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }) {
   const app = useApp();
   const init = win.init as ComposeData;
@@ -158,6 +167,11 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   const [reminderOff, setReminderOff] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const editor = useRef<HTMLDivElement>(null);
+  const plainBox = useRef<HTMLTextAreaElement>(null);
+  const snippets = useSnippets();
+  const [asking, setAsking] = useState<Snippet | null>(null);
+  const [merge, setMerge] = useState<ComposeData | null>(null);
+  const [managing, setManaging] = useState(false);
   const suggestions = useAddressSuggestions();
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -187,6 +201,10 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       const html = cleanHtml(signatureHtml(x.r.data), { remote: true });
       if (sig) { if (html) sig.outerHTML = html; else sig.remove(); }
       else if (html) editor.current.insertAdjacentHTML("beforeend", html);
+    } else if (!data.isHtml) {
+      const old = currentIdentity && signatureText(currentIdentity.r.data), now = signatureText(x.r.data);
+      if (old && data.bodyText.includes(old)) update({ bodyText: data.bodyText.replace(old, () => now) });
+      else if (!old && now) update({ bodyText: data.bodyText + now });
     }
     update({ accountId: x.r.parentId, fromName: x.r.data.name, fromAddr: x.r.data.email, replyTo: x.r.data.replyTo || data.replyTo });
   };
@@ -237,6 +255,76 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
 
   const checkReminder = () => { if (!reminderOff) setReminder(keywordsFound()); };
 
+  // ---- snippets: from the menu, or a shortcut and Tab
+  const place = useRef<Range | null>(null);
+  const keepPlace = () => { const s = window.getSelection(); if (s?.rangeCount && editor.current?.contains(s.anchorNode)) place.current = s.getRangeAt(0).cloneRange(); };
+  const insertHtml = (html: string) => {
+    const clean = cleanHtml(html, { remote: true });
+    if (!data.isHtml) {
+      const t = plainBox.current, d = dataRef.current, text = htmlToText(clean);
+      const a = t?.selectionStart ?? d.bodyText.length, b = t?.selectionEnd ?? a;
+      update({ bodyText: d.bodyText.slice(0, a) + text + d.bodyText.slice(b) });
+      requestAnimationFrame(() => { t?.focus(); t?.setSelectionRange(a + text.length, a + text.length); });
+      return;
+    }
+    const el = editor.current;
+    if (!el) return;
+    el.focus();
+    const s = window.getSelection()!;
+    if (place.current && el.contains(place.current.startContainer)) { s.removeAllRanges(); s.addRange(place.current); }
+    else if (!s.rangeCount || !el.contains(s.anchorNode)) { const r = document.createRange(); r.setStart(el.firstElementChild && !el.firstElementChild.matches("blockquote,.pw-signature") ? el.firstElementChild : el, 0); r.collapse(true); s.removeAllRanges(); s.addRange(r); }
+    // one line goes into the sentence; more keep their paragraphs
+    const box = document.createElement("div");
+    box.innerHTML = clean;
+    const only = box.children.length === 1 && box.childNodes.length === 1 && /^(DIV|P)$/.test(box.firstElementChild!.tagName) && !box.firstElementChild!.querySelector("div,p,ul,ol,table") ? box.firstElementChild! : null;
+    exec("insertHTML", only ? only.innerHTML : clean);
+    place.current = null;
+    setDirty(true);
+  };
+  const known = (k: string): string | undefined => {
+    const d = dataRef.current, to = d.to[0] || "", name = to && nameOf(to) !== addrOf(to) ? nameOf(to) : undefined;
+    const v = fillTemplate(`{{${k}}}`, { name, myName: d.fromName, myEmail: d.fromAddr });
+    return v.startsWith("{{") ? undefined : v;
+  };
+  const putSnippet = (s: Snippet) => {
+    if (fieldsIn(s.html).some((f) => known(f.key) === undefined && !["name", "first name"].includes(f.key))) setAsking(s);
+    else insertHtml(fillFields(s.html, known, true));
+  };
+  const expand = (): boolean => {
+    const word = (before: string) => { const w = before.match(/(\S+)$/)?.[1].toLowerCase(); return w ? snippets.find((s) => s.data.short && s.data.short.toLowerCase() === w) : undefined; };
+    if (!data.isHtml) {
+      const t = plainBox.current;
+      if (!t || t.selectionStart !== t.selectionEnd) return false;
+      const s = word(t.value.slice(0, t.selectionStart));
+      if (!s) return false;
+      t.setSelectionRange(t.selectionStart - s.data.short.length, t.selectionStart);
+      putSnippet(s.data);
+      return true;
+    }
+    const s = window.getSelection();
+    if (!s?.isCollapsed || !s.anchorNode || s.anchorNode.nodeType !== 3 || !editor.current?.contains(s.anchorNode)) return false;
+    const hitOne = word((s.anchorNode.textContent || "").slice(0, s.anchorOffset));
+    if (!hitOne) return false;
+    const r = document.createRange();
+    r.setStart(s.anchorNode, s.anchorOffset - hitOne.data.short.length); r.setEnd(s.anchorNode, s.anchorOffset);
+    s.removeAllRanges(); s.addRange(r);
+    place.current = r.cloneRange();
+    putSnippet(hitOne.data);
+    return true;
+  };
+  const snippetItems = () => writingMenu(snippets, (s) => putSnippet(s), (f) => insertHtml(`{{${f}}}`), () => setManaging(true));
+
+  /** One email to each person, instead of one email to all of them. */
+  const startMerge = () => setMerge(collect());
+  const mergeSent = (group: string, count: number, first: number) => {
+    const c = merge!;
+    const text = first - Date.now() > 60_000 ? `${count} emails start ${whenText(first)}. Until then they wait in the Outbox.` : `Sending ${count} emails, one after the other...`;
+    setMerge(null);
+    const personal = { group, count, init: { ...c, draftId: null } };
+    if (app.own) tell("toast", { text, personal }); else app.personalSent(text, personal);
+    app.invalidate(); app.refresh(); app.closeCompose(win.id);
+  };
+
   const send = async (later: boolean, sendAt?: number) => {
     const c = collect();
     c.sendAt = sendAt ?? null;
@@ -253,10 +341,15 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     // template fields that depend on who the email goes to
     const firstTo = c.to[0] || "";
     const who = firstTo ? (nameOf(firstTo) === addrOf(firstTo) ? "" : nameOf(firstTo)) : "";
-    const fill = (x: string) => fillTemplate(x, { name: who, myName: c.fromName, myEmail: c.fromAddr });
+    const fill = (x: string, html = false) => fillTemplate(x, { name: who, myName: c.fromName, myEmail: c.fromAddr }, html);
+    const own = data.isHtml ? htmlOwn(c.bodyHtml) : c.bodyText.split("\n").filter((l) => !l.startsWith(">")).join("\n");
+    const names = fieldsIn(c.subject, own).filter((f) => f.key === "name" || f.key === "first name");
+    if (names.length && c.to.length + c.cc.length + c.bcc.length > 1 && !(await ask("Send to everyone with one name?", `This email uses {{${names[0].name}}}, and it goes to several people at once. Everyone would see the name of ${who || firstTo}. For a personal email to each, choose "One email to each person" in the Send menu.`, "Send anyway"))) return;
     c.subject = fill(c.subject);
-    c.bodyHtml = fill(c.bodyHtml);
+    c.bodyHtml = fill(c.bodyHtml, true);
     c.bodyText = fill(c.bodyText);
+    const left = fieldsIn(c.subject, fill(own, data.isHtml));
+    if (left.length && !(await ask("A field is still empty", `Nothing was put in for ${left.map((f) => `{{${f.name}}}`).join(", ")}. Send it like this?`, "Send anyway"))) return;
     setBusy(true);
     try {
       const r = await api.send(c, later);
@@ -326,6 +419,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && (e.target === editor.current || e.target === plainBox.current) && expand()) { e.preventDefault(); e.stopPropagation(); return; }
     const does: Record<string, () => void> = {
       send: () => send(false), sendLater: () => send(true), saveDraft: () => saveDraft(), attach: () => attach(), closeDraft: () => tryClose(), sidebar: () => setSidebar((s) => !s),
       ...(data.isHtml ? { link: () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); } } : {}),
@@ -372,11 +466,13 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           actions={<>
             <button className="m3-icon" title="Attach files" onClick={attach}><Paperclip size={21} /></button>
             <button className="m3-icon m3-send" title="Send" disabled={busy} onClick={() => send(false)}><Send size={21} /></button>
-            <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
+            <button className="m3-icon" title="More" onPointerDown={keepPlace} onClick={(e) => menuAt(e.currentTarget, [
               { label: "Send later (to Outbox)", onClick: () => send(true) },
               ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, onClick: () => send(false, t.at) })),
               { label: "Schedule: pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Send at", okLabel: "Schedule", onPick: (t: number) => send(false, t) }) },
               { separator: true },
+              { label: "Snippets and fields", submenu: snippetItems },
+              { label: "One email to each person...", onClick: startMerge },
               { label: "Save draft", onClick: () => saveDraft() },
               { label: data.followUpDays ? "No reply reminder" : "Remind me if nobody replies in 3 days", onClick: () => update({ followUpDays: data.followUpDays ? 0 : 3 }) },
               ...(pgp.ownKey ? [{ label: data.pgpEncrypt ? "Don't encrypt" : "Encrypt", onClick: () => update({ pgpEncrypt: !data.pgpEncrypt }) }] : []),
@@ -402,6 +498,8 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
             { separator: true },
             ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, shortcut: new Date(t.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => send(false, t.at) })),
             { label: "Schedule: pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Send at", okLabel: "Schedule", onPick: (t: number) => send(false, t) }) },
+            { separator: true },
+            { label: "One email to each person...", onClick: startMerge },
           ])}><ChevronDown size={13} /></button>
         </div>
         <button className={"tb-btn" + (data.followUpDays ? " on" : "")} title="Remind me if nobody answers" onClick={(e) => menuAt(e.currentTarget, [
@@ -409,7 +507,6 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           { separator: true },
           ...[1, 2, 3, 7].map((d) => ({ label: `If no reply in ${d} day${d > 1 ? "s" : ""}`, checked: data.followUpDays === d, onClick: () => update({ followUpDays: d }) })),
         ])}><AlarmClock size={16} /> {data.followUpDays ? `Remind: ${data.followUpDays}d` : "Remind"}</button>
-        <button className={"tb-btn" + (spell ? " on" : "")} onClick={() => setSpell(!spell)} title="Check spelling as you type"><SpellCheck size={16} /> Spelling</button>
         {pgp.ownKey && (
           <>
             <button className={"tb-btn" + (data.pgpEncrypt ? " on" : "")} onClick={() => update({ pgpEncrypt: !data.pgpEncrypt })}
@@ -429,6 +526,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
             { label: "Save as Template", onClick: async () => { await api.saveTemplate(collect()); app.toast("Template saved", "ok"); app.invalidate(); } },
           ])}><ChevronDown size={13} /></button>
         </div>
+        <button className="tb-btn" onMouseDown={(e) => { e.preventDefault(); keepPlace(); }} onClick={(e) => menuAt(e.currentTarget, snippetItems())} title="Insert text you write often"><TextQuote size={16} /> Snippets</button>
         <button className={"tb-btn" + (sidebar ? " on" : "")} onClick={() => setSidebar(!sidebar)} title="Contacts sidebar (F9)"><BookUser size={16} /> Contacts</button>
         <div className="tb-spacer" />
         <button className="tb-btn" onClick={(e) => menuAt(e.currentTarget, [
@@ -439,6 +537,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           { header: true, label: "Priority" },
           ...[[1, "Highest"], [2, "High"], [3, "Normal"], [4, "Low"], [5, "Lowest"]].map(([p, l]) => ({ label: String(l), checked: data.priority === p, radio: true, onClick: () => update({ priority: Number(p) }) })),
           { separator: true },
+          { label: "Check spelling as I type", checked: spell, onClick: () => setSpell(!spell) },
           { label: "Return Receipt", checked: data.receipt, onClick: () => update({ receipt: !data.receipt }) },
         ])}><Settings2 size={16} /> Options <ChevronDown size={12} /></button>
       </div>
@@ -470,7 +569,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           )}
           <div className="addr-field">
             <span className="addr-label">Subject</span>
-            <input className="subject-input" value={data.subject} onChange={(e) => update({ subject: e.target.value })} autoFocus={data.to.length > 0 && !data.subject} onBlur={checkReminder} />
+            <input className="subject-input" dir="auto" value={data.subject} onChange={(e) => update({ subject: e.target.value })} autoFocus={data.to.length > 0 && !data.subject} onBlur={checkReminder} />
             {data.priority < 3 && <span className="prio-chip">High priority</span>}
           </div>
           {data.isHtml && (
@@ -507,6 +606,8 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
               {tbtn(<AlignLeft size={15} />, "Align left", () => exec("justifyLeft"))}
               {tbtn(<AlignCenter size={15} />, "Center", () => exec("justifyCenter"))}
               {tbtn(<AlignRight size={15} />, "Align right", () => exec("justifyRight"))}
+              {tbtn(<PilcrowRight size={15} />, "Left to right", () => editor.current && turnSelection(editor.current, "ltr"))}
+              {tbtn(<PilcrowLeft size={15} />, "Right to left", () => editor.current && turnSelection(editor.current, "rtl"))}
               <span className="fmt-sep" />
               {tbtn(<Link size={15} />, "Insert link" + hint("link"), () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); })}
               {tbtn(<ImageIcon size={15} />, "Insert image", insertImage)}
@@ -516,9 +617,9 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           )}
           {data.isHtml ? (
             <div ref={editor} className={"compose-editor" + (dragOver ? " drag" : "")} contentEditable suppressContentEditableWarning spellCheck={spell}
-              onInput={() => setDirty(true)} onBlur={checkReminder} />
+              onFocus={() => exec("defaultParagraphSeparator", "p")} onInput={() => { if (editor.current) turnWhileWriting(editor.current); setDirty(true); }} onBlur={() => { keepPlace(); checkReminder(); }} />
           ) : (
-            <textarea className={"compose-editor plain" + (dragOver ? " drag" : "")} spellCheck={spell} value={data.bodyText} onChange={(e) => update({ bodyText: e.target.value })} onBlur={checkReminder} />
+            <textarea ref={plainBox} dir="auto" className={"compose-editor plain" + (dragOver ? " drag" : "")} spellCheck={spell} value={data.bodyText} onChange={(e) => update({ bodyText: e.target.value })} onBlur={checkReminder} />
           )}
           {reminder && (
             <div className="notice reminder">
@@ -544,6 +645,10 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           )}
         </div>
       </div>
+      <PictureBar editor={editor} onChange={() => setDirty(true)} />
+      {managing && <OnTop><SnippetsDialog onClose={() => setManaging(false)} /></OnTop>}
+      {asking && <OnTop><FillDialog snippet={asking} known={known} onInsert={insertHtml} onClose={() => setAsking(null)} /></OnTop>}
+      {merge && <OnTop><MergeDialog compose={merge} onClose={() => setMerge(null)} onSent={mergeSent} /></OnTop>}
       {confirmClose && (
         <div className="compose-confirm">
           <div className="dialog small">

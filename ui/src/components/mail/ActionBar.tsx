@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import {
-  Archive, AlarmClock, ArrowDown, ArrowUp, BellOff, Check, ChevronDown, FileDown, Flame, Forward, FolderInput, GripVertical, Mail, MoreHorizontal, Pencil, Pin, Printer,
+  Archive, AlarmClock, ArrowDown, CalendarPlus, ListTodo, ArrowUp, BellOff, Check, ChevronDown, FileDown, Flame, Forward, FolderInput, GripVertical, Mail, MoreHorizontal, Pencil, Pin, Printer,
   Reply, ReplyAll, Star, StickyNote, Tag as TagIcon, Trash2, X, Zap, type LucideIcon } from "lucide-react";
 import { Reorder, useDragControls } from "motion/react";
 import { MsgHeader } from "../../api";
@@ -35,6 +35,7 @@ const ACTIONS: { key: string; label: string; icon: LucideIcon; one?: boolean; ke
   { key: "archive", label: "Archive", icon: Archive }, { key: "delete", label: "Delete", icon: Trash2 }, { key: "snooze", label: "Snooze", icon: AlarmClock }, { key: "tag", label: "Tag", icon: TagIcon },
   { key: "junk", label: "Junk", icon: Flame }, { key: "move", label: "Move to", icon: FolderInput }, { key: "read", label: "Mark read or unread", icon: Mail }, { key: "star", label: "Star", icon: Star },
   { key: "pin", label: "Pin to top", icon: Pin }, { key: "mute", label: "Mute conversation", icon: BellOff }, { key: "note", label: "Note", icon: StickyNote, one: true },
+  { key: "event", label: "New event from this email", icon: CalendarPlus, one: true }, { key: "task", label: "New task from this email", icon: ListTodo, one: true },
   { key: "quick", label: "Quick steps", icon: Zap }, { key: "print", label: "Print", icon: Printer, one: true }, { key: "pdf", label: "Save as PDF", icon: FileDown, one: true },
 ];
 const ANSWERS = ["reply", "replyAll", "forward"];
@@ -59,7 +60,7 @@ function useBarActions(targets: MsgHeader[], single: MsgHeader | null) {
   const run: Record<string, () => void> = {
     reply: () => single && actions.reply(single.id), replyAll: () => single && actions.reply(single.id, "all"), forward: () => single && actions.forward(single.id),
     archive: () => actions.archive(targets), delete: () => actions.del(targets), junk: () => actions.junk(targets, !first?.junk), read: () => actions.read(targets), star: () => actions.star(targets),
-    pin: () => actions.pin(targets), mute: () => actions.mute(targets), note: () => single && editNote(single.id), print: () => single && actions.print(single), pdf: () => single && actions.savePdf(single),
+    pin: () => actions.pin(targets), mute: () => actions.mute(targets), note: () => single && editNote(single.id), event: () => { if (single) actions.plan("event", single.id); }, task: () => { if (single) actions.plan("task", single.id); }, print: () => single && actions.print(single), pdf: () => single && actions.savePdf(single),
   };
   const name = (k: string, label: string) => k === "junk" && first?.junk ? "Not junk" : k === "star" && first?.starred ? "Remove star" : k === "pin" && first?.pinned ? "Unpin" : k === "mute" && first?.muted ? "Unmute conversation"
     : k === "read" ? (targets.length && targets.every((h) => h.read) ? "Mark as unread" : "Mark as read") : label;
@@ -77,7 +78,7 @@ export function ActionBar({ targets, single, role = "", more, onClose }: { targe
   const bar = own ? picked.filter((a) => !ANSWERS.includes(a.key)) : picked;
   const rest = ACTIONS.filter((a) => !bar.includes(a) && !(own && ANSWERS.includes(a.key)) && (!a.one || single) && a.key !== "print" && a.key !== "pdf");
   const moreItems = (): MenuItem[] => [
-    ...rest.map((a) => ({ label: name(a.key, a.label), icon: <a.icon size={14} />, shortcut: keysOf(a.key)[0], ...(menus[a.key] ? { submenu: menus[a.key] } : { onClick: run[a.key] }) })),
+    ...rest.map((a) => ({ label: name(a.key, a.label), icon: <a.icon size={14} />, shortcut: a.key === "event" || a.key === "task" ? undefined : keysOf(a.key)[0], ...(menus[a.key] ? { submenu: menus[a.key] } : { onClick: run[a.key] }) })),
     ...(rest.length ? [{ separator: true }] : []),
     ...(more ? [...more(), { separator: true }] : []),
     { label: "Arrange this bar...", onClick: () => app.openDialog("arrangeBar") },
@@ -93,7 +94,7 @@ export function ActionBar({ targets, single, role = "", more, onClose }: { targe
             <React.Fragment key={a.key}>
               {(gap || (own && i === 0)) && <span className="act-sep" />}
               <button data-act={a.key} className={"act" + (wordy ? " words" : "") + (a.key === "reply" ? " main" : "") + (a.key === "junk" && targets[0]?.junk ? " on" : "")} aria-label={label}
-                title={label + hint(a.key)} disabled={!targets.length || (a.one && !single)} onClick={(e) => (menus[a.key] ? menuAt(e.currentTarget, menus[a.key]()) : run[a.key]())}>
+                title={label + (a.key === "event" || a.key === "task" ? "" : hint(a.key))} disabled={!targets.length || (a.one && !single)} onClick={(e) => (menus[a.key] ? menuAt(e.currentTarget, menus[a.key]()) : run[a.key]())}>
                 <a.icon size={17} />{wordy && <span>{label}</span>}{wordy && menus[a.key] && <ChevronDown size={12} />}
               </button>
             </React.Fragment>

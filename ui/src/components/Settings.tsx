@@ -313,6 +313,9 @@ export function SettingsTab({ params }: { params?: any }) {
         <Row label="Font"><select value={s("compose.font")} onChange={(e) => set("compose.font", e.target.value)}>{["Segoe UI", "Arial", "Georgia", "Verdana", "Times New Roman", "Consolas"].map((f) => <option key={f}>{f}</option>)}</select></Row>
         <Row label="Text colour"><input type="color" value={s("compose.color")} onChange={(e) => set("compose.color", e.target.value)} /></Row>
         <Row label="Save a draft every" hint="0 turns this off."><input type="number" min={0} className="tiny-input" value={s("compose.autosaveMinutes")} onChange={(e) => set("compose.autosaveMinutes", Number(e.target.value))} /><span className="muted">minutes</span></Row>
+        <h3>Snippets</h3>
+        <p className="muted small">Text you write often, with fields to fill in. Insert it from the Snippets button while writing, or type its shortcut and press Tab.</p>
+        <button className="btn" onClick={() => app.openDialog("snippets")}>Edit snippets...</button>
         <h3>Sending</h3>
         <Row label="Undo send" hint="After you press Send, the email waits this long, so you can take it back."><select value={s("compose.undoSeconds")} onChange={(e) => set("compose.undoSeconds", Number(e.target.value))}>{[[0, "Off (send right away)"], [5, "5 seconds"], [10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>
         <Toggle checked={s("compose.attachReminder")} onChange={(v) => set("compose.attachReminder", v)} label="Remind me about missing attachments" />

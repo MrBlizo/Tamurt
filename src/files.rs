@@ -91,6 +91,13 @@ pub fn read_sheet(state: State<AppState>, id: i64) -> R<Vec<SheetData>> {
     sheets(&bytes(&state, id)?)
 }
 
+/// A list of people picked from this computer (Excel, OpenDocument), for personal emails.
+#[tauri::command(async)]
+pub fn table_file(data_b64: String) -> R<Vec<SheetData>> {
+    use base64::Engine;
+    sheets(&base64::engine::general_purpose::STANDARD.decode(data_b64).map_err(|e| e.to_string())?)
+}
+
 #[tauri::command(async)]
 pub fn read_email_file(state: State<AppState>, id: i64) -> R<EmailFile> {
     email(&bytes(&state, id)?)

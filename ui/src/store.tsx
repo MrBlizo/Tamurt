@@ -129,6 +129,8 @@ interface Ctx {
   closeDialog: () => void;
   composes: ComposeWin[];
   openCompose: (init: ComposeWin["init"], dirty?: boolean) => void;
+  /** says that many personal emails are on their way, with an Undo for those that haven't gone */
+  personalSent: (text: string, p: { group: string; count: number; init: Compose }) => void;
   closeCompose: (id: number) => void;
   setComposeMin: (id: number, min: boolean) => void;
   getNewMail: (accountId?: number | null) => Promise<void>;
@@ -331,6 +333,15 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     u.run().then(() => { invalidate(); toast(`Undone: ${u.label}`); }).catch((e) => toast(errText(e), "error"));
   }, [invalidate, toast]);
 
+  const personalSent = useCallback((text: string, p: { group: string; count: number; init: Compose }) => {
+    toast(text, "ok", { label: "Undo", run: async () => {
+      const n = await api.cancelPersonal(p.group).catch(() => 0);
+      toast(n === p.count ? "Nothing was sent. The email is back in the editor." : n ? `${n} of ${p.count} were stopped. The others had already gone.` : "They had already gone.");
+      if (n === p.count) openCompose(p.init, true);
+      invalidate();
+    } }, 12_000);
+  }, [toast, openCompose, invalidate]);
+
   const focusMessage = useCallback((folderId: number, msgId: number) => {
     if (own) return;
     setActive("mail");
@@ -367,8 +378,9 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
       ...(own ? [] : [
         listen<{ value: any }>("tamurt-open-tab", (e) => openTab(e.payload.value)),
         // a window of its own closed after sending or moving: its message shows here, with Undo
-        listen<{ value: { text: string; sentId?: number; ms?: number; back?: { id: number; folderId: number }[] } }>("tamurt-toast", (e) => {
+        listen<{ value: { text: string; sentId?: number; personal?: { group: string; count: number; init: Compose }; group?: string; ms?: number; back?: { id: number; folderId: number }[] } }>("tamurt-toast", (e) => {
           const v = e.payload.value;
+          if (v.personal) { personalSent(v.text, v.personal); return; }
           const undo = v.sentId ? async () => { try { const m = await api.cancelSend(v.sentId!); openCompose(m, true); invalidate(); } catch (x) { toast(errText(x), "error"); } }
             : v.back ? async () => { for (const b of v.back!) await api.move([b.id], b.folderId).catch(() => {}); invalidate(); } : null;
           toast(v.text, "info", undo ? { label: "Undo", run: undo } : undefined, v.ms);
@@ -407,7 +419,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     boot, accounts, davAccounts, folders, tags, tagRecs, identities, settings, dataVersion, setting, setSetting, refresh, invalidate,
     tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dismissToast, dialog,
     openDialog: (kind, props) => setDialog({ kind, props }), closeDialog: () => setDialog(null),
-    composes, openCompose, closeCompose, setComposeMin, getNewMail, checking, status, setStatus, pushUndo, undo,
+    composes, openCompose, personalSent, closeCompose, setComposeMin, getNewMail, checking, status, setStatus, pushUndo, undo,
     alerts, dismissAlert, focusMessage, focusRequest, folderName, accountOf, identitiesFor, space,
   };
   return <C.Provider value={value}>{children}</C.Provider>;
