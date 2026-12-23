@@ -31,6 +31,7 @@ jobs:
       - name: Build the interface
         run: npm run build
       - name: Engine tests against the mail server (with the 10,000-email run)
+        timeout-minutes: 15
         run: cargo test --release --lib -- --test-threads=4 --nocapture
         env:
           TAMURT_TEST_IMAP: 127.0.0.1:10143

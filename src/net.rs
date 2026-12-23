@@ -803,29 +803,57 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
 
 // ---------------------------------------------------------------- IMAP
 
-pub enum AnyStream {
+enum Wire {
     Plain(TcpStream),
     Tls(native_tls::TlsStream<TcpStream>),
 }
+
+/// A connection to a mail server, encrypted or not.
+pub struct AnyStream {
+    wire: Wire,
+    /// when the current wait for push mail ends, whatever the server says in the meantime
+    until: Option<std::time::Instant>,
+}
+impl AnyStream {
+    fn plain(s: TcpStream) -> Self {
+        AnyStream { wire: Wire::Plain(s), until: None }
+    }
+    fn tls(s: native_tls::TlsStream<TcpStream>) -> Self {
+        AnyStream { wire: Wire::Tls(s), until: None }
+    }
+    fn tcp(&self) -> &TcpStream {
+        match &self.wire {
+            Wire::Plain(s) => s,
+            Wire::Tls(s) => s.get_ref(),
+        }
+    }
+}
 impl Read for AnyStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            AnyStream::Plain(s) => s.read(buf),
-            AnyStream::Tls(s) => s.read(buf),
+        if let Some(until) = self.until {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.tcp().set_read_timeout(Some(left))?;
+        }
+        match &mut self.wire {
+            Wire::Plain(s) => s.read(buf),
+            Wire::Tls(s) => s.read(buf),
         }
     }
 }
 impl Write for AnyStream {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            AnyStream::Plain(s) => s.write(buf),
-            AnyStream::Tls(s) => s.write(buf),
+        match &mut self.wire {
+            Wire::Plain(s) => s.write(buf),
+            Wire::Tls(s) => s.write(buf),
         }
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            AnyStream::Plain(s) => s.flush(),
-            AnyStream::Tls(s) => s.flush(),
+        match &mut self.wire {
+            Wire::Plain(s) => s.flush(),
+            Wire::Tls(s) => s.flush(),
         }
     }
 }
@@ -845,12 +873,13 @@ impl imap::extensions::idle::SetReadTimeout for AnyStream {
     /// without a sign (new Wi-Fi, a router dropping it, the phone switching to mobile data)
     /// would then block the next read forever and push mail would stop until a restart, so
     /// "no timeout" means the usual one.
+    ///
+    /// A timeout is the length of the whole wait, not of each read: servers send "still here"
+    /// lines, and one that does so often would otherwise start the time over again and again,
+    /// and the wait would never end.
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> imap::Result<()> {
-        let tcp = match self {
-            AnyStream::Plain(s) => s,
-            AnyStream::Tls(s) => s.get_mut(),
-        };
-        TcpStream::set_read_timeout(tcp, Some(timeout.unwrap_or(READ_TIMEOUT))).map_err(imap::Error::Io)
+        self.until = timeout.map(|t| std::time::Instant::now() + t);
+        self.tcp().set_read_timeout(Some(timeout.unwrap_or(READ_TIMEOUT))).map_err(imap::Error::Io)
     }
 }
 
@@ -886,8 +915,10 @@ pub fn imap_connect(conn: &Connection, acc: &Account) -> R<ImapSession> {
 // each waiting connection, and when it notices that the computer slept (or the user
 // asks for mail), it cuts them: every account then checks again at once.
 
-fn waiting() -> &'static std::sync::Mutex<std::collections::HashMap<i64, TcpStream>> {
-    static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<i64, TcpStream>>> = std::sync::OnceLock::new();
+/// One entry for each wait, not for each account: when an account's worker is replaced, the
+/// old and the new one can wait side by side, and neither may take the other's place.
+fn waiting() -> &'static std::sync::Mutex<std::collections::HashMap<u64, TcpStream>> {
+    static W: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, TcpStream>>> = std::sync::OnceLock::new();
     W.get_or_init(Default::default)
 }
 
@@ -916,7 +947,7 @@ pub fn imap_connect_kept(conn: &Connection, acc: &Account) -> R<(ImapSession, Op
     let client = match acc.in_security.as_str() {
         "ssl" => {
             let s = tls.connect(&acc.in_host, stream).map_err(|e| format!("Secure connection failed: {e}"))?;
-            let mut c = imap::Client::new(AnyStream::Tls(s));
+            let mut c = imap::Client::new(AnyStream::tls(s));
             c.read_greeting().map_err(err)?;
             c
         }
@@ -938,10 +969,10 @@ pub fn imap_connect_kept(conn: &Connection, acc: &Account) -> R<(ImapSession, Op
                 }
             }
             let s = tls.connect(&acc.in_host, r.into_inner()).map_err(|e| format!("Secure connection failed: {e}"))?;
-            imap::Client::new(AnyStream::Tls(s))
+            imap::Client::new(AnyStream::tls(s))
         }
         _ => {
-            let mut c = imap::Client::new(AnyStream::Plain(stream));
+            let mut c = imap::Client::new(AnyStream::plain(stream));
             c.read_greeting().map_err(err)?;
             c
         }
@@ -1565,14 +1596,16 @@ pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64) -> R<()> {
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.
 pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let slot = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let generation = wake_generation();
     let (mut s, handle) = imap_connect_kept(conn, acc)?;
     if let (Some(h), Ok(mut w)) = (handle, waiting().lock()) {
-        w.insert(acc.id, h);
+        w.insert(slot, h);
     }
     let r = idle_inbox_on(&mut s, max, &|| stop() || wake_generation() != generation);
     if let Ok(mut w) = waiting().lock() {
-        w.remove(&acc.id);
+        w.remove(&slot);
     }
     if r.is_err() && wake_generation() != generation {
         // cut on purpose (the computer woke up): not a failure, check again now
@@ -1986,8 +2019,8 @@ fn pop_connect(conn: &Connection, acc: &Account) -> R<Pop> {
     let tls = native_tls::TlsConnector::new().map_err(err)?;
     let stream = tcp(&acc.in_host, acc.in_port)?;
     let mut pop = match acc.in_security.as_str() {
-        "ssl" => Pop { r: BufReader::new(AnyStream::Tls(tls.connect(&acc.in_host, stream).map_err(err)?)) },
-        _ => Pop { r: BufReader::new(AnyStream::Plain(stream)) },
+        "ssl" => Pop { r: BufReader::new(AnyStream::tls(tls.connect(&acc.in_host, stream).map_err(err)?)) },
+        _ => Pop { r: BufReader::new(AnyStream::plain(stream)) },
     };
     let greet = pop.line()?;
     if !greet.starts_with("+OK") {
@@ -1995,8 +2028,8 @@ fn pop_connect(conn: &Connection, acc: &Account) -> R<Pop> {
     }
     if acc.in_security == "starttls" {
         pop.cmd("STLS")?;
-        let AnyStream::Plain(s) = pop.r.into_inner() else { return Err("STLS failed".into()) };
-        pop = Pop { r: BufReader::new(AnyStream::Tls(tls.connect(&acc.in_host, s).map_err(err)?)) };
+        let Wire::Plain(s) = pop.r.into_inner().wire else { return Err("STLS failed".into()) };
+        pop = Pop { r: BufReader::new(AnyStream::tls(tls.connect(&acc.in_host, s).map_err(err)?)) };
     }
     let user = if acc.username.is_empty() { acc.email.clone() } else { acc.username.clone() };
     if acc.auth == "oauth2" {
@@ -2225,15 +2258,30 @@ mod timeout_tests {
     fn no_timeout_means_the_usual_one() {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let tcp = TcpStream::connect(server.local_addr().unwrap()).unwrap();
-        let mut s = AnyStream::Plain(tcp);
+        let mut s = AnyStream::plain(tcp);
         s.set_read_timeout(None).unwrap();
-        let AnyStream::Plain(t) = &s else { unreachable!() };
-        assert_eq!(t.read_timeout().unwrap(), Some(READ_TIMEOUT));
+        assert_eq!(s.tcp().read_timeout().unwrap(), Some(READ_TIMEOUT));
         s.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
         let _held = server.accept().unwrap();
         let started = std::time::Instant::now();
         let mut buf = [0u8; 8];
         assert!(s.read(&mut buf).is_err(), "a silent server gives a timeout, not data");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// "Still here" lines don't make a wait longer.
+    #[test]
+    fn a_talkative_server_does_not_stretch_the_wait() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut s = AnyStream::plain(TcpStream::connect(server.local_addr().unwrap()).unwrap());
+        let (mut other, _) = server.accept().unwrap();
+        std::thread::spawn(move || while other.write_all(b"* OK Still here\r\n").is_ok() { std::thread::sleep(Duration::from_millis(50)) });
+        s.set_read_timeout(Some(Duration::from_millis(600))).unwrap();
+        let started = std::time::Instant::now();
+        let mut buf = [0u8; 64];
+        while s.read(&mut buf).is_ok() {
+            assert!(started.elapsed() < Duration::from_secs(5), "the wait never ended");
+        }
+        assert!(started.elapsed() >= Duration::from_millis(500));
     }
 }

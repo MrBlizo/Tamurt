@@ -20,6 +20,7 @@
 - **Motion:** on Android, pull to refresh raises the sun over Tamurt's mountains, swipes spread in small tiles, emails grow out of their row, and permanent deletes ask you to hold the button. On Windows, a light touch. It is on from the start; Settings > General can reduce it.
 - **Arrange the bottom bar** on Android: hold it, then drag. Files, Snoozed and Newsletters can go there too.
 - **Default mail app in Windows:** choose Tamurt in Settings > General and email links on web pages open a new email here.
+- Push mail: on mail servers that often send "still here" signals, a waiting connection could go on forever and skip the regular full check. It now always ends on time.
 - Repeating events sent to Outlook keep their local time when the clocks change. To correct a repeating event made earlier in Tamurt, open it and save it again.
 
 ### New in 1.0.3

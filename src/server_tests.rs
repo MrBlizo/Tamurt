@@ -622,6 +622,17 @@ fn waking_up_ends_a_dead_wait_at_once() {
     assert_eq!(t.join().unwrap(), Ok(true), "new mail is pushed again");
 }
 
+/// The test server says "still here" every second: the wait must end on time all the same.
+#[test]
+fn a_wait_ends_on_time_on_a_talkative_server() {
+    let (c, acc) = need_server!("ontime");
+    let started = Instant::now();
+    // true only when another test wakes everything up meanwhile
+    let woken = net::imap_idle_inbox(&c, &acc, Duration::from_secs(4), &|| false).unwrap();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(12) && (woken || took >= Duration::from_secs(3)), "{took:?}");
+}
+
 /// The test database as a file (background jobs open it by its path, like the app).
 fn on_disk(c: Connection) -> Connection {
     let path = std::env::temp_dir().join(format!("tamurt-test-{}.sqlite", rand::random::<u64>()));
