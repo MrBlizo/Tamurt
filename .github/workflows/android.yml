@@ -1,5 +1,7 @@
 # Tamurt for Android: builds the APK the way a release is built (shrunk by R8), signed
-# with a throwaway test key, for 64-bit phones and the emulator.
+# with a throwaway test key, for 64-bit phones and the emulator. It is a separate app,
+# "Tamurt Test" (com.mrblizo.tamurt.test), so it installs next to the real Tamurt and
+# never touches its mail.
 # Started by hand for now (Actions > Android > Run workflow); the APK is kept as an
 # artifact of the run for 14 days.
 name: Android
@@ -64,9 +66,30 @@ jobs:
           npx tauri icon icons/icon.png
           python3 android/apply.py
 
+      # its own package name and app name; the code keeps the com.mrblizo.tamurt namespace
+      - name: Make it a separate app, Tamurt Test
+        run: |
+          python3 - <<'EOF'
+          import re
+          from pathlib import Path
+          app = Path("gen/android/app")
+          gradle = app / "build.gradle.kts"
+          g, n = re.subn(r'applicationId = "com\.mrblizo\.tamurt"', 'applicationId = "com.mrblizo.tamurt.test"', gradle.read_text())
+          assert n == 1, "applicationId not found in build.gradle.kts"
+          gradle.write_text(g)
+          names = app / "src/main/res/values/strings.xml"
+          t, n = re.subn(r'(<string name="(?:app_name|main_activity_title)">)[^<]*', r'\1Tamurt Test', names.read_text())
+          assert n >= 1, "app_name not found in strings.xml"
+          names.write_text(t)
+          EOF
+
       # a release build, so the emulator test runs exactly what phones get (R8 shrinking
       # included: debug builds skip it and hid a crash in 0.8.0)
       - name: Build the APK
+        env:
+          TAMURT_GOOGLE_CLIENT_ID: ${{ secrets.TAMURT_GOOGLE_CLIENT_ID }}
+          TAMURT_GOOGLE_CLIENT_SECRET: ${{ secrets.TAMURT_GOOGLE_CLIENT_SECRET }}
+          TAMURT_MS_CLIENT_ID: ${{ secrets.TAMURT_MS_CLIENT_ID }}
         run: |
           for n in 1 2 3 4; do
             npx tauri android build --apk --target aarch64 x86_64 && exit 0
@@ -114,17 +137,17 @@ jobs:
           disable-animations: true
           script: |
             adb install -r apk/*.apk
-            adb shell pm grant com.mrblizo.tamurt android.permission.POST_NOTIFICATIONS || true
+            adb shell pm grant com.mrblizo.tamurt.test android.permission.POST_NOTIFICATIONS || true
             adb logcat -c
-            adb shell am start -W -n com.mrblizo.tamurt/.MainActivity
+            adb shell am start -W -n com.mrblizo.tamurt.test/com.mrblizo.tamurt.MainActivity
             sleep 40
-            echo "== running:"; adb shell pidof com.mrblizo.tamurt || echo "NOT RUNNING"
-            echo "== background check scheduled:"; adb shell dumpsys jobscheduler | grep -i "com.mrblizo.tamurt" | head -5 || echo "none"
-            echo "== instant mail service:"; adb shell dumpsys activity services com.mrblizo.tamurt | grep -E "ServiceRecord|isForeground|foregroundId" | head -5
-            adb shell dumpsys activity services com.mrblizo.tamurt | grep -q "MailService" || { echo "MailService is NOT running"; exit 1; }
+            echo "== running:"; adb shell pidof com.mrblizo.tamurt.test || echo "NOT RUNNING"
+            echo "== background check scheduled:"; adb shell dumpsys jobscheduler | grep -i "com.mrblizo.tamurt.test" | head -5 || echo "none"
+            echo "== instant mail service:"; adb shell dumpsys activity services com.mrblizo.tamurt.test | grep -E "ServiceRecord|isForeground|foregroundId" | head -5
+            adb shell dumpsys activity services com.mrblizo.tamurt.test | grep -q "MailService" || { echo "MailService is NOT running"; exit 1; }
             echo "== crashes:"; adb logcat -d -b crash | tail -40
             echo "== log:"; adb logcat -d | grep -iE "tamurt|AndroidRuntime|RustStdoutStderr|FATAL" | tail -80
             adb exec-out screencap -p > shot.png
             python3 -c "from PIL import Image; im=Image.open('shot.png').convert('RGB'); im.thumbnail((360,800)); im.save('s.jpg', quality=60)" 2>/dev/null || (pip install pillow -q && python3 -c "from PIL import Image; im=Image.open('shot.png').convert('RGB'); im.thumbnail((360,800)); im.save('s.jpg', quality=60)")
             echo "== screenshot (base64 jpeg):"; base64 -w0 s.jpg; echo; echo "== end screenshot"
-            adb shell pidof com.mrblizo.tamurt
+            adb shell pidof com.mrblizo.tamurt.test
