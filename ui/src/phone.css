@@ -170,7 +170,9 @@
 .phone-ui .m3-reader .hdr-date { font-size: 12px; color: var(--muted); }
 .phone-ui .m3-reader .hdr-actions, .phone-ui .m3-reader .hdr-extra { display: none; }
 .phone-ui .m3-reader .hdr-row { font-size: 13px; color: var(--muted); padding: 2px 0 0 52px; }
-.phone-ui .m3-reader .msg-body-wrap { padding: 0 8px 8px; }
+/* the email keeps room to be read, whatever stands above it; the page scrolls when that gets long */
+.phone-ui .m3-reader .msg-pane { flex: 1 0 auto; min-height: 100%; }
+.phone-ui .m3-reader .msg-body-wrap { padding: 0 8px 8px; flex: 1 0 280px; min-height: 280px; }
 /* the reply buttons have their own place under the email: floating, they covered the attachments */
 .phone-ui .m3-replybar { flex-shrink: 0; display: flex; gap: 8px; padding: 8px 12px 12px; background: var(--m3-surface); }
 /* attachments: one row to swipe sideways, big enough to tap */
@@ -402,3 +404,11 @@
 .phone-ui .dialog-footer .btn { justify-content: center; }
 .phone-ui .folder-banner { padding: 10px 16px; gap: 12px; }
 .phone-ui .folder-banner .btn { margin-left: auto; flex-shrink: 0; }
+
+/* an invitation: answers side by side, big enough to tap */
+.phone-ui .m3-reader .invite-card { margin: 4px 12px 10px; padding: 14px; border-radius: 16px; flex-wrap: wrap; }
+.phone-ui .invite-main h3 { font-size: 17px; }
+.phone-ui .invite-line { font-size: 14px; }
+.phone-ui .invite-actions { margin-left: -70px; gap: 8px; padding-top: 4px; }
+.phone-ui .invite-actions .btn { flex: 1 1 28%; min-height: 44px; border-radius: 22px; justify-content: center; white-space: nowrap; padding: 0 10px; }
+.phone-ui .invite-actions .btn svg { flex: none; }

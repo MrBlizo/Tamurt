@@ -28,6 +28,8 @@ mod filters;
 mod junk;
 mod net;
 mod mailto;
+mod providers;
+mod invite;
 mod zones;
 mod secrets;
 mod openpgp;
@@ -294,6 +296,8 @@ pub fn run() {
             commands::get_attachment,
             files::read_sheet,
             files::read_email_file,
+            invite::read_invite,
+            invite::invite_answer,
             commands::save_attachment,
             commands::get_raw,
             commands::set_flag,

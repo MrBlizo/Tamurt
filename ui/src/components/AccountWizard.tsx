@@ -37,7 +37,10 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       const r = await api.autodetect(email.trim());
       setDetect(r);
       setLog(r.log);
-      if (r.incoming.length) {
+      if (r.source === "bridgeComputer") {
+        setError("Proton only lets mail apps in through Proton Mail Bridge, which runs on computers. Add this address in Tamurt on your computer; on this phone, use Proton's own app.");
+        setStep("identity");
+      } else if (r.incoming.length) {
         const imap = r.incoming.find((i) => i.protocol === "imap");
         let first = imap || r.incoming[0];
         let out = r.outgoing;
@@ -164,7 +167,8 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
           <button className="btn wiz-alt" onClick={() => setStep("manual")}>Configure manually</button>
           <div className="grow" />
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={finish}>{incoming.auth === "oauth2" ? `Sign in with ${providerName}` : "Done"}</button>
+          {detect?.source === "bridgeOff" && <button className="btn" onClick={runDetect}>Check again</button>}
+          <button className="btn primary" disabled={detect?.source === "bridgeOff"} onClick={finish}>{incoming.auth === "oauth2" ? `Sign in with ${providerName}` : "Done"}</button>
         </>;
       case "manual":
         return <>
@@ -210,13 +214,14 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       )}
       {step === "found" && detect && (
         <div className="wizard-found">
-          <div className="notice ok"><CheckCircle2 size={16} /> {({
+          {detect.source === "bridgeOff" ? <div className="notice warn"><AlertCircle size={16} /> Proton Mail Bridge isn't running on this computer</div> : <div className="notice ok"><CheckCircle2 size={16} /> {({
             provider: "Configuration found in Tamurt's provider list",
             autoconfig: "Configuration found at your email provider",
             ispdb: "Configuration found in Thunderbird's provider database",
             mx: "Found who hosts this address's mail",
             microsoft365: "This work or school address uses Microsoft 365",
-          } as Record<string, string>)[detect.source] ?? "Configuration found by trying common server names"}</div>
+            bridge: "Proton Mail Bridge is running on this computer",
+          } as Record<string, string>)[detect.source] ?? "Configuration found by trying common server names"}</div>}
           <div className="proto-choice">
             {detect.incoming.some((i) => i.protocol === "imap") && (
               <label className={"proto-card" + (protocol === "imap" ? " on" : "")}>
@@ -239,6 +244,14 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
               <tr><th><ShieldCheck size={14} /> Sign-in</th><td colSpan={3}>{incoming.auth === "oauth2" ? `Browser sign-in with ${detect.oauthProvider === "google" ? "Google" : "Microsoft"} (OAuth2)` : "Password"}</td></tr>
             </tbody>
           </table>
+          {incoming.auth !== "oauth2" && detect.help && (
+            <div className="wizard-tip">
+              <b>{detect.help.title}</b>
+              <ol>{detect.help.steps.map((t) => <li key={t}>{t}</li>)}</ol>
+              <button className="link-btn" onClick={() => api.openExternal(detect.help!.link)}>{detect.help.linkLabel}</button>
+              {detect.source !== "bridgeOff" && <Field label={detect.help.passwordLabel}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>}
+            </div>
+          )}
           {incoming.auth !== "oauth2" && detect.oauthProvider === "google" && (
             <div className="wizard-tip">
               <b>Gmail needs an app password.</b> Your normal Google password won't work here. In your Google Account turn on 2-Step Verification, create an app password, and paste it below.

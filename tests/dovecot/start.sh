@@ -12,13 +12,17 @@ if [ "$(id -u)" = "0" ]; then
   LOGIN_USER="dovenull"; INTERNAL_USER="dovecot"; ME="dovecot"; GROUP="$(id -gn dovecot)"
   chown -R dovecot "$ROOT/mail"
 fi
+# a certificate that no authority signed, like the one of Proton Mail Bridge
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -keyout "$ROOT/key.pem" -out "$ROOT/cert.pem" 2>/dev/null
 cat > "$ROOT/dovecot.conf" <<CONF
 protocols = imap
-listen = 127.0.0.1
+listen = 127.0.0.1, 127.0.0.2
 base_dir = $ROOT/run
 state_dir = $ROOT/state
 log_path = $ROOT/dovecot.log
-ssl = no
+ssl = yes
+ssl_cert = <$ROOT/cert.pem
+ssl_key = <$ROOT/key.pem
 disable_plaintext_auth = no
 auth_mechanisms = plain login
 first_valid_uid = 0
@@ -77,6 +81,8 @@ protocol imap {
 CONF
 pkill -f "dovecot -c $ROOT/dovecot.conf" 2>/dev/null || true
 dovecot -c "$ROOT/dovecot.conf"
+pkill -f "smtp.py $((PORT + 1)) " 2>/dev/null || true
+nohup python3 "$(dirname "$0")/smtp.py" "$((PORT + 1))" "$ROOT/cert.pem" "$ROOT/key.pem" "$ROOT/sent" >"$ROOT/smtp.log" 2>&1 &
 for i in $(seq 1 30); do
   if (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null; then echo "dovecot ready on 127.0.0.1:$PORT"; exit 0; fi
   sleep 0.3

@@ -34,9 +34,19 @@ export interface Compose {
   replyTo: string; subject: string; bodyHtml: string; bodyText: string; isHtml: boolean; attachments: ComposeAttachment[];
   inReplyTo: string; references: string; priority: number; receipt: boolean; replyOfId?: number | null; forwardOfId?: number | null;
   pgpSign?: boolean; pgpEncrypt?: boolean; sendAt?: number | null; followUpDays?: number;
+  /** an answer to an invitation (iCalendar) */
+  calendar?: string;
 }
 export interface ServerCfg { protocol: string; host: string; port: number; security: string; username: string; auth: string }
-export interface DetectResult { source: string; incoming: ServerCfg[]; outgoing: ServerCfg | null; oauthProvider: string; log: string[] }
+export interface DetectResult { source: string; incoming: ServerCfg[]; outgoing: ServerCfg | null; oauthProvider: string; log: string[]; help?: SetupHelp | null }
+/** what to do at the mail provider before signing in */
+export interface SetupHelp { title: string; steps: string[]; link: string; linkLabel: string; passwordLabel: string }
+export interface InvitePerson { name: string; email: string; status: string }
+export interface Invite {
+  method: string; uid: string; sequence: number; title: string; location: string; description: string; join: string;
+  start: number; end: number; allDay: boolean; repeat: string; repeatUntil: number | null; oneDay: boolean;
+  organizer: InvitePerson | null; people: InvitePerson[]; me: string; myStatus: string;
+}
 export interface NewMailItem { id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
 export interface SendResult { sentId: number; queued: boolean; deliveredLocally: number; note: string; sendAt: number; undo: boolean }
 export interface UnsubOutcome { kind: "done" | "open" | "mail"; url: string; to: string; subject: string; sender: string }
@@ -67,6 +77,8 @@ export const api = {
   messages: (folderIds: number[]) => invoke<MsgHeader[]>("list_messages", { folderIds }),
   message: (id: number) => invoke<FullMessage>("get_message", { id }),
   attachment: (id: number) => invoke<{ filename: string; mime: string; dataB64: string }>("get_attachment", { id }),
+  readInvite: (id: number, mine: string[]) => invoke<Invite | null>("read_invite", { id, mine }),
+  inviteAnswer: (id: number, me: string, name: string, status: string) => invoke<{ to: string; subject: string; text: string; calendar: string }>("invite_answer", { id, me, name, status }),
   readSheet: (id: number) => invoke<{ name: string; rows: any[][] }[]>("read_sheet", { id }),
   readEmailFile: (id: number) => invoke<{ subject: string; from: string; to: string; date: number; html: string; text: string }>("read_email_file", { id }),
   saveAttachment: (id: number, open: boolean) => invoke<string>("save_attachment", { id, open }),

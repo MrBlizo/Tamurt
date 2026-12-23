@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ChevronDown, Download, ExternalLink, FileText, Flame, Forward, Image as ImageIcon, MoreHorizontal, Paperclip, Pencil,
-  Reply, ReplyAll, ShieldAlert, Star, Trash2, CalendarPlus, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, AlarmClock, MailMinus,
+  Reply, ReplyAll, ShieldAlert, Star, Trash2, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, AlarmClock, MailMinus,
 } from "lucide-react";
 import { api, errText, FullMessage, Rec, Security } from "../../api";
 import { useApp } from "../../store";
 import { useSnooze, useUnsubscribe } from "../Productivity";
 import { useMailActions } from "../../mailActions";
-import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, parseIcs, splitAddrs, nameOf, addrOf } from "../../util";
+import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, splitAddrs, nameOf, addrOf } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
+import { InviteCard, isInvite } from "./InviteCard";
 
 const REMOTE_RE = /(\b(src|background|poster)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:)/i;
 
@@ -136,6 +137,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   const [images, setImages] = useState<Record<number, string>>({});
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState("");
+  const [inviteShown, setInviteShown] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const bodyAs = app.setting<string>("view.bodyAs");
   const zoom = app.setting<number>("view.zoom");
@@ -231,19 +233,11 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   const role = folder?.role || "";
   const tagMap = new Map(app.tags.map((t) => [t.key, t]));
   const sender = m.fromName || m.fromAddr;
-  const ics = m.attachments.find((a) => a.mime.includes("calendar") || a.filename.endsWith(".ics"));
-  const totalSize = m.attachments.reduce((s, a) => s + a.size, 0);
   // real files first: pictures that the text already shows (logos, signatures) go last
-  const files = [...m.attachments].sort((a, b) => Number(inText.has(a.id)) - Number(inText.has(b.id)));
+  // an invitation has its own card, so its calendar file isn't listed again
+  const files = m.attachments.filter((a) => inviteShown !== m.id || !isInvite(a)).sort((a, b) => Number(inText.has(a.id)) - Number(inText.has(b.id)));
+  const totalSize = files.reduce((s, a) => s + a.size, 0);
 
-  const addToCalendar = async () => {
-    if (!ics) return;
-    const d = await api.attachment(ics.id);
-    const text = new TextDecoder().decode(Uint8Array.from(atob(d.dataB64), (c) => c.charCodeAt(0)));
-    const ev = parseIcs(text);
-    if (!ev) { app.toast("This invitation could not be read", "error"); return; }
-    app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: ev } as Rec });
-  };
 
   const moreMenu = (): MenuItem[] => [
     ...(inTab ? [] : [{ label: "Open in New Tab", onClick: () => actions.openInTab(m) }]),
@@ -388,11 +382,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
           </span>
         </div>
       )}
-      {ics && (
-        <div className="notice invite"><CalendarPlus size={16} /> This message contains an event invitation.
-          <button className="btn small" onClick={addToCalendar}>Add to Calendar</button>
-        </div>
-      )}
+      {m.attachments.some(isInvite) && <InviteCard key={m.id} m={m} onRead={() => setInviteShown(m.id)} />}
       {role === "drafts" && <div className="notice"><Pencil size={16} /> This is a draft. <button className="btn small" onClick={() => actions.openDraft(m.id)}>Edit</button></div>}
       {findOpen && (
         <div className="find-bar">
@@ -414,11 +404,11 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
           </div>
         )}
       </div>
-      {m.attachments.length > 0 && (
+      {files.length > 0 && (
         <div className="attach-bar">
           <div className="attach-head">
-            <Paperclip size={14} /> {m.attachments.length} attachment{m.attachments.length > 1 ? "s" : ""} · {fmtSize(totalSize)}
-            <button className="btn small" onClick={async () => { for (const a of m.attachments) await api.saveAttachment(a.id, false); app.toast(`Saved ${m.attachments.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save All</button>
+            <Paperclip size={14} /> {files.length} attachment{files.length > 1 ? "s" : ""} · {fmtSize(totalSize)}
+            <button className="btn small" onClick={async () => { for (const a of files) await api.saveAttachment(a.id, false); app.toast(`Saved ${files.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save All</button>
           </div>
           <div className="attach-list">
             {files.map((a, i) => (
@@ -429,7 +419,6 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
                   { label: "Open", onClick: () => openFiles(files, i) },
                   { label: "Open in another app", onClick: () => api.saveAttachment(a.id, true).catch((err) => app.toast(errText(err), "error")) },
                   { label: "Save to Downloads", onClick: () => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok")) },
-                  ...(a.mime.includes("calendar") ? [{ label: "Add to Calendar", onClick: addToCalendar }] : []),
                 ]); }}>
                 <FileGlyph file={a} />
                 <span className="attach-name">{a.filename}</span>

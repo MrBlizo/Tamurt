@@ -690,6 +690,109 @@ def main():
         shot(ap, "att-3-phone-open")
         ac.close()
 
+        # invitations: answered from the email, on a desktop and on a phone
+        invite = """window.__invite = (() => { const t = new Date(); t.setDate(t.getDate() + 6); t.setHours(10, 0, 0, 0);
+          return { method: "request", uid: "u1", sequence: 0, title: "Planning, week 2", location: "Room 204, 2nd floor", description: "", join: "https://meet.example.com/abc", start: +t, end: +t + 3600000, allDay: false,
+            repeat: "weekly", repeatUntil: null, oneDay: false, organizer: { name: "Sara Keller", email: "sara@example.com", status: "" }, me: "me@example.org", myStatus: "",
+            people: [{ name: "Sara Keller", email: "sara@example.com", status: "accepted" }, { name: "Me", email: "me@example.org", status: "" }, { name: "Tom Baker", email: "tom@example.com", status: "tentative" }] }; })();"""
+        records = "async (k) => (await window.__TAURI_INTERNALS__.invoke('list_records', { kind: k })).map((r) => r.data)"
+        for kind, make in (("desktop", lambda: browser.new_page(viewport={"width": 1440, "height": 860})), ("phone", lambda: browser.new_context(viewport={"width": 360, "height": 732}, has_touch=True, user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36").new_page())):
+            iv = make()
+            iv.on("pageerror", lambda e: errors.append(str(e)))
+            iv.add_init_script(MOCK)
+            iv.add_init_script(invite)
+            iv.goto(url.replace("n=20000", "n=50"))
+            iv.wait_for_selector(".card-row", timeout=15000)
+            iv.evaluate("async () => { const t = window.__invite.start; const c = (await window.__TAURI_INTERNALS__.invoke('list_records', { kind: 'calendar' }))[0]; await window.__TAURI_INTERNALS__.invoke('save_record', { rec: { id: 0, kind: 'event', parentId: c?.id || 0, data: { title: 'Dentist', start: t + 1800000, end: t + 5400000, allDay: false, repeat: 'none', reminder: null } } }); }")
+            iv.locator(".card-row").nth(1).click()
+            iv.wait_for_selector(".invite-card", timeout=8000)
+            iv.wait_for_timeout(900)
+            card = iv.locator(".invite-card")
+            text = card.inner_text()
+            check(all(w in text for w in ("Planning, week 2", "Room 204, 2nd floor", "Every week", "From Sara Keller", "3 invited, 1 accepted")), f"an invitation shows what, where, when and who ({kind})")
+            check("At the same time: Dentist" in text, f"an invitation warns about another event ({kind})")
+            shot(iv, f"inv-1-{kind}")
+            iv.locator(".invite-card .btn", has_text="Accept").click()
+            iv.wait_for_selector(".invite-said", timeout=8000)
+            sent = iv.evaluate("() => window.__lastSent")
+            check(sent["to"] == ["sara@example.com"] and "accepted" in sent["calendar"] and not sent["attachments"], f"Accept sends an answer to the organizer ({kind})")
+            ev = [e for e in iv.evaluate(records, "event") if e.get("inviteUid") == "u1"]
+            check(len(ev) == 1 and ev[0]["repeat"] == "weekly" and ev[0]["title"] == "Planning, week 2", f"an accepted event is in the calendar once ({kind})")
+            shot(iv, f"inv-2-{kind}-accepted")
+            iv.locator(".invite-card .btn", has_text="Maybe").click()
+            iv.wait_for_function("() => document.querySelector('.invite-said')?.textContent.includes('maybe')", timeout=8000)
+            ev = [e for e in iv.evaluate(records, "event") if e.get("inviteUid") == "u1"]
+            check(len(ev) == 1 and ev[0]["status"] == "tentative", f"changing the answer changes the same event ({kind})")
+            iv.locator(".invite-card .btn", has_text="Decline").click()
+            iv.wait_for_function("() => document.querySelector('.invite-said')?.textContent.includes('declined')", timeout=8000)
+            left = [e["title"] for e in iv.evaluate(records, "event")]
+            check("Planning, week 2" not in left and "Dentist" in left, f"a declined event leaves the calendar, others stay ({kind})")
+            iv.locator(".invite-line .link-btn").click()
+            check("Tom Baker" in card.inner_text(), f"the list of people opens ({kind})")
+            check(iv.locator(".attach-bar").count() == 0, f"the calendar file isn't listed beside its card ({kind})")
+            check(iv.locator(".msg-frame").bounding_box()["height"] >= 200, f"the email's text keeps its room under an invitation ({kind})")
+            if kind == "phone":
+                box = [b.bounding_box() for b in iv.locator(".invite-actions .btn").all()]
+                check(all(b["height"] >= 44 and b["x"] >= 0 and b["x"] + b["width"] <= 360 for b in box), "answers fit a phone and are big enough to tap")
+            else:
+                # the organizer moves the event, then cancels it
+                iv.locator(".invite-card .btn", has_text="Accept").click()
+                iv.wait_for_function("() => document.querySelector('.invite-said')?.textContent.includes('accepted')", timeout=8000)
+                iv.evaluate("() => { window.__invite.sequence = 1; window.__invite.start += 7200000; window.__invite.end += 7200000; }")
+                iv.locator(".card-row").nth(3).click()
+                iv.wait_for_selector(".invite-flag", timeout=8000)
+                check("Please answer again" in card.inner_text() and iv.locator(".invite-said").count() == 0, "a changed invitation asks again")
+                iv.locator(".invite-card .btn", has_text="Accept").click()
+                iv.wait_for_selector(".invite-said", timeout=8000)
+                ev = [e for e in iv.evaluate(records, "event") if e.get("inviteUid") == "u1"]
+                check(len(ev) == 1 and ev[0]["start"] == iv.evaluate("() => window.__invite.start"), "the event moves instead of doubling")
+                iv.evaluate("() => { window.__invite.method = 'cancel'; window.__invite.sequence = 2; }")
+                iv.locator(".card-row").nth(5).click()
+                iv.wait_for_selector(".invite-flag.bad", timeout=8000)
+                shot(iv, "inv-3-cancelled")
+                iv.locator(".invite-card .btn", has_text="Remove from Calendar").click()
+                iv.wait_for_timeout(500)
+                check(not [e for e in iv.evaluate(records, "event") if e.get("inviteUid") == "u1"], "a cancelled event can be removed from the calendar")
+            iv.close()
+
+        # adding an account: help from the provider, and Proton Mail Bridge
+        wz = browser.new_page(viewport={"width": 1280, "height": 860})
+        wz.on("pageerror", lambda e: errors.append(str(e)))
+        wz.add_init_script(MOCK)
+        wz.add_init_script("""window.__bridge = false; window.__detect = (email) => {
+          const c = (protocol, host, port, security) => ({ protocol, host, port, security, username: email, auth: "password" });
+          if (email.endsWith("proton.me")) return { source: window.__bridge ? "bridge" : "bridgeOff", incoming: [c("imap", "127.0.0.1", 1143, "starttls")], outgoing: c("smtp", "127.0.0.1", 1025, "starttls"), oauthProvider: "", log: [],
+            help: window.__bridge ? { title: "Copy the password from Proton Mail Bridge", steps: ["Open Proton Mail Bridge and choose your account.", "Under Mailbox details, copy the password and paste it here. Your Proton password won't work."], link: "https://proton.me", linkLabel: "Where to find it", passwordLabel: "Bridge password" }
+              : { title: "Start Proton Mail Bridge", steps: ["Install Bridge on this computer, sign in to it and leave it running.", "Then check again."], link: "https://proton.me/mail/bridge", linkLabel: "Get Proton Mail Bridge", passwordLabel: "Bridge password" } };
+          return { source: "provider", incoming: [c("imap", "imap.mail.yahoo.com", 993, "ssl")], outgoing: c("smtp", "smtp.mail.yahoo.com", 465, "ssl"), oauthProvider: "", log: [], help: { title: "Yahoo needs an app password", steps: ["Open Yahoo's Account Security page.", "Click Create app password."], link: "https://login.yahoo.com/account/security", linkLabel: "Open Yahoo Account Security", passwordLabel: "App password" } }; };""")
+
+        def wizard(email):
+            wz.goto(url.replace("n=20000", "n=50"))
+            wz.wait_for_selector(".card-row", timeout=15000)
+            wz.keyboard.press("Control+k")
+            wz.wait_for_timeout(400)
+            wz.keyboard.type("Add a mail account")
+            wz.wait_for_timeout(300)
+            wz.keyboard.press("Enter")
+            wz.wait_for_selector(".wizard", timeout=8000)
+            wz.locator(".wizard input").nth(0).fill("Sara")
+            wz.locator(".wizard input").nth(1).fill(email)
+            wz.locator(".dialog .btn.primary").click()
+            wz.wait_for_selector(".wizard-found", timeout=8000)
+
+        wizard("sara@yahoo.com")
+        check("Yahoo needs an app password" in wz.locator(".wizard-tip").inner_text() and wz.locator(".wizard-tip input[type=password]").count() == 1, "Account Setup explains the app password and asks for it")
+        shot(wz, "wiz-1-yahoo")
+        wizard("sara@proton.me")
+        check("isn't running" in wz.locator(".wizard-found").inner_text() and wz.locator(".dialog .btn.primary").is_disabled(), "a Proton address asks to start Bridge first")
+        shot(wz, "wiz-2-proton-off")
+        wz.evaluate("() => { window.__bridge = true; }")
+        wz.locator(".dialog .btn", has_text="Check again").click()
+        wz.wait_for_selector(".wizard-tip input[type=password]", timeout=8000)
+        check("Proton Mail Bridge is running" in wz.locator(".wizard-found").inner_text() and not wz.locator(".dialog .btn.primary").is_disabled(), "Check again finds Bridge once it runs")
+        shot(wz, "wiz-3-proton-on")
+        wz.close()
+
         # an email link clicked in a browser (Windows) opens a new email, ready to send
         lp = browser.new_page(viewport={"width": 1440, "height": 860})
         lp.on("pageerror", lambda e: errors.append(str(e)))

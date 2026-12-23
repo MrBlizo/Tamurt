@@ -67,7 +67,8 @@
       return [...own, ...msgs.filter((m) => m.folderId === 3 && !folderIds.includes(3) && threads.has(m.threadId))];
     },
     search_messages: ({ q }) => msgs.filter((m) => m.subject.toLowerCase().includes(q.text.toLowerCase())).slice(0, q.limit || 50),
-    send_message: ({ m }) => { lastSent = m; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
+    autodetect: ({ email }) => window.__detect(email),
+    send_message: ({ m }) => { lastSent = m; window.__lastSent = m; if (m.calendar) return { sentId: 99999, queued: false, deliveredLocally: 0, note: "", sendAt: 0, undo: false }; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
     cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),
     snooze: ({ ids, until }) => { ids.forEach((id) => { const m = msgs.find((x) => x.id === id); if (m) m.snoozeUntil = until; }); return null; },
     list_snoozed: () => msgs.filter((m) => m.snoozeUntil > 0),
@@ -90,20 +91,23 @@
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
         bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
         attachments: [{ id: 501, filename: "logo.png", mime: "image/png", size: 68, contentId: "logo@shop" }, { id: 502, filename: "photo.png", mime: "image/png", size: 68, contentId: "" }] };
+      if (window.__invite) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: window.__invite.bodyText || "Hi, can you make it?", bodyHtml: "", attachments: [{ id: 950, filename: "invite.ics", mime: "text/calendar", size: 900, contentId: "" }] };
       if (window.__files) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "Files", bodyHtml: "", attachments: window.__files.map(({ b64, ...f }) => f) };
       if (window.__colourMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", attachments: [], bodyHtml: '<p id="c" style="color:#222222">Dark text set by the email</p>' };
       if (window.__simpleMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "", attachments: [], bodyHtml: '<p id="c">Plain HTML without colours</p>' };
       return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: "", bodyText: m.folderId === 10 ? "Hello {{first name}}, sent on {{date}} by {{my name}}." : `Full text of message ${id}.`, attachments: [], composeMeta: "" };
     },
     read_email_file: () => ({ subject: "Fwd: Table for four", from: "Nadia <nadia@example.com>", to: "sara@example.com", date: 1798000000000, text: "", html: '<p>Booked for <b>8 pm</b>.</p><img src="https://t.example.org/x.png"><script>parent.hacked=1</' + 'script><b onclick="parent.hacked=2" onmouseover="parent.hacked=3">hover</b><svg onload="parent.hacked=4"></svg>' }),
+    read_invite: () => window.__invite,
+    invite_answer: ({ me, name, status }) => ({ to: window.__invite.organizer.email, subject: `${status}: ${window.__invite.title}`, text: `${name} ${status}`, calendar: `METHOD:REPLY;${me};${status}` }),
     read_sheet: () => [{ name: "Old", rows: [["Month", "Rent"], ["Jan", 780]] }],
     get_attachment: ({ id }) => (window.__files ? ((f) => ({ filename: f.filename, mime: f.mime, dataB64: f.b64 }))(window.__files.find((f) => f.id === id)) : { filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
-    list_records: ({ kind }) => (kind === "calendar" || kind === "event" ? records.filter((r) => r.kind === kind) : []),
+    list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {
-      if (rec.kind !== "calendar" && rec.kind !== "event") return 0;
+      if (rec.kind !== "calendar" && rec.kind !== "event" && rec.kind !== "invite") return 0;
       if (rec.id) { const i = records.findIndex((r) => r.id === rec.id); if (i >= 0) records[i] = rec; return rec.id; }
       const id = ++recSeq; records.push({ ...rec, id }); return id;
     },

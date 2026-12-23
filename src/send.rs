@@ -74,6 +74,8 @@ pub struct Outgoing {
     pub date: i64,
     pub pgp_sign: bool,
     pub pgp_encrypt: bool,
+    /// an answer to an invitation (iCalendar, METHOD:REPLY)
+    pub calendar: String,
 }
 
 #[derive(Clone)]
@@ -156,7 +158,15 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
         Single(SinglePart),
         Multi(MultiPart),
     }
-    let body = if o.attachments.is_empty() {
+    let body = if !o.calendar.is_empty() {
+        // calendars look for the answer in a text/calendar part beside the text (RFC 6047)
+        let ct = header::ContentType::parse("text/calendar; charset=utf-8; method=REPLY").map_err(err)?;
+        Body::Multi(
+            MultiPart::alternative()
+                .singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
+                .singlepart(SinglePart::builder().header(ct).body(o.calendar.clone())),
+        )
+    } else if o.attachments.is_empty() {
         if o.is_html {
             Body::Multi(alt())
         } else {
@@ -269,6 +279,7 @@ pub fn outgoing_from_db(c: &Connection, id: i64) -> R<Outgoing> {
         date: m.header.date,
         pgp_sign: false,
         pgp_encrypt: false,
+        calendar: String::new(),
     })
 }
 
@@ -310,6 +321,8 @@ pub struct Compose {
     pub pgp_encrypt: bool,
     /// send at this time (ms) instead of now
     pub send_at: Option<i64>,
+    /// an answer to an invitation: the calendar part that the organizer's calendar reads
+    pub calendar: String,
     /// remind me if nobody replies within this many days (0 = no reminder)
     pub follow_up_days: i64,
 }
@@ -492,6 +505,7 @@ fn outgoing_of(m: &Compose, nm: &NewMessage) -> Outgoing {
         date: nm.date,
         pgp_sign: m.pgp_sign,
         pgp_encrypt: m.pgp_encrypt,
+        calendar: m.calendar.clone(),
     }
 }
 
@@ -538,8 +552,8 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
     filters::run_for_message(c, acc.id, sent_id, "afterSend")?;
     if acc.kind == "imap" {
         let sent_path: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [sent], |r| r.get(0)).unwrap_or_default();
-        // Gmail stores sent mail itself
-        if !sent_path.is_empty() && !acc.in_host.contains("gmail") {
+        // Gmail and Proton store sent mail themselves
+        if !sent_path.is_empty() && !acc.in_host.contains("gmail") && !net::is_bridge(&acc) {
             let _ = net::imap_append(c, &acc, &sent_path, &raw);
         }
     }
@@ -576,7 +590,8 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
         }
         // undo send and scheduled send: the message waits in the Outbox until its time,
         // and the scheduler sends it (also after a restart, if Tamurt was closed meanwhile)
-        let undo_secs = db::get_setting(&c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(10);
+        // an answer to an invitation goes at once: it can be changed by answering again
+        let undo_secs = if m.calendar.is_empty() { db::get_setting(&c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(10) } else { 0 };
         let scheduled = m.send_at.filter(|t| *t > db::now_ms() + 1000);
         if scheduled.is_some() || undo_secs > 0 {
             let send_at = scheduled.unwrap_or_else(|| db::now_ms() + undo_secs * 1000);

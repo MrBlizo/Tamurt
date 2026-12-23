@@ -29,51 +29,20 @@ pub struct DetectResult {
     pub outgoing: Option<ServerCfg>,
     pub oauth_provider: String,
     pub log: Vec<String>,
+    /// what to do at the provider before signing in
+    pub help: Option<crate::providers::SetupHelp>,
 }
 
-fn cfg(protocol: &str, host: &str, port: i64, security: &str, user: &str, auth: &str) -> ServerCfg {
+pub(crate) fn cfg(protocol: &str, host: &str, port: i64, security: &str, user: &str, auth: &str) -> ServerCfg {
     ServerCfg { protocol: protocol.into(), host: host.into(), port, security: security.into(), username: user.into(), auth: auth.into() }
 }
-
-fn known_provider(domain: &str, email: &str) -> Option<DetectResult> {
-    let d = domain.to_lowercase();
-    let (imap, pop, smtp, oauth): ((&str, i64, &str), Option<(&str, i64)>, (&str, i64, &str), &str) = match d.as_str() {
-        "gmail.com" | "googlemail.com" => (("imap.gmail.com", 993, "ssl"), Some(("pop.gmail.com", 995)), ("smtp.gmail.com", 465, "ssl"), "google"),
-        "outlook.com" | "hotmail.com" | "live.com" | "msn.com" | "outlook.fr" | "hotmail.co.uk" | "hotmail.fr" => {
-            (("outlook.office365.com", 993, "ssl"), Some(("outlook.office365.com", 995)), ("smtp.office365.com", 587, "starttls"), "microsoft")
-        }
-        "yahoo.com" | "ymail.com" | "yahoo.fr" | "yahoo.co.uk" => (("imap.mail.yahoo.com", 993, "ssl"), Some(("pop.mail.yahoo.com", 995)), ("smtp.mail.yahoo.com", 465, "ssl"), ""),
-        "icloud.com" | "me.com" | "mac.com" => (("imap.mail.me.com", 993, "ssl"), None, ("smtp.mail.me.com", 587, "starttls"), ""),
-        "aol.com" => (("imap.aol.com", 993, "ssl"), Some(("pop.aol.com", 995)), ("smtp.aol.com", 465, "ssl"), ""),
-        "gmx.com" | "gmx.net" | "gmx.de" => (("imap.gmx.com", 993, "ssl"), Some(("pop.gmx.com", 995)), ("mail.gmx.com", 587, "starttls"), ""),
-        "zoho.com" | "zohomail.com" => (("imap.zoho.com", 993, "ssl"), Some(("pop.zoho.com", 995)), ("smtp.zoho.com", 465, "ssl"), ""),
-        "fastmail.com" | "fastmail.fm" => (("imap.fastmail.com", 993, "ssl"), Some(("pop.fastmail.com", 995)), ("smtp.fastmail.com", 465, "ssl"), ""),
-        "yandex.com" | "yandex.ru" => (("imap.yandex.com", 993, "ssl"), Some(("pop.yandex.com", 995)), ("smtp.yandex.com", 465, "ssl"), ""),
-        "mail.com" => (("imap.mail.com", 993, "ssl"), Some(("pop.mail.com", 995)), ("smtp.mail.com", 587, "starttls"), ""),
-        "orange.fr" => (("imap.orange.fr", 993, "ssl"), Some(("pop.orange.fr", 995)), ("smtp.orange.fr", 465, "ssl"), ""),
-        _ => return None,
-    };
-    let auth = if oauth.is_empty() { "password" } else { "oauth2" };
-    let mut incoming = vec![cfg("imap", imap.0, imap.1, imap.2, email, auth)];
-    if let Some((h, p)) = pop {
-        incoming.push(cfg("pop3", h, p, "ssl", email, auth));
-    }
-    Some(DetectResult {
-        source: "provider".into(),
-        incoming,
-        outgoing: Some(cfg("smtp", smtp.0, smtp.1, smtp.2, email, auth)),
-        oauth_provider: oauth.into(),
-        log: vec![format!("Found settings for {d} in Tamurt's built-in provider list.")],
-    })
-}
-
 
 /// Who hosts a domain's mail, read from its MX servers.
 enum Host {
     /// a provider Tamurt knows, and a domain of the built-in list with its settings
     Known(&'static str, &'static str),
-    /// a host that ordinary mail apps can't reach directly
-    Unsupported(&'static str),
+    /// Proton Mail, reached through its Bridge app
+    Proton,
 }
 
 fn hosted_by(mx: &[String]) -> Option<Host> {
@@ -96,10 +65,14 @@ fn hosted_by(mx: &[String]) -> Option<Host> {
     if any(".yandex.net") || any(".yandex.ru") {
         return Some(Host::Known("Yandex Mail", "yandex.com"));
     }
+    if any(".infomaniak.ch") || any(".infomaniak.com") {
+        return Some(Host::Known("Infomaniak", "ik.me"));
+    }
+    if any(".mailbox.org") {
+        return Some(Host::Known("mailbox.org", "mailbox.org"));
+    }
     if any(".protonmail.ch") || any(".proton.me") {
-        return Some(Host::Unsupported(
-            "This address is on Proton Mail. Proton only lets mail apps in through its Proton Mail Bridge app (paid plans); with Bridge running, enter the server settings Bridge shows.",
-        ));
+        return Some(Host::Proton);
     }
     None
 }
@@ -236,9 +209,21 @@ fn port_open(host: &str, port: i64) -> bool {
 /// Finds server settings for an address: built-in list, the domain's own
 /// published autoconfig file, then guessing common host names and ports.
 pub fn autodetect(email: &str) -> R<DetectResult> {
+    let mut r = find_settings(email)?;
+    if r.help.is_none() {
+        r.help = r.incoming.first().and_then(|i| crate::providers::help_for(&i.host));
+    }
+    Ok(r)
+}
+
+fn find_settings(email: &str) -> R<DetectResult> {
+    use crate::providers::{self, known as known_provider};
     let domain = email.split('@').nth(1).ok_or("Please enter a full email address")?.trim().to_lowercase();
     if let Some(r) = known_provider(&domain, email) {
         return Ok(r);
+    }
+    if providers::is_proton(&domain) {
+        return Ok(providers::proton(email, vec![format!("{domain} is Proton Mail.")], providers::BRIDGE_IMAP, providers::BRIDGE_SMTP));
     }
     let mut log = vec![format!("{domain} is not in the built-in provider list.")];
     if let Ok(a) = agent() {
@@ -281,9 +266,9 @@ pub fn autodetect(email: &str) -> R<DetectResult> {
                         return Ok(r);
                     }
                 }
-                Some(Host::Unsupported(why)) => {
-                    log.push(why.to_string());
-
+                Some(Host::Proton) => {
+                    log.push(format!("{domain} is on Proton Mail."));
+                    return Ok(providers::proton(email, log, providers::BRIDGE_IMAP, providers::BRIDGE_SMTP));
                 }
                 None => {
                     // a hosting company: ask the database about the mail server's own domain
@@ -858,9 +843,116 @@ impl Write for AnyStream {
     }
 }
 
+// ---------------------------------------------------------------- servers on this computer
+//
+// Proton Mail Bridge is a mail server on the person's own computer. No authority can vouch for
+// 127.0.0.1, so it signs its certificate itself. Tamurt accepts such a certificate from this
+// computer only, remembers it the first time, and refuses a different one afterwards: another
+// program that takes Bridge's place must not get the password.
+
+pub fn this_computer(host: &str) -> bool {
+    matches!(host.trim(), "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Proton Mail Bridge, as opposed to an ordinary mail server someone runs on their own
+/// computer: Bridge stays off the standard ports.
+pub fn is_bridge(acc: &Account) -> bool {
+    this_computer(&acc.in_host) && !matches!(acc.in_port, 143 | 993)
+}
+
+fn pin_key(host: &str, port: i64) -> String {
+    format!("tls.local.{}:{port}", host.trim())
+}
+
+/// Forgets the remembered certificates of an account's servers on this computer
+/// (the person is testing the connection, so a new certificate is expected).
+fn forget_pins(conn: &Connection, acc: &Account) {
+    for (h, p) in [(&acc.in_host, acc.in_port), (&acc.out_host, acc.out_port)] {
+        if this_computer(h) {
+            let _ = conn.execute("DELETE FROM settings WHERE key=?1", [pin_key(h, p)]);
+        }
+    }
+}
+
+/// Makes a connection secure. Certificates are always checked, except as described above.
+fn secure(conn: &Connection, host: &str, port: i64, stream: TcpStream) -> R<native_tls::TlsStream<TcpStream>> {
+    let failed = |e: native_tls::HandshakeError<TcpStream>| format!("Secure connection failed: {e}");
+    if !this_computer(host) {
+        return native_tls::TlsConnector::new().map_err(err)?.connect(host, stream).map_err(failed);
+    }
+    let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build().map_err(err)?;
+    let s = tls.connect(host, stream).map_err(failed)?;
+    let der = s.peer_certificate().map_err(err)?.ok_or("The server on this computer sent no certificate.")?.to_der().map_err(err)?;
+    let print = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&der));
+    let key = pin_key(host, port);
+    match db::get_setting(conn, &key).and_then(|v| v.as_str().map(String::from)) {
+        Some(known) if known == print => {}
+        Some(_) => {
+            return Err(format!(
+                "The mail server on this computer ({host}:{port}) has a new certificate, so Tamurt did not send your password. This is normal after Proton Mail Bridge was installed again: open Account Settings for this account and click Test Connection to accept it."
+            ))
+        }
+        None => db::set_setting(conn, &key, &serde_json::json!(print))?,
+    }
+    Ok(s)
+}
+
+/// The library that sends mail can't compare certificates itself, so this looks at the one of
+/// an outgoing server on this computer first.
+fn check_local_smtp(conn: &Connection, acc: &Account) -> R<()> {
+    if !this_computer(&acc.out_host) || acc.out_security == "none" {
+        return Ok(());
+    }
+    let mut stream = tcp(&acc.out_host, acc.out_port)?;
+    if acc.out_security == "starttls" {
+        let mut r = BufReader::new(stream);
+        let answer = |r: &mut BufReader<TcpStream>, say: &[u8], want: &str| -> R<()> {
+            r.get_mut().write_all(say).map_err(err)?;
+            loop {
+                let mut l = String::new();
+                if r.read_line(&mut l).map_err(err)? == 0 || !l.starts_with(want) {
+                    return Err(format!("The outgoing server on this computer did not accept a secure connection. {}", l.trim()));
+                }
+                if l.as_bytes().get(3) != Some(&b'-') {
+                    return Ok(());
+                }
+            }
+        };
+        answer(&mut r, b"", "220")?;
+        answer(&mut r, b"EHLO tamurt\r\n", "250")?;
+        answer(&mut r, b"STARTTLS\r\n", "220")?;
+        stream = r.into_inner();
+    }
+    let mut s = secure(conn, &acc.out_host, acc.out_port, stream)?;
+    let _ = s.write_all(b"QUIT\r\n");
+    let _ = s.shutdown();
+    Ok(())
+}
+
+fn smtp_tls(acc: &Account) -> R<lettre::transport::smtp::client::Tls> {
+    use lettre::transport::smtp::client::{Tls, TlsParameters};
+    let local = this_computer(&acc.out_host);
+    let params = TlsParameters::builder(acc.out_host.clone())
+        .dangerous_accept_invalid_certs(local)
+        .dangerous_accept_invalid_hostnames(local)
+        .build()
+        .map_err(err)?;
+    Ok(match acc.out_security.as_str() {
+        "ssl" => Tls::Wrapper(params),
+        "starttls" => Tls::Required(params),
+        _ => Tls::None,
+    })
+}
+
 fn tcp(host: &str, port: i64) -> R<TcpStream> {
     let addr = (host, port as u16).to_socket_addrs().map_err(|e| format!("Can't find server {host}: {e}"))?.next().ok_or("No address")?;
-    let s = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|e| format!("Can't connect to {host}:{port}: {e}"))?;
+    let s = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|e| {
+        if this_computer(host) {
+            format!("Nothing answers on this computer at {host}:{port}. If this is a Proton account, start Proton Mail Bridge; Tamurt then connects by itself.")
+        } else {
+            format!("Can't connect to {host}:{port}: {e}")
+        }
+    })?;
     s.set_read_timeout(Some(READ_TIMEOUT)).ok();
     Ok(s)
 }
@@ -941,12 +1033,11 @@ pub fn wake_all() {
 
 /// Like imap_connect, plus a handle on the network connection (to cut it when waking up).
 pub fn imap_connect_kept(conn: &Connection, acc: &Account) -> R<(ImapSession, Option<TcpStream>)> {
-    let tls = native_tls::TlsConnector::new().map_err(err)?;
     let stream = tcp(&acc.in_host, acc.in_port)?;
     let handle = stream.try_clone().ok();
     let client = match acc.in_security.as_str() {
         "ssl" => {
-            let s = tls.connect(&acc.in_host, stream).map_err(|e| format!("Secure connection failed: {e}"))?;
+            let s = secure(conn, &acc.in_host, acc.in_port, stream)?;
             let mut c = imap::Client::new(AnyStream::tls(s));
             c.read_greeting().map_err(err)?;
             c
@@ -968,7 +1059,7 @@ pub fn imap_connect_kept(conn: &Connection, acc: &Account) -> R<(ImapSession, Op
                     break;
                 }
             }
-            let s = tls.connect(&acc.in_host, r.into_inner()).map_err(|e| format!("Secure connection failed: {e}"))?;
+            let s = secure(conn, &acc.in_host, acc.in_port, r.into_inner())?;
             imap::Client::new(AnyStream::tls(s))
         }
         _ => {
@@ -1066,6 +1157,8 @@ pub fn hidden_folder(provider: &str, path: &str) -> bool {
             let top = path.split('/').next().unwrap_or(path);
             matches!(top, "Notes" | "Outbox" | "Sync Issues" | "Journal" | "Conversation History" | "Calendar" | "Contacts" | "Tasks")
         }
+        // Proton repeats every email in these two
+        "bridge" => matches!(path, "All Mail" | "Starred"),
         _ => false,
     }
 }
@@ -1075,6 +1168,8 @@ fn provider_of(acc: &Account) -> &'static str {
         "gmail"
     } else if is_outlook(acc) {
         "outlook"
+    } else if is_bridge(acc) {
+        "bridge"
     } else {
         ""
     }
@@ -2016,10 +2111,9 @@ impl Pop {
 }
 
 fn pop_connect(conn: &Connection, acc: &Account) -> R<Pop> {
-    let tls = native_tls::TlsConnector::new().map_err(err)?;
     let stream = tcp(&acc.in_host, acc.in_port)?;
     let mut pop = match acc.in_security.as_str() {
-        "ssl" => Pop { r: BufReader::new(AnyStream::tls(tls.connect(&acc.in_host, stream).map_err(err)?)) },
+        "ssl" => Pop { r: BufReader::new(AnyStream::tls(secure(conn, &acc.in_host, acc.in_port, stream)?)) },
         _ => Pop { r: BufReader::new(AnyStream::plain(stream)) },
     };
     let greet = pop.line()?;
@@ -2029,7 +2123,7 @@ fn pop_connect(conn: &Connection, acc: &Account) -> R<Pop> {
     if acc.in_security == "starttls" {
         pop.cmd("STLS")?;
         let Wire::Plain(s) = pop.r.into_inner().wire else { return Err("STLS failed".into()) };
-        pop = Pop { r: BufReader::new(AnyStream::tls(tls.connect(&acc.in_host, s).map_err(err)?)) };
+        pop = Pop { r: BufReader::new(AnyStream::tls(secure(conn, &acc.in_host, acc.in_port, s)?)) };
     }
     let user = if acc.username.is_empty() { acc.email.clone() } else { acc.username.clone() };
     if acc.auth == "oauth2" {
@@ -2076,7 +2170,6 @@ pub fn pop_sync(conn: &Connection, acc: &Account) -> R<Incoming> {
 
 pub fn smtp_send(conn: &Connection, acc: &Account, email: &lettre::Message) -> R<()> {
     use lettre::transport::smtp::authentication::{Credentials, Mechanism};
-    use lettre::transport::smtp::client::{Tls, TlsParameters};
     use lettre::{SmtpTransport, Transport};
     let user = if !acc.out_username.is_empty() { acc.out_username.clone() } else if !acc.username.is_empty() { acc.username.clone() } else { acc.email.clone() };
     let (secret, mechs) = if acc.auth == "oauth2" {
@@ -2084,12 +2177,8 @@ pub fn smtp_send(conn: &Connection, acc: &Account, email: &lettre::Message) -> R
     } else {
         (acc.password.clone(), vec![Mechanism::Plain, Mechanism::Login])
     };
-    let params = TlsParameters::new(acc.out_host.clone()).map_err(err)?;
-    let tls = match acc.out_security.as_str() {
-        "ssl" => Tls::Wrapper(params),
-        "starttls" => Tls::Required(params),
-        _ => Tls::None,
-    };
+    check_local_smtp(conn, acc)?;
+    let tls = smtp_tls(acc)?;
     let mut b = SmtpTransport::builder_dangerous(&acc.out_host).port(acc.out_port as u16).tls(tls).timeout(Some(Duration::from_secs(30)));
     if !secret.is_empty() {
         b = b.credentials(Credentials::new(user, secret)).authentication(mechs);
@@ -2100,6 +2189,7 @@ pub fn smtp_send(conn: &Connection, acc: &Account, email: &lettre::Message) -> R
 
 /// Tries logging in to the incoming and outgoing servers.
 pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
+    forget_pins(conn, acc);
     let mut log = vec![];
     match acc.kind.as_str() {
         "imap" => {
@@ -2117,13 +2207,8 @@ pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
         _ => {}
     }
     if !acc.out_host.is_empty() {
-        use lettre::transport::smtp::client::{Tls, TlsParameters};
-        let params = TlsParameters::new(acc.out_host.clone()).map_err(err)?;
-        let tls = match acc.out_security.as_str() {
-            "ssl" => Tls::Wrapper(params),
-            "starttls" => Tls::Required(params),
-            _ => Tls::None,
-        };
+        check_local_smtp(conn, acc)?;
+        let tls = smtp_tls(acc)?;
         let t = lettre::SmtpTransport::builder_dangerous(&acc.out_host).port(acc.out_port as u16).tls(tls).timeout(Some(Duration::from_secs(15))).build();
         match t.test_connection() {
             Ok(true) => log.push("Outgoing (SMTP): server answers.".into()),
@@ -2190,7 +2275,7 @@ mod sign_in_tests {
         assert!(matches!(hosted_by(&m365), Some(Host::Known("Microsoft 365", "outlook.com"))));
         let new_google = parse_mx(r#"{"Answer":[{"type":15,"data":"1 smtp.google.com."}]}"#);
         assert!(matches!(hosted_by(&new_google), Some(Host::Known("Google Workspace", _))));
-        assert!(matches!(hosted_by(&["mail.protonmail.ch".to_string()]), Some(Host::Unsupported(_))));
+        assert!(matches!(hosted_by(&["mail.protonmail.ch".to_string()]), Some(Host::Proton)));
         assert!(hosted_by(&["mx1.mail.hostpoint.ch".to_string()]).is_none());
         assert!(parse_mx("{}").is_empty() && parse_mx("nonsense").is_empty());
     }

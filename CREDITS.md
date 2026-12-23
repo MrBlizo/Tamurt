@@ -9,6 +9,7 @@ calendar data are original to Tamurt.
 |---|---|---|
 | Tauri 2 (tauri, wry, tao) | Desktop window and bridge between Rust and the UI | MIT / Apache-2.0 |
 | webview2-com, windows-rs | Window screenshots on Windows | MIT / Apache-2.0 |
+| chrono-tz, Unicode CLDR windowsZones | Time zones in invitations and Outlook events | MIT / Apache-2.0, Unicode-3.0 |
 | React, React DOM | User interface | MIT |
 | Vite, TypeScript | Building the user interface | MIT / Apache-2.0 |
 | Lucide icons (lucide-react) | Toolbar and menu icons | ISC |

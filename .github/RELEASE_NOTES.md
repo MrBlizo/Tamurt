@@ -1,9 +1,9 @@
-**Tamurt 1.1.1.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 1.2.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.1.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
-- **Microsoft Store package:** `Tamurt-1.1.1-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
-- **Android 7+:** `Tamurt-1.1.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Windows 10/11:** `Tamurt_1.2.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Microsoft Store package:** `Tamurt-1.2.0-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
+- **Android 7+:** `Tamurt-1.2.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -15,8 +15,11 @@
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
 
-### New in 1.1.1
-- **Attachments on Android:** the Reply buttons no longer cover them. They sit in one row you can swipe, with larger cards, and an open file now offers another app too.
+### New in 1.2
+- **Answer meeting invitations:** an invitation shows what, when, where and who, and warns when you already have something at that time. Accept, Maybe or Decline reaches the organizer's calendar and updates yours. A changed event asks again, and a cancelled one can be removed.
+- **Proton Mail** on Windows, through Proton Mail Bridge (needs a paid Proton plan). Tamurt finds a running Bridge by itself.
+- **More providers, with step-by-step help** in Account Setup: Infomaniak, Bluewin, Free, SFR, La Poste, WEB.DE, GMX, T-Online, Posteo, mailbox.org, Libero and Seznam. Yahoo, iCloud, AOL, Fastmail and Zoho now explain where to get an app password.
+- **Attachments on Android:** the Reply buttons no longer cover them. They sit in one row you can swipe, with larger cards.
 
 ### New in 1.1
 - **Open files inside Tamurt:** PDF, Word, Excel, PowerPoint, pictures, text, CSV and saved emails, with zoom, search and, on Windows, printing (not for spreadsheets). Each file opens sealed off from the internet and from your mail. Old `.doc` and `.ppt` files still open in another app.

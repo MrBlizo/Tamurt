@@ -622,6 +622,51 @@ fn waking_up_ends_a_dead_wait_at_once() {
     assert_eq!(t.join().unwrap(), Ok(true), "new mail is pushed again");
 }
 
+/// Proton Mail Bridge signs its own certificate. It is accepted from this computer, remembered,
+/// and a different one is refused before the password goes out, until the person tests again.
+#[test]
+fn a_mail_server_on_this_computer_with_its_own_certificate() {
+    let (c, mut acc) = need_server!("bridge");
+    acc.in_security = "starttls".into();
+    (acc.out_host, acc.out_port, acc.out_security) = ("127.0.0.1".into(), acc.in_port + 1, "starttls".into());
+    let log = net::test_account(&c, &acc).unwrap();
+    assert!(log.iter().any(|l| l.contains("signed in")) && log.iter().any(|l| l.contains("server answers")), "{log:?}");
+    let pins = || -> Vec<(String, String)> {
+        let mut st = c.prepare("SELECT key, value FROM settings WHERE key LIKE 'tls.local.%' ORDER BY key").unwrap();
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().flatten().collect();
+        v
+    };
+    let first = pins();
+    assert_eq!(first.len(), 2, "one for incoming, one for outgoing");
+    net::imap_connect(&c, &acc).unwrap().logout().unwrap();
+
+    // an answer to an invitation goes out through it
+    let mail = crate::send::build_lettre(&crate::send::Outgoing {
+        from: "Me <me@example.com>".into(), to: vec!["sara@example.com".into()], subject: "Accepted: Bridge test".into(), text: "Yes".into(),
+        calendar: "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n".into(), ..Default::default()
+    })
+    .unwrap();
+    net::smtp_send(&c, &acc, &mail).unwrap();
+
+    c.execute("UPDATE settings SET value='\"00\"' WHERE key LIKE 'tls.local.%'", []).unwrap();
+    let e = net::imap_connect(&c, &acc).err().expect("another certificate is refused");
+    assert!(e.contains("new certificate") && e.contains("Test Connection"), "{e}");
+    assert!(net::smtp_send(&c, &acc, &mail).unwrap_err().contains("new certificate"));
+    net::test_account(&c, &acc).unwrap();
+    assert_eq!(pins(), first, "accepted again after the person's own test");
+}
+
+/// Any other server still needs a certificate that an authority signed.
+#[test]
+fn a_self_signed_certificate_from_elsewhere_is_refused() {
+    let (c, mut acc) = need_server!("elsewhere");
+    acc.in_security = "starttls".into();
+    // the same machine under a name that is not "this computer"
+    acc.in_host = "127.0.0.2".into();
+    let e = net::imap_connect(&c, &acc).err().unwrap();
+    assert!(!e.contains("new certificate"), "{e}");
+}
+
 /// The test server says "still here" every second: the wait must end on time all the same.
 #[test]
 fn a_wait_ends_on_time_on_a_talkative_server() {
