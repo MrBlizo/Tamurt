@@ -141,9 +141,9 @@
     move_code: () => { const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"; let x = 7; const r = () => abc[(x = (x * 1103515245 + 12345) % 2147483648) % 64]; return Array.from({ length: 9 }, (_, i) => `TMRT1:beef:${i + 1}:9:${Array.from({ length: i === 8 ? 130 : 420 }, r).join("")}`); },
     move_read: ({ pieces }) => { window.__pieces = pieces; return [["test@gmail.com", "me@outlook.com"], []]; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
-    list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" || kind === "search" || kind === "note" || kind === "quickstep" || kind === "blocked" ? records.filter((r) => r.kind === kind) : []),
+    list_records: ({ kind }) => (["calendar", "event", "task", "snippet", "contact", "book", "filter", "invite", "search", "note", "quickstep", "blocked"].includes(kind) && (window.__kinds || kind !== "filter") ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {
-      if (!["calendar", "event", "invite", "search", "note", "quickstep"].includes(rec.kind)) return 0;
+      if (!["calendar", "event", "task", "snippet", "contact", "book", "invite", "search", "note", "quickstep", ...(window.__kinds || [])].includes(rec.kind)) return 0;
       if (rec.id) { const i = records.findIndex((r) => r.id === rec.id); if (i >= 0) records[i] = rec; return rec.id; }
       const id = ++recSeq; records.push({ ...rec, id }); return id;
     },
@@ -158,6 +158,14 @@
     },
     calendar_sync_off: ({ accountId }) => { allAccounts.find((x) => x.id === accountId).calendarSync = false; return null; },
     calendar_sync_now: () => [],
+    change_series: (a) => { (window.__series = window.__series || []).push(a); return null; },
+    series_master: () => ({ title: "Group meeting", start: now - 86400000 * 28, end: now - 86400000 * 28 + 3600000, repeat: "custom", rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU", repeatUntil: null }),
+    dav_add: (a) => { window.__dav = a; if (a.password === "wrong") throw "The server didn't accept the user name or password."; allAccounts.push({ ...allAccounts[0], id: 77, name: a.name || a.username, email: a.username, kind: "dav", inHost: a.calendars, calendarSync: true, oauthProvider: "" }); return "2 calendars and 1 address book synced (41 items)."; },
+    web_calendar_add: (a) => { window.__web = a; if (!/ics/.test(a.url)) throw "That address is a web page, not a calendar."; records.push({ id: ++recSeq, kind: "calendar", parentId: 0, data: { name: a.name || "Holidays", color: "#8a4fd1", visible: true, readOnly: true, sync: { url: a.url, provider: "web" } } }); return 12; },
+    import_calendar: (a) => { window.__import = a; return 3; },
+    export_calendar: () => "C:\\Users\\me\\Downloads\\Home.ics",
+    find_message: ({ messageId }) => { const m = msgs.find((x) => x.messageId === messageId); return m ? [m.folderId, m.id] : null; },
+    pause_account: ({ id, paused }) => { settings["account.prefs"] = { ...(settings["account.prefs"] || {}), [id]: { ...(settings["account.prefs"]?.[id] || {}), paused } }; return settings["account.prefs"]; },
     // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
     take_shared: () => {
       if (window.__mailLinks?.length) return { to: [], cc: [], bcc: [], subject: "", text: "", files: [], skipped: [], ...window.__mailLinks.shift() };

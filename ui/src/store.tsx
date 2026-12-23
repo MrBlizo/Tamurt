@@ -81,6 +81,7 @@ export const DEFAULTS: Record<string, any> = {
   "compose.ownWindow": false,
   "notify.primaryOnly": true,
   "notify.quiet": QUIET,
+  "cal.phoneView": "day",
   "account.prefs": {},
   "lock.enabled": false,
   "lock.minutes": 10,
@@ -103,7 +104,7 @@ interface Ctx {
   /** closes a window of its own; in the main window nothing happens */
   leave: () => void;
   boot: Boot | null;
-  accounts: Account[];
+  accounts: Account[]; davAccounts: Account[];
   folders: Folder[];
   tags: Tag[];
   tagRecs: Rec<Tag>[];
@@ -162,6 +163,9 @@ export const tell = (event: string, value?: any) => { emit("tamurt-" + event, { 
 export function AppProvider({ children, own = false }: { children: React.ReactNode; own?: boolean }) {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  // calendar servers are accounts too, but have no mail: the mail screens never see them
+  const [davAccounts, setDav] = useState<Account[]>([]);
+  const keepAccounts = (l: Account[]) => { setAccounts(l.filter((a) => a.kind !== "dav")); setDav(l.filter((a) => a.kind === "dav")); };
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tagRecs, setTagRecs] = useState<Rec<Tag>[]>([]);
   const [identities, setIdentities] = useState<Rec<Identity>[]>([]);
@@ -184,7 +188,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
 
   const refresh = useCallback(async () => {
     const [a, f, t, i] = await Promise.all([api.accounts(), api.folders(), api.records<Tag>("tag"), api.records<Identity>("identity")]);
-    setAccounts(a);
+    keepAccounts(a);
     setFolders(f);
     setTagRecs(t);
     setIdentities(i);
@@ -193,7 +197,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   useEffect(() => {
     api.bootstrap().then((b) => {
       setBoot(b);
-      setAccounts(b.accounts);
+      keepAccounts(b.accounts);
       setFolders(b.folders);
       setTagRecs(b.tags);
       setIdentities(b.identities);
@@ -400,7 +404,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
 
   const value: Ctx = {
     own, leave,
-    boot, accounts, folders, tags, tagRecs, identities, settings, dataVersion, setting, setSetting, refresh, invalidate,
+    boot, accounts, davAccounts, folders, tags, tagRecs, identities, settings, dataVersion, setting, setSetting, refresh, invalidate,
     tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dismissToast, dialog,
     openDialog: (kind, props) => setDialog({ kind, props }), closeDialog: () => setDialog(null),
     composes, openCompose, closeCompose, setComposeMin, getNewMail, checking, status, setStatus, pushUndo, undo,

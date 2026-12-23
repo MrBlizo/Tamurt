@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface Account {
-  id: number; name: string; email: string; fullName: string; kind: "demo" | "local" | "imap" | "pop3";
+  id: number; name: string; email: string; fullName: string; kind: "demo" | "local" | "imap" | "pop3" | "dav";
   inHost: string; inPort: number; inSecurity: string; outHost: string; outPort: number; outSecurity: string;
   username: string; outUsername: string; hasPassword: boolean; auth: string; oauthProvider: string; oauthSignedIn: boolean;
   checkOnStart: boolean; checkEvery: number; leaveOnServer: boolean; junkEnabled: boolean; junkMove: boolean; junkMarkRead: boolean; sortOrder: number; focused?: boolean; calendarSync?: boolean;
@@ -47,7 +47,7 @@ export interface SetupHelp { title: string; steps: string[]; link: string; linkL
 export interface InvitePerson { name: string; email: string; status: string }
 export interface Invite {
   method: string; uid: string; sequence: number; title: string; location: string; description: string; join: string;
-  start: number; end: number; allDay: boolean; repeat: string; repeatUntil: number | null; oneDay: boolean;
+  start: number; end: number; allDay: boolean; repeat: string; rrule?: string; zone?: string; repeatUntil: number | null; oneDay: boolean;
   organizer: InvitePerson | null; people: InvitePerson[]; me: string; myStatus: string;
 }
 export interface BackupInfo { made: number; version: string; whole: boolean; accounts: string[]; emails: number; contacts: number; events: number }
@@ -160,6 +160,14 @@ export const api = {
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),
   calendarSyncOff: (accountId: number) => invoke<void>("calendar_sync_off", { accountId }),
+  davAdd: (a: { name: string; calendars: string; contacts: string; username: string; password: string }) => invoke<string>("dav_add", a),
+  davChange: (id: number, name: string, password: string) => invoke("dav_change", { id, name, password }),
+  webCalendarAdd: (url: string, name: string) => invoke<number>("web_calendar_add", { url, name }),
+  changeSeries: (id: number, day: number, scope: string, data: any | null) => invoke("change_series", { id, day, scope, data }),
+  seriesMaster: (id: number) => invoke<any>("series_master", { id }),
+  importCalendar: (calendarId: number, text: string) => invoke<number>("import_calendar", { calendarId, text }),
+  exportCalendar: (calendarId: number) => invoke<string>("export_calendar", { calendarId }),
+  findMessage: (messageId: string) => invoke<[number, number] | null>("find_message", { messageId }),
   calendarSyncNow: () => invoke<string[]>("calendar_sync_now"),
   saveDraft: (m: Compose) => invoke<number>("save_draft", { m }),
   saveTemplate: (m: Compose) => invoke<number>("save_template", { m }),

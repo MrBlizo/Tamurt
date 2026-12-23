@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, CalendarPlus, CalendarX, Check, Clock, HelpCircle, Loader2, MapPin, Repeat, Users, Video, X } from "lucide-react";
+import { repeatText } from "../Repeat";
 import { api, AttachmentInfo, errText, FullMessage, Invite, Rec } from "../../api";
 import { useApp } from "../../store";
 import { EventData, expandEvents, fmtTime, sameDay } from "../../util";
@@ -10,7 +11,6 @@ type Ev = Rec<EventData & { inviteUid?: string }>;
 
 const SAID: Record<Status, string> = { accepted: "You accepted", tentative: "You answered maybe", declined: "You declined" };
 const DID: Record<string, string> = { accepted: "accepted", tentative: "answered maybe to", declined: "declined" };
-const REPEAT: Record<string, string> = { daily: "Every day", weekdays: "Every weekday", weekly: "Every week", monthly: "Every month", yearly: "Every year", other: "Repeats" };
 export const isInvite = (a: AttachmentInfo) => a.mime === "text/calendar" || a.mime === "application/ics" || /\.ics$/i.test(a.filename);
 
 const inviteKey = (i: Invite) => (i.uid || `${i.title}-${i.start}`) + (i.oneDay ? `#${i.start}` : "");
@@ -79,7 +79,7 @@ export function InviteCard({ m, onRead }: { m: FullMessage; onRead: () => void }
     }
     const data: any = {
       reminder: app.setting<number>("cal.defaultReminder"), category: "", ...had?.data, inviteUid: uid, title: inv.title, location: inv.location || inv.join, description: inv.description,
-      start: inv.start, end: inv.end, allDay: inv.allDay, repeat: inv.repeat === "other" ? "none" : inv.repeat, repeatUntil: inv.repeatUntil, status: status === "tentative" ? "tentative" : "confirmed",
+      start: inv.start, end: inv.end, allDay: inv.allDay, repeat: inv.repeat, rrule: inv.rrule || "", ...(inv.zone ? { zone: inv.zone } : {}), repeatUntil: inv.repeatUntil, status: status === "tentative" ? "tentative" : "confirmed",
     };
     // an event that a synced calendar already has stays as the server keeps it
     if (had && synced.has(had.parentId) && had.data.inviteUid !== uid) return;
@@ -144,7 +144,7 @@ export function InviteCard({ m, onRead }: { m: FullMessage; onRead: () => void }
         {inv.method === "reply" && <div className="invite-flag">{inv.people[0]?.name || inv.people[0]?.email || m.fromName} {DID[inv.people[0]?.status] || "answered"} this invitation</div>}
         <h3>{inv.title}</h3>
         <div className="invite-line"><Clock size={14} /><span>{whenText(inv)}</span></div>
-        {inv.repeat !== "none" && <div className="invite-line"><Repeat size={14} /><span>{REPEAT[inv.repeat]}{inv.repeatUntil ? ` until ${new Date(inv.repeatUntil).toLocaleDateString()}` : ""}{inv.repeat === "other" ? ". Tamurt's calendar can't repeat it the same way, so it adds the first day only." : ""}</span></div>}
+        {inv.repeat !== "none" && <div className="invite-line"><Repeat size={14} /><span>{repeatText({ ...inv, repeat: inv.repeat as any })}</span></div>}
         {inv.location && inv.location !== inv.join && <div className="invite-line"><MapPin size={14} /><span>{inv.location}</span></div>}
         {inv.method !== "reply" && organizer && (
           <div className="invite-line"><Users size={14} /><span>

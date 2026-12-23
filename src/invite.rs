@@ -31,8 +31,11 @@ pub struct Invite {
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
-    /// as in Tamurt's calendar; "other" when Tamurt's calendar can't repeat that way
+    /// as in Tamurt's calendar (ical::read_rule)
     pub repeat: String,
+    pub rrule: String,
+    /// the zone whose clocks a repeating event follows
+    pub zone: String,
     pub repeat_until: Option<i64>,
     /// one day of a repeating event
     pub one_day: bool,
@@ -217,55 +220,6 @@ pub(crate) fn duration(v: &str) -> i64 {
     total * 1000
 }
 
-/// RRULE as one of the repeats Tamurt's calendar has, and its last day.
-fn repeat(rule: &str, start: i64) -> (String, Option<i64>) {
-    let part = |k: &str| rule.split(';').filter_map(|p| p.split_once('=')).find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.to_ascii_uppercase());
-    let days = part("BYDAY").unwrap_or_default();
-    let mut list: Vec<&str> = days.split(',').filter(|d| !d.is_empty()).collect();
-    list.sort_unstable();
-    let first = Local.timestamp_millis_opt(start).single().unwrap_or_default();
-    let odd = part("INTERVAL").is_some_and(|i| i != "1") || part("BYSETPOS").is_some();
-    let kind = match part("FREQ").unwrap_or_default().as_str() {
-        _ if odd => "other",
-        "DAILY" if list.is_empty() => "daily",
-        "DAILY" | "WEEKLY" if list == ["FR", "MO", "TH", "TU", "WE"] => "weekdays",
-        "WEEKLY" if list.len() <= 1 => "weekly",
-        "MONTHLY" if list.is_empty() && !part("BYMONTHDAY").is_some_and(|d| d.contains(',') || d.starts_with('-')) => "monthly",
-        "YEARLY" if list.is_empty() => "yearly",
-        _ => "other",
-    };
-    let until = part("UNTIL").and_then(|u| {
-        let day = u.get(..8)?;
-        if u.ends_with('Z') {
-            NaiveDateTime::parse_from_str(&u, "%Y%m%dT%H%M%SZ").ok().map(|t| t.and_utc().timestamp_millis())
-        } else {
-            NaiveDate::parse_from_str(day, "%Y%m%d").ok().map(|d| crate::calsync::local_midnight(d) + 86_399_000)
-        }
-    });
-    let counted = part("COUNT").and_then(|c| c.parse::<u32>().ok()).filter(|c| (1..=5000).contains(c)).and_then(|c| {
-        let more = c - 1;
-        let last = match kind {
-            "daily" => first.checked_add_signed(Duration::days(more as i64)),
-            "weekly" => first.checked_add_signed(Duration::weeks(more as i64)),
-            "monthly" => first.checked_add_months(chrono::Months::new(more)),
-            "yearly" => first.checked_add_months(chrono::Months::new(more * 12)),
-            "weekdays" => {
-                let (mut d, mut left) = (first, more);
-                while left > 0 {
-                    d += Duration::days(1);
-                    if !matches!(d.weekday(), Weekday::Sat | Weekday::Sun) {
-                        left -= 1;
-                    }
-                }
-                Some(d)
-            }
-            _ => None,
-        }?;
-        Some(last.timestamp_millis() + 1000)
-    });
-    (kind.into(), until.or(counted))
-}
-
 /// The lines of the event: the repeating event itself rather than one changed day of it.
 fn event(lines: &[String]) -> Option<&[String]> {
     let mut found: Option<&[String]> = None;
@@ -309,7 +263,7 @@ pub fn read(text: &str, mine: &[String]) -> Option<Invite> {
     let ev = event(&lines)?;
     let method = lines.iter().filter_map(|l| prop(l)).find(|p| p.name == "METHOD").map(|p| p.value.trim().to_ascii_lowercase()).unwrap_or_default();
     let mut i = Invite { method: if method.is_empty() { "publish".into() } else { method }, repeat: "none".into(), ..Default::default() };
-    let (mut rule, mut len, mut end) = (String::new(), None, None);
+    let (mut rule, mut len, mut end, mut start_zone) = (String::new(), None, None, String::new());
     for p in own(ev) {
         match p.name.as_str() {
             "UID" => i.uid = p.value.trim().into(),
@@ -321,7 +275,10 @@ pub fn read(text: &str, mine: &[String]) -> Option<Invite> {
             "RRULE" => rule = p.value.into(),
             "DURATION" => len = Some(duration(p.value)),
             "STATUS" if p.value.trim().eq_ignore_ascii_case("CANCELLED") => i.method = "cancel".into(),
-            "DTSTART" => (i.start, i.all_day) = when(&p, &lines)?,
+            "DTSTART" => {
+                (i.start, i.all_day) = when(&p, &lines)?;
+                start_zone = zone(p.param("TZID")).map(|z| z.name().to_string()).unwrap_or_default();
+            }
             "DTEND" => end = when(&p, &lines).map(|w| w.0),
             "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" | "X-MICROSOFT-ONLINEMEETINGEXTERNALLINK" if is_link(p.value.trim()) => i.join = p.value.trim().into(),
             "ORGANIZER" => i.organizer = Some(Person { name: plain(p.param("CN")), email: address(p.value), status: String::new() }),
@@ -340,7 +297,8 @@ pub fn read(text: &str, mine: &[String]) -> Option<Invite> {
         i.end += 86_400_000;
     }
     if !rule.is_empty() && !i.one_day {
-        (i.repeat, i.repeat_until) = repeat(&rule, i.start);
+        (i.repeat, i.rrule, i.repeat_until) = crate::ical::read_rule(&rule, i.start);
+        i.zone = start_zone;
     }
     if i.join.is_empty() && is_link(&i.location) {
         i.join = i.location.clone();
@@ -474,20 +432,18 @@ mod tests {
     }
 
     #[test]
-    fn repeats_become_tamurts_or_say_that_they_can_not() {
+    fn repeats_become_tamurts() {
         let r = |rule: &str| {
-            let i = read(&outlook("UTC", "20270112T100000", &format!("RRULE:{rule}\n")), &[]).unwrap();
-            (i.repeat, i.repeat_until.map(|u| (u - i.start) / 86_400_000))
+            let i = read(&outlook("Europe/Zurich", "20270112T100000", &format!("RRULE:{rule}\n")), &[]).unwrap();
+            assert_eq!(i.zone, "Europe/Zurich");
+            (i.repeat, i.rrule, i.repeat_until.map(|u| (u - i.start) / 86_400_000))
         };
-        assert_eq!(r("FREQ=WEEKLY;INTERVAL=1;BYDAY=TU;WKST=MO"), ("weekly".into(), None));
-        assert_eq!(r("FREQ=WEEKLY;COUNT=3;BYDAY=TU"), ("weekly".into(), Some(14)));
-        assert_eq!(r("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=5"), ("weekdays".into(), Some(6)), "over a weekend");
-        assert_eq!(r("FREQ=DAILY;UNTIL=20270115T100000Z"), ("daily".into(), Some(3)));
+        assert_eq!(r("FREQ=WEEKLY;INTERVAL=1;BYDAY=TU;WKST=MO"), ("weekly".into(), "".into(), None));
+        assert_eq!(r("FREQ=WEEKLY;COUNT=3;BYDAY=TU"), ("custom".into(), "FREQ=WEEKLY;COUNT=3;BYDAY=TU".into(), None));
+        assert_eq!(r("FREQ=DAILY;UNTIL=20270115T100000Z"), ("daily".into(), "".into(), Some(3)));
         assert_eq!(r("FREQ=MONTHLY;BYMONTHDAY=12").0, "monthly");
         assert_eq!(r("FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=12").0, "yearly");
-        for odd in ["FREQ=WEEKLY;INTERVAL=2;BYDAY=TU", "FREQ=WEEKLY;BYDAY=TU,TH", "FREQ=MONTHLY;BYDAY=2TU", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=HOURLY"] {
-            assert_eq!(r(odd).0, "other", "{odd}");
-        }
+        assert_eq!(r("FREQ=MONTHLY;BYDAY=2TU;UNTIL=20271231T235959Z").1, "FREQ=MONTHLY;BYDAY=2TU");
     }
 
     #[test]

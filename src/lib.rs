@@ -321,6 +321,7 @@ pub fn run() {
             send::calendar_sync_on,
             commands::take_shared,
             notify::pause_account,
+            commands::find_message,
             commands::change_series,
             commands::series_master,
             commands::import_calendar,

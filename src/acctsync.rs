@@ -21,6 +21,8 @@ type R<T> = Result<T, String>;
 const PEOPLE: &str = "https://people.googleapis.com/v1";
 const PERSON_FIELDS: &str = "names,nicknames,emailAddresses,phoneNumbers,organizations,urls,addresses,birthdays,biographies";
 const GTASKS: &str = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks";
+/// A sub-task is a "step" of its task in Microsoft To Do; both ids make up its id here.
+const STEP: &str = "/step/";
 const GRAPH: &str = "https://graph.microsoft.com/v1.0/me";
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -52,7 +54,13 @@ pub fn contact_url(provider: &str, id: &str) -> String {
 }
 
 pub fn task_url(provider: &str, list: &str, id: &str) -> String {
-    if provider == "google-calendar" { format!("{GTASKS}/{}", enc(id)) } else { format!("{GRAPH}/todo/lists/{}/tasks/{}", enc(list), enc(id)) }
+    if provider == "google-calendar" {
+        return format!("{GTASKS}/{}", enc(id));
+    }
+    match id.split_once(STEP) {
+        Some((task, step)) => format!("{GRAPH}/todo/lists/{}/tasks/{}/checklistItems/{}", enc(list), enc(task), enc(step)),
+        None => format!("{GRAPH}/todo/lists/{}/tasks/{}", enc(list), enc(id)),
+    }
 }
 
 /// Something from the server, already in Tamurt's terms.
@@ -182,6 +190,7 @@ pub fn google_task(v: &Value) -> Option<Item> {
         data: json!({
             "title": v["title"].as_str().unwrap_or(""), "description": v["notes"].as_str().unwrap_or(""),
             "due": v["due"].as_str().and_then(due_from_date), "completed": done, "percent": if done { 100 } else { 0 },
+            "uid": v["id"].as_str().unwrap_or(""), "parentUid": v["parent"].as_str().unwrap_or(""),
             "completedAt": v["completed"].as_str().and_then(|c| chrono::DateTime::parse_from_rfc3339(c).ok()).map(|t| t.timestamp_millis()),
         }),
     })
@@ -206,9 +215,24 @@ pub fn graph_task(v: &Value, list: &str) -> Option<Item> {
             "title": v["title"].as_str().unwrap_or(""), "description": v["body"]["content"].as_str().unwrap_or("").trim(),
             "due": v["dueDateTime"]["dateTime"].as_str().and_then(due_from_date), "completed": done,
             "percent": if done { 100 } else if v["status"].as_str() == Some("inProgress") { 50 } else { 0 },
-            "priority": priority, "remoteList": list,
+            "priority": priority, "remoteList": list, "uid": v["id"].as_str().unwrap_or(""), "parentUid": "",
         }),
     })
+}
+
+/// The steps of a To Do task, as sub-tasks.
+pub fn graph_steps(v: &Value, list: &str) -> Vec<Item> {
+    let task = v["id"].as_str().unwrap_or("");
+    v["checklistItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let id = format!("{task}{STEP}{}", i["id"].as_str()?);
+            let done = i["isChecked"].as_bool().unwrap_or(false);
+            Some(Item { data: json!({ "title": i["displayName"].as_str().unwrap_or(""), "completed": done, "percent": if done { 100 } else { 0 }, "remoteList": list, "uid": id, "parentUid": task }), id })
+        })
+        .collect()
 }
 
 pub fn graph_task_body(d: &Value) -> Value {
@@ -351,25 +375,88 @@ fn todo_list(provider: &str, token: &str) -> R<String> {
         .ok_or_else(|| "Microsoft To Do has no task list.".to_string())
 }
 
+/// A task got its id from the server: its sub-tasks point to that id from now on.
+fn task_sent(conn: &Connection, rec: Record, id: &str, list: &str) -> R<()> {
+    let old = rec.data["uid"].as_str().unwrap_or("").to_string();
+    let parent = rec.parent_id;
+    let mut rec = rec;
+    rec.data["uid"] = json!(id);
+    if !list.is_empty() {
+        rec.data["remoteList"] = json!(list);
+    }
+    sent(conn, rec, id, None)?;
+    if !old.is_empty() && old != id {
+        conn.execute(
+            "UPDATE records SET data=json_set(data,'$.parentUid',?3) WHERE kind='task' AND parent_id=?1 AND json_extract(data,'$.parentUid')=?2",
+            rusqlite::params![parent, old, id],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
+
+fn send_task(conn: &Connection, provider: &str, token: &str, list: &str, rec: Record) -> R<()> {
+    let id = rec.data["remoteId"].as_str().unwrap_or("").to_string();
+    let parent_uid = rec.data["parentUid"].as_str().unwrap_or("").to_string();
+    // the task it belongs to, as the server knows it
+    let parent: String = if parent_uid.is_empty() {
+        String::new()
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(json_extract(data,'$.remoteId'),'') FROM records WHERE kind='task' AND parent_id=?1 AND json_extract(data,'$.uid')=?2",
+            rusqlite::params![rec.parent_id, parent_uid],
+            |r| r.get(0),
+        )
+        .unwrap_or_default()
+    };
+    if provider == "google-calendar" {
+        let body = google_task_body(&rec.data);
+        let at = if parent.is_empty() { String::new() } else { format!("?parent={}", enc(&parent)) };
+        let v = if id.is_empty() {
+            call(provider, "POST", &format!("{GTASKS}{at}"), token, Some(&body))?
+        } else {
+            let v = call(provider, "PATCH", &task_url(provider, "", &id), token, Some(&body))?;
+            if v["parent"].as_str().unwrap_or("") != parent {
+                call(provider, "POST", &format!("{}/move{at}", task_url(provider, "", &id)), token, Some(&json!({})))?;
+            }
+            v
+        };
+        let new_id = v["id"].as_str().unwrap_or(&id).to_string();
+        return task_sent(conn, rec, &new_id, "");
+    }
+    let step = !parent.is_empty() && !parent.contains(STEP);
+    // a task that became a step, or the other way round, is made anew
+    let fits = !id.is_empty() && if step { id.starts_with(&format!("{parent}{STEP}")) } else { !id.contains(STEP) };
+    let body = if step {
+        json!({ "displayName": rec.data["title"].as_str().unwrap_or(""), "isChecked": rec.data["completed"].as_bool().unwrap_or(false) })
+    } else {
+        graph_task_body(&rec.data)
+    };
+    let v = if fits {
+        call(provider, "PATCH", &task_url(provider, list, &id), token, Some(&body))?
+    } else {
+        let all = format!("{GRAPH}/todo/lists/{}/tasks", enc(list));
+        let url = if step { format!("{all}/{}/checklistItems", enc(&parent)) } else { all };
+        call(provider, "POST", &url, token, Some(&body))?
+    };
+    if !fits && !id.is_empty() {
+        call(provider, "DELETE", &task_url(provider, list, &id), token, None)?;
+    }
+    let got = v["id"].as_str().unwrap_or("").to_string();
+    let new_id = if fits { id } else if step { format!("{parent}{STEP}{got}") } else { got };
+    task_sent(conn, rec, &new_id, list)
+}
+
 pub fn sync_tasks(conn: &Connection, acc: &Account, provider: &str, token: &str, calendar: i64) -> R<()> {
     let _ = acc;
     let google = provider == "google-calendar";
     let list = if google { String::new() } else { todo_list(provider, token)? };
-    for rec in db::records(conn, "task")?.into_iter().filter(|r| r.parent_id == calendar && r.data["dirty"].as_bool() == Some(true)) {
-        let id = rec.data["remoteId"].as_str().unwrap_or("").to_string();
-        let v = if google {
-            let body = google_task_body(&rec.data);
-            if id.is_empty() { call(provider, "POST", GTASKS, token, Some(&body))? } else { call(provider, "PATCH", &task_url(provider, "", &id), token, Some(&body))? }
-        } else {
-            let body = graph_task_body(&rec.data);
-            if id.is_empty() {
-                call(provider, "POST", &format!("{GRAPH}/todo/lists/{}/tasks", enc(&list)), token, Some(&body))?
-            } else {
-                call(provider, "PATCH", &task_url(provider, &list, &id), token, Some(&body))?
-            }
-        };
-        let new_id = v["id"].as_str().unwrap_or(&id).to_string();
-        sent(conn, rec, &new_id, if google { None } else { Some(("remoteList", json!(list))) })?;
+    // tasks before their sub-tasks, which need to know their id
+    for sub in [false, true] {
+        let waiting = db::records(conn, "task")?.into_iter().filter(|r| r.parent_id == calendar && r.data["dirty"].as_bool() == Some(true));
+        for rec in waiting.filter(|r| !r.data["parentUid"].as_str().unwrap_or("").is_empty() == sub) {
+            send_task(conn, provider, token, &list, rec)?;
+        }
     }
     let mut remote = vec![];
     if google {
@@ -384,10 +471,13 @@ pub fn sync_tasks(conn: &Connection, acc: &Account, provider: &str, token: &str,
             }
         }
     } else {
-        let mut url = format!("{GRAPH}/todo/lists/{}/tasks?$top=200", enc(&list));
-        for _ in 0..50 {
+        let mut url = format!("{GRAPH}/todo/lists/{}/tasks?$top=100&$expand=checklistItems", enc(&list));
+        for _ in 0..100 {
             let v = call(provider, "GET", &url, token, None)?;
-            remote.extend(v["value"].as_array().into_iter().flatten().filter_map(|t| graph_task(t, &list)));
+            for t in v["value"].as_array().into_iter().flatten() {
+                remote.extend(graph_task(t, &list));
+                remote.extend(graph_steps(t, &list));
+            }
             match v["@odata.nextLink"].as_str() {
                 Some(n) => url = n.to_string(),
                 None => break,
@@ -488,5 +578,24 @@ mod tests {
         assert_eq!(crate::calsync::note_deleting(&c, left[0].id), Some(3));
         let q = db::records(&c, "caldel").unwrap();
         assert_eq!((q[0].data["what"].as_str(), q[0].data["remoteId"].as_str()), (Some("contact"), Some("a")));
+    }
+
+    #[test]
+    fn sub_tasks_follow_their_task() {
+        let g = google_task(&json!({ "id": "c", "title": "Figures", "parent": "p", "status": "needsAction" })).unwrap();
+        assert_eq!((g.data["uid"].as_str(), g.data["parentUid"].as_str()), (Some("c"), Some("p")));
+        let steps = graph_steps(&json!({ "id": "T", "checklistItems": [{ "id": "1", "displayName": "Call", "isChecked": true }] }), "L");
+        assert_eq!((steps[0].id.as_str(), steps[0].data["completed"].as_bool(), steps[0].data["parentUid"].as_str()), ("T/step/1", Some(true), Some("T")));
+        assert_eq!(task_url("microsoft-calendar", "L", "T/step/1"), format!("{GRAPH}/todo/lists/L/tasks/T/checklistItems/1"));
+        // a task made in Tamurt gets the server's id, and its sub-tasks follow
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        let t = |uid: &str, parent: &str| Record { id: 0, kind: "task".into(), parent_id: 3, data: json!({ "title": "x", "uid": uid, "parentUid": parent, "dirty": true }) };
+        let p = t("local-1", "");
+        let id = db::save_record(&c, &p).unwrap();
+        db::save_record(&c, &t("local-2", "local-1")).unwrap();
+        task_sent(&c, Record { id, ..p }, "server-9", "").unwrap();
+        let all = db::records(&c, "task").unwrap();
+        assert_eq!((all[0].data["uid"].as_str(), all[0].data["dirty"].is_null(), all[1].data["parentUid"].as_str()), (Some("server-9"), true, Some("server-9")));
     }
 }

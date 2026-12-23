@@ -227,6 +227,21 @@ pub(crate) fn remote_items(c: &Connection, ids: &[i64]) -> Vec<(i64, String, i64
     out
 }
 
+/// Where an email is now, by its Message-ID: (folder, id). Copies in the Trash or Junk come last.
+#[tauri::command]
+pub fn find_message(state: State<AppState>, message_id: String) -> R<Option<(i64, i64)>> {
+    use rusqlite::OptionalExtension;
+    conn!(state)
+        .query_row(
+            "SELECT m.folder_id, m.id FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.message_id=?1
+             ORDER BY CASE f.role WHEN 'inbox' THEN 0 WHEN 'trash' THEN 3 WHEN 'junk' THEN 3 ELSE 1 END, m.id LIMIT 1",
+            [message_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)
+}
+
 /// Marks messages unread on their mail servers (used when snoozed mail comes back).
 pub fn push_unread(c: &Connection, ids: &[i64]) {
     let items = remote_items(c, ids);
