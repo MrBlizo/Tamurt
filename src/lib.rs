@@ -35,6 +35,7 @@ mod ical;
 mod vcard;
 mod dav;
 mod series;
+mod autoreply;
 mod search;
 mod everyday;
 mod own_windows;
@@ -322,6 +323,11 @@ pub fn run() {
             commands::take_shared,
             notify::pause_account,
             commands::find_message,
+            autoreply::autoreply_read,
+            autoreply::autoreply_write,
+            autoreply::autoreply_running,
+            send::send_personal,
+            send::cancel_personal,
             commands::change_series,
             commands::series_master,
             commands::import_calendar,

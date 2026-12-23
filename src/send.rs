@@ -106,6 +106,53 @@ impl lettre::message::header::Header for ReceiptTo {
     }
 }
 
+struct Picture {
+    id: String,
+    name: String,
+    mime: String,
+    data: Vec<u8>,
+}
+
+/// Takes the pictures out of an email's text (`src="data:image/png;base64,..."`) and puts a
+/// reference to each in their place. The same picture twice is sent once.
+fn take_pictures(html: &str) -> (String, Vec<Picture>) {
+    use base64::Engine;
+    let mut out = String::with_capacity(html.len().min(200_000));
+    let mut list: Vec<Picture> = vec![];
+    let mut rest = html;
+    while let Some(i) = rest.find("data:image/") {
+        let (before, from) = rest.split_at(i);
+        out.push_str(before);
+        let quote = before.chars().last().filter(|c| *c == '"' || *c == '\'');
+        let is_src = before.trim_end_matches(['"', '\'']).to_ascii_lowercase().ends_with("src=");
+        let end = quote.and_then(|q| from.find(q)).unwrap_or(0);
+        let parsed = (is_src && end > 0).then(|| from[..end].split_once(";base64,")).flatten().and_then(|(head, b64)| {
+            let mime = head["data:".len()..].split(';').next()?.to_ascii_lowercase();
+            // a drawing (SVG) can hold scripts, and mail programs don't show it anyway
+            let ext = match mime.as_str() { "image/png" => "png", "image/jpeg" | "image/jpg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", "image/bmp" => "bmp", _ => return None };
+            let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+            Some((mime, ext, base64::engine::general_purpose::STANDARD.decode(clean).ok()?))
+        });
+        match parsed {
+            Some((mime, ext, data)) => {
+                let at = list.iter().position(|p| p.data == data).unwrap_or_else(|| {
+                    let n = list.len() + 1;
+                    list.push(Picture { id: format!("picture{n}.{:08x}@tamurt", rand::random::<u32>()), name: format!("picture{n}.{ext}"), mime, data });
+                    n - 1
+                });
+                out.push_str(&format!("cid:{}", list[at].id));
+                rest = &from[end..];
+            }
+            None => {
+                out.push_str("data:image/");
+                rest = &from["data:image/".len()..];
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, list)
+}
+
 pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
     use lettre::message::{header, Attachment, MultiPart, SinglePart};
     let from = mailbox(&o.from).ok_or_else(|| format!("The sender address '{}' is not valid", o.from))?;
@@ -148,11 +195,22 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
         b = b.header(ReceiptTo(o.from.clone()));
     }
     let text = if o.text.is_empty() { db::html_to_text(&o.html) } else { o.text.clone() };
-    let html_doc = format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>{}</body></html>", o.html);
+    // Gmail and Outlook don't show pictures written into the text (data:...): each one travels as
+    // a part of its own that the text points to
+    let (html, pictures) = take_pictures(&o.html);
+    let html_doc = format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>{html}</body></html>");
     let alt = || {
-        MultiPart::alternative()
-            .singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
-            .singlepart(SinglePart::builder().header(header::ContentType::TEXT_HTML).body(html_doc.clone()))
+        let page = SinglePart::builder().header(header::ContentType::TEXT_HTML).body(html_doc.clone());
+        let b = MultiPart::alternative().singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()));
+        if pictures.is_empty() {
+            return b.singlepart(page);
+        }
+        let mut rel = MultiPart::related().singlepart(page);
+        for p in &pictures {
+            let ct = header::ContentType::parse(&p.mime).unwrap_or(header::ContentType::parse("image/png").unwrap());
+            rel = rel.singlepart(Attachment::new_inline_with_name(p.id.clone(), p.name.clone()).body(p.data.clone(), ct));
+        }
+        b.multipart(rel)
     };
     enum Body {
         Single(SinglePart),
@@ -325,6 +383,9 @@ pub struct Compose {
     pub calendar: String,
     /// remind me if nobody replies within this many days (0 = no reminder)
     pub follow_up_days: i64,
+    /// one of many personal emails that were sent together
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 fn load_attachments(c: &Connection, atts: &[ComposeAttachment]) -> R<Vec<(String, String, Vec<u8>)>> {
@@ -609,6 +670,58 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
         Ok(r)
     })
     .await
+}
+
+/// One person's copy of an email that goes to many, each with their own words.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Personal {
+    pub to: String,
+    pub subject: String,
+    pub body_html: String,
+    pub body_text: String,
+}
+
+/// Puts one email per person in the Outbox, `gap` seconds apart, so the provider doesn't take
+/// them for spam. Returns the group's name, to take back the ones that haven't gone.
+#[tauri::command]
+pub async fn send_personal(state: State<'_, AppState>, m: Compose, people: Vec<Personal>, gap: i64, start: Option<i64>) -> R<(String, i64)> {
+    let path = state.db_path.clone();
+    blocking(move || queue_personal(&db::open(&path)?, &m, &people, gap, start)).await
+}
+
+pub fn queue_personal(c: &Connection, m: &Compose, people: &[Personal], gap: i64, start: Option<i64>) -> R<(String, i64)> {
+    if people.is_empty() {
+        return Err("There is nobody to send to.".into());
+    }
+    if let Some(p) = people.iter().find(|p| !addr_of(&p.to).contains('@')) {
+        return Err(format!("'{}' is not a valid email address, so nothing was sent.", p.to));
+    }
+    let group = format!("{:x}{:08x}", db::now_ms(), rand::random::<u32>());
+    let undo = db::get_setting(c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(10).max(5) * 1000;
+    let first = start.filter(|t| *t > db::now_ms()).unwrap_or_else(|| db::now_ms() + undo);
+    // all or none: a problem with the last one must not leave half of them waiting
+    let tx = c.unchecked_transaction().map_err(err)?;
+    for (i, p) in people.iter().enumerate() {
+        let one = Compose {
+            to: vec![p.to.clone()], cc: vec![], bcc: vec![], subject: p.subject.clone(), body_html: p.body_html.clone(), body_text: p.body_text.clone(),
+            draft_id: None, group: group.clone(), ..m.clone()
+        };
+        queue(c, &one, first + i as i64 * gap.clamp(0, 3600) * 1000, false)?;
+    }
+    if let Some(d) = m.draft_id {
+        drop_draft(c, d)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok((group, first))
+}
+
+/// Takes back every email of a group that hasn't gone yet; returns how many.
+#[tauri::command]
+pub fn cancel_personal(state: State<AppState>, group: String) -> R<usize> {
+    let c = conn!(state);
+    c.execute("DELETE FROM messages WHERE compose_meta<>'' AND json_valid(compose_meta) AND json_extract(compose_meta,'$.group')=?1 AND json_extract(compose_meta,'$.sending') IS NULL AND folder_id IN (SELECT id FROM folders WHERE role='outbox')", [group])
+        .map_err(err)
 }
 
 /// Puts a message in the Outbox to go out at `send_at`.
@@ -1179,4 +1292,47 @@ pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider
 #[tauri::command]
 pub fn wake_mail() {
     net::wake_all();
+}
+
+#[cfg(test)]
+mod personal_tests {
+    use super::*;
+
+    const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn pictures_travel_as_parts() {
+        let html = format!("<p>Hi</p><img src=\"data:image/png;base64,{DOT}\" width=20><img src='data:image/png;base64,{DOT}'><img src=\"data:image/svg+xml;base64,AAAA\"><p>data:image/png in the text</p>");
+        let (out, pics) = take_pictures(&html);
+        assert_eq!(pics.len(), 1, "the same picture goes once");
+        assert_eq!(out.matches("cid:picture1.").count(), 2);
+        assert!(out.contains("data:image/svg+xml") && out.ends_with("<p>data:image/png in the text</p>"));
+        assert_eq!(take_pictures("<img src=\"data:image/png;base64,").1.len(), 0, "cut off");
+        let o = Outgoing { from: "Me <me@x.example>".into(), to: vec!["you@x.example".into()], subject: "Logo".into(), html, is_html: true, attachments: vec![("a.txt".into(), "text/plain".into(), b"x".to_vec())], ..Default::default() };
+        let raw = String::from_utf8(build_lettre(&o).unwrap().formatted()).unwrap();
+        let (m, a, r) = (raw.find("multipart/mixed").unwrap(), raw.find("multipart/alternative").unwrap(), raw.find("multipart/related").unwrap());
+        assert!(m < a && a < r && raw.contains("Content-ID: <picture1.") && raw.contains("Content-Disposition: inline; filename=\"picture1.png\""), "{raw}");
+    }
+
+    #[test]
+    fn everyone_gets_their_own() {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        c.execute("INSERT INTO accounts(id,name,email,kind) VALUES(2,'Work','me@x.example','imap')", []).unwrap();
+        let m = Compose { account_id: 2, from_addr: "me@x.example".into(), to: vec!["all@x.example".into()], bcc: vec!["b@x.example".into()], is_html: true, ..Default::default() };
+        let people: Vec<Personal> = (1..=50).map(|i| Personal { to: format!("Person {i} <p{i}@x.example>"), subject: format!("Hello {i}"), body_html: format!("<p>Dear {i}</p>"), body_text: String::new() }).collect();
+        let (group, first) = queue_personal(&c, &m, &people, 3, None).unwrap();
+        let rows: Vec<(String, String, String, String, i64)> = c
+            .prepare("SELECT to_addrs, bcc_addrs, subject, body_html, json_extract(compose_meta,'$.sendAt') FROM messages ORDER BY id").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().flatten().collect();
+        assert_eq!(rows.len(), 50);
+        for (i, (to, bcc, subject, html, at)) in rows.iter().enumerate() {
+            let n = i + 1;
+            assert_eq!((to.clone(), bcc.as_str(), subject.clone(), html.clone()), (format!("Person {n} <p{n}@x.example>"), "", format!("Hello {n}"), format!("<p>Dear {n}</p>")));
+            assert_eq!(*at, first + i as i64 * 3000);
+        }
+        let bad = [people[0].clone(), Personal { to: "nobody".into(), ..people[1].clone() }];
+        assert!(queue_personal(&c, &m, &bad, 3, None).unwrap_err().contains("nothing was sent"));
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM messages WHERE json_extract(compose_meta,'$.group')=?1", [&group], |r| r.get::<_, i64>(0)).unwrap(), 50);
+    }
 }

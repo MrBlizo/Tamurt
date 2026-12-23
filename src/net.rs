@@ -349,6 +349,12 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
             scope: "openid email offline_access https://graph.microsoft.com/Mail.Read",
         }),
         // the account's calendar (same app keys as the mail sign-in)
+        // the mailbox's automatic replies, and nothing else
+        "microsoft-autoreply" => Some(OAuthProvider {
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            scope: "openid email offline_access https://graph.microsoft.com/MailboxSettings.ReadWrite",
+        }),
         "google-calendar" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
@@ -461,7 +467,7 @@ pub fn built_in_keys(provider: &str) -> Option<(&'static str, &'static str)> {
 
 fn client_keys(conn: &Connection, provider: &str) -> R<(String, String)> {
     let provider = match provider {
-        "microsoft-graph" | "microsoft-calendar" => "microsoft",
+        "microsoft-graph" | "microsoft-calendar" | "microsoft-autoreply" => "microsoft",
         "google-calendar" => "google",
         p => p,
     };
@@ -580,6 +586,7 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
         "microsoft-graph" => "Mail.Read",
         "google-calendar" => "calendar.events",
         "microsoft-calendar" => "Calendars.ReadWrite",
+        "microsoft-autoreply" => "MailboxSettings.ReadWrite",
         _ => "IMAP.AccessAsUser.All",
     };
     if !granted.is_empty() && !granted.contains(mail_scope) {
@@ -588,6 +595,7 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
             match provider {
                 "google" => "\"Read, compose, send and permanently delete all your email from Gmail\"",
                 "google-calendar" | "microsoft-calendar" => "your calendar",
+                "microsoft-autoreply" => "your mailbox settings",
                 _ => "reading and sending your mail",
             }
         ));
@@ -877,7 +885,7 @@ fn forget_pins(conn: &Connection, acc: &Account) {
 }
 
 /// Makes a connection secure. Certificates are always checked, except as described above.
-fn secure(conn: &Connection, host: &str, port: i64, stream: TcpStream) -> R<native_tls::TlsStream<TcpStream>> {
+pub(crate) fn secure(conn: &Connection, host: &str, port: i64, stream: TcpStream) -> R<native_tls::TlsStream<TcpStream>> {
     let failed = |e: native_tls::HandshakeError<TcpStream>| format!("Secure connection failed: {e}");
     if !this_computer(host) {
         return native_tls::TlsConnector::new().map_err(err)?.connect(host, stream).map_err(failed);
@@ -946,7 +954,7 @@ fn smtp_tls(acc: &Account) -> R<lettre::transport::smtp::client::Tls> {
     })
 }
 
-fn tcp(host: &str, port: i64) -> R<TcpStream> {
+pub(crate) fn tcp(host: &str, port: i64) -> R<TcpStream> {
     let addr = (host, port as u16).to_socket_addrs().map_err(|e| format!("Can't find server {host}: {e}"))?.next().ok_or("No address")?;
     let s = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|e| {
         if this_computer(host) {

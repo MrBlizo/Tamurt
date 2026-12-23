@@ -14,8 +14,22 @@ if [ "$(id -u)" = "0" ]; then
 fi
 # a certificate that no authority signed, like the one of Proton Mail Bridge
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" -keyout "$ROOT/key.pem" -out "$ROOT/cert.pem" 2>/dev/null
+# rules (Sieve) for the automatic-reply test, when the package is there: port + 47
+PROTOCOLS="imap"; SIEVE=""
+if [ -x /usr/lib/dovecot/managesieve-login ]; then
+  PROTOCOLS="imap sieve"
+  SIEVE="service managesieve-login {
+  chroot =
+  inet_listener sieve {
+    port = $((PORT + 47))
+  }
+}
+plugin {
+  sieve = file:~/sieve;active=~/.dovecot.sieve
+}"
+fi
 cat > "$ROOT/dovecot.conf" <<CONF
-protocols = imap
+protocols = $PROTOCOLS
 listen = 127.0.0.1, 127.0.0.2
 base_dir = $ROOT/run
 state_dir = $ROOT/state
@@ -48,6 +62,7 @@ service imap-login {
     port = 0
   }
 }
+$SIEVE
 service anvil {
   chroot =
 }

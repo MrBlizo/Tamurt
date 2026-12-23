@@ -308,7 +308,7 @@ fn copy_rows(c: &Connection, from: &str, to: &str, table: &str, cond: &str) -> R
     c.execute_batch(&format!("INSERT OR REPLACE INTO {to}.{table}({list}) SELECT {list} FROM {from}.{table} {cond}")).map_err(err)
 }
 
-const SEALED: [&str; 5] = ["password", "oauth_access", "oauth_refresh", "cal_refresh", "graph_refresh"];
+const SEALED: [&str; 6] = ["password", "oauth_access", "oauth_refresh", "cal_refresh", "graph_refresh", "auto_refresh"];
 
 /// Passwords and sign-ins are sealed to one device: opened for the trip (`out`), sealed again on arrival.
 fn reseal(c: &Connection, out: bool) -> R<()> {
