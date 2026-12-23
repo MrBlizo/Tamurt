@@ -4,7 +4,7 @@
 
 <p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one app for Windows and Android.</p>
 
-Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/Tamurt/) · [Privacy policy](https://mrblizo.github.io/Tamurt/privacy.html)
+Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.app/privacy.html)
 
 <p align="center"><img src="docs/shots/desktop-mail-light.png" alt="Tamurt on Windows: two accounts, the Inbox with Gmail-style tabs and an email open" width="900"></p>
 

@@ -62,4 +62,4 @@
 - Mail whose new-mail signal came late or got lost now shows within a minute.
 - Android: instant mail like Gmail (on by default, with a silent notice you can hide), and a check for new mail when you open Tamurt.
 
-No account, no Tamurt servers, no tracking. [Privacy policy](https://mrblizo.github.io/Tamurt/privacy.html) · Support: welcome.tamurt@proton.me
+No account, no Tamurt servers, no tracking. [Privacy policy](https://tamurt.app/privacy.html) · Support: welcome.tamurt@proton.me
