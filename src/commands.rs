@@ -186,31 +186,15 @@ pub fn get_attachment(state: State<AppState>, id: i64) -> R<AttachmentData> {
 
 /// Writes an attachment into the person's Downloads folder (and optionally opens it).
 #[tauri::command]
-pub fn save_attachment(state: State<AppState>, id: i64, open: bool) -> R<String> {
-    let c = conn!(state);
-    let (name, data): (String, Vec<u8>) = c
-        .query_row("SELECT filename,data FROM attachments WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(err)?;
-    let dir = downloads_dir();
-    std::fs::create_dir_all(&dir).ok();
-    let safe: String = name.chars().map(|ch| if "\\/:*?\"<>|".contains(ch) { '_' } else { ch }).collect();
-    let p = std::path::Path::new(&safe);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let ext = p.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
-    let mut path = dir.join(&safe);
-    let mut n = 1;
-    while path.exists() {
-        path = dir.join(format!("{stem} ({n}){ext}"));
-        n += 1;
-    }
-    std::fs::write(&path, data).map_err(err)?;
-    if open {
-        #[cfg(windows)]
-        {
-            let _ = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(&path).spawn();
-        }
-    }
-    Ok(path.display().to_string())
+pub async fn save_attachment(state: State<'_, AppState>, id: i64, open: bool) -> R<String> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let (name, mime, data): (String, String, Vec<u8>) = db::open(&path)?
+            .query_row("SELECT filename, mime, data FROM attachments WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?;
+        crate::saves::save(&name, &mime, &data, true, open)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1075,12 +1059,13 @@ pub fn import_eml(state: State<AppState>, folder_id: i64, data_b64: String) -> R
 
 #[tauri::command]
 pub fn write_text_file(name: String, content: String) -> R<String> {
-    let dir = downloads_dir();
-    std::fs::create_dir_all(&dir).ok();
-    let safe: String = name.chars().map(|ch| if "\\/:*?\"<>|".contains(ch) { '_' } else { ch }).collect();
-    let path = dir.join(safe);
-    std::fs::write(&path, content).map_err(err)?;
-    Ok(path.display().to_string())
+    let mime = match name.rsplit('.').next() {
+        Some("eml") => "message/rfc822",
+        Some("vcf") => "text/vcard",
+        Some("ics") => "text/calendar",
+        _ => "text/plain",
+    };
+    crate::saves::save(&name, mime, content.as_bytes(), false, false)
 }
 
 #[tauri::command]

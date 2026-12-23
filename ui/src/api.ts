@@ -50,6 +50,12 @@ export interface Invite {
   start: number; end: number; allDay: boolean; repeat: string; repeatUntil: number | null; oneDay: boolean;
   organizer: InvitePerson | null; people: InvitePerson[]; me: string; myStatus: string;
 }
+export interface PersonFile { id: number; filename: string; mime: string; size: number; messageId: number; subject: string; date: number; mine: boolean }
+export interface Person { address: string; name: string; received: number; sent: number; first: number; last: number; size: number; blocked: boolean; months: number[]; mails: MsgHeader[]; files: PersonFile[] }
+export interface SenderSpace { address: string; name: string; count: number; unread: number; size: number; last: number; list: boolean }
+export interface Space { onDisk: number; mail: number; count: number; accounts: [number, number, number][]; large: MsgHeader[]; senders: SenderSpace[]; bins: { folderId: number; role: string; count: number; size: number }[]; copies: [number, number, number][] }
+/** what a window of its own shows */
+export type OwnWhat = { kind: "message"; id: number } | { kind: "compose"; init: Compose & { quoteHtml?: string; sigAdded?: boolean }; dirty?: boolean };
 export interface NewMailItem { muted?: boolean; id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
 export interface SendResult { sentId: number; queued: boolean; deliveredLocally: number; note: string; sendAt: number; undo: boolean }
 export interface UnsubOutcome { kind: "done" | "open" | "mail"; url: string; to: string; subject: string; sender: string }
@@ -87,6 +93,17 @@ export const api = {
   saveAttachment: (id: number, open: boolean) => invoke<string>("save_attachment", { id, open }),
   raw: (id: number) => invoke<string>("get_raw", { id }),
   setFlag: (ids: number[], flag: "read" | "starred", value: boolean) => invoke("set_flag", { ids, flag, value }),
+  openOwnWindow: (title: string, what: OwnWhat) => invoke("open_own_window", { title, what }),
+  ownContent: () => invoke<OwnWhat>("own_window_content"),
+  closeOwn: () => invoke("close_own_window"),
+  titleOwn: (title: string) => invoke("title_own_window", { title }),
+  showMain: () => invoke("show_main"),
+  /** where the PDF is; empty on a phone, where Android's own print page opened */
+  savePdf: (name: string, html: string) => invoke<string>("save_pdf", { name, html }),
+  personCard: (address: string) => invoke<Person>("person_card", { address }),
+  spaceReport: (accountId: number | null) => invoke<Space>("space_report", { accountId }),
+  senderEmails: (address: string, keepNewest: number, olderThanDays: number) => invoke<[number, number][]>("sender_emails", { address, keepNewest, olderThanDays }),
+  freeSpace: (days: number) => invoke<[number, number]>("free_space", { days }),
   setPinned: (ids: number[], on: boolean) => invoke("set_pinned", { ids, on }),
   setMuted: (ids: number[], on: boolean) => invoke("set_muted", { ids, on }),
   blockSender: (address: string) => invoke<[number, number][]>("block_sender", { address }),

@@ -1,7 +1,7 @@
 import { api, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
-import { useApp } from "./store";
+import { tell, useApp } from "./store";
 import { buildDoc } from "./mailDoc";
-import { escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
+import { isAndroid, escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
 
 type App = ReturnType<typeof useApp>;
 
@@ -138,6 +138,13 @@ export async function printDoc(app: App, m: FullMessage): Promise<string> {
   return buildDoc(m, { remote, bodyAs: "html", dark: false, zoom: 100, cids }).replace("</head>", () => head).replace("<body>", () => `<body>${table}`);
 }
 
+/** Undo for moved emails: each goes back to the folder it was in. */
+async function putBack(prev: { id: number; folderId: number }[]) {
+  const by = new Map<number, number[]>();
+  for (const p of prev) by.set(p.folderId, [...(by.get(p.folderId) || []), p.id]);
+  for (const [folder, ids] of by) await api.move(ids, folder);
+}
+
 export function useMailActions() {
   const app = useApp();
   const withErr = async (f: () => Promise<any>) => {
@@ -145,6 +152,11 @@ export function useMailActions() {
   };
 
   const open = async (id: number) => api.message(id);
+  // the emails left their folder: an email's own window closes, and the main one says so
+  const moved = (text: string, prev?: { id: number; folderId: number }[]) => {
+    if (app.own) { tell("toast", { text, back: prev }); app.leave(); }
+    else app.toast(text, "info", prev ? { label: "Undo", run: () => app.undo() } : undefined);
+  };
 
   return {
     newMessage(accountId?: number, to?: string[]) {
@@ -189,6 +201,22 @@ export function useMailActions() {
     openInTab(h: MsgHeader) {
       app.openTab({ kind: "message", title: h.subject || "(no subject)", params: { id: h.id } });
     },
+    person(address: string, name = "") {
+      app.openTab({ id: `person-${address.toLowerCase()}`, kind: "person", title: name || address, params: { address } });
+    },
+    openInWindow(h: MsgHeader) {
+      withErr(() => api.openOwnWindow(h.subject || "(no subject)", { kind: "message", id: h.id }));
+    },
+    /** The email as a PDF file in Downloads (on a phone: Android's print page, "Save as PDF"). */
+    async savePdf(h: MsgHeader) {
+      await withErr(async () => {
+        const m = await open(h.id);
+        const name = (normSubject(m.subject) || "email").replace(/[\\/:*?"<>|]/g, "_").slice(0, 90);
+        const html = await printDoc(app, m);
+        const p = await api.savePdf(name, html);
+        if (p) app.toast(`Saved to ${p}`, "ok");
+      });
+    },
     async del(headers: MsgHeader[], permanent = false) {
       if (!headers.length) return;
       const prev = headers.map((h) => ({ id: h.id, folderId: h.folderId }));
@@ -196,9 +224,9 @@ export function useMailActions() {
       await withErr(async () => {
         await api.del(headers.map((h) => h.id), permanent);
         if (!permanent && !inTrash) {
-          app.pushUndo({ label: `Delete ${headers.length} message(s)`, run: async () => { for (const p of prev) await api.move([p.id], p.folderId); } });
-          app.toast(`${headers.length} message${headers.length > 1 ? "s" : ""} moved to Trash`, "info", { label: "Undo", run: () => app.undo() });
-        } else app.toast(`${headers.length} message${headers.length > 1 ? "s" : ""} deleted`);
+          app.pushUndo({ label: `Delete ${headers.length} message(s)`, run: () => putBack(prev) });
+          moved(`${headers.length} message${headers.length > 1 ? "s" : ""} moved to Trash`, prev);
+        } else moved(`${headers.length} message${headers.length > 1 ? "s" : ""} deleted`);
         app.invalidate();
       });
     },
@@ -207,8 +235,8 @@ export function useMailActions() {
       const prev = headers.map((h) => ({ id: h.id, folderId: h.folderId }));
       await withErr(async () => {
         await api.archive(headers.map((h) => h.id));
-        app.pushUndo({ label: "Archive", run: async () => { for (const p of prev) await api.move([p.id], p.folderId); } });
-        app.toast(`${headers.length} message${headers.length > 1 ? "s" : ""} archived`, "info", { label: "Undo", run: () => app.undo() });
+        app.pushUndo({ label: "Archive", run: () => putBack(prev) });
+        moved(`${headers.length} message${headers.length > 1 ? "s" : ""} archived`, prev);
         app.invalidate();
       });
     },
@@ -217,7 +245,7 @@ export function useMailActions() {
       const prev = headers.map((h) => ({ id: h.id, folderId: h.folderId }));
       await withErr(async () => {
         const ids = await api.move(headers.map((h) => h.id), folderId, copy);
-        if (!copy) app.pushUndo({ label: "Move", run: async () => { for (const p of prev) await api.move([p.id], p.folderId); } });
+        if (!copy) app.pushUndo({ label: "Move", run: () => putBack(prev) });
         else app.pushUndo({ label: "Copy", run: async () => { await api.del(ids, true); } });
         app.toast(`${copy ? "Copied" : "Moved"} ${headers.length} message${headers.length > 1 ? "s" : ""} to ${app.folderName(folderId)}`, "info", { label: "Undo", run: () => app.undo() });
         app.invalidate();
@@ -227,7 +255,7 @@ export function useMailActions() {
       if (!headers.length) return;
       await withErr(async () => {
         await api.markJunk(headers.map((h) => h.id), junk, true);
-        app.toast(junk ? `Marked ${headers.length} as junk` : `Marked ${headers.length} as not junk`);
+        moved(junk ? `Marked ${headers.length} as junk` : `Marked ${headers.length} as not junk`);
         app.invalidate();
       });
     },
@@ -275,6 +303,7 @@ export function useMailActions() {
     async print(h: MsgHeader) {
       await withErr(async () => {
         const m = await open(h.id);
+        if (isAndroid) { await api.savePdf(normSubject(m.subject) || "Email", await printDoc(app, m)); return; }
         const w = document.createElement("iframe");
         // the email is only printed: its scripts can't run, and nothing loads that the open email doesn't show
         w.setAttribute("sandbox", "allow-same-origin allow-modals");

@@ -1,7 +1,8 @@
 import { flushSync } from "react-dom";
 import { calm } from "./motion";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
+import { isAndroid } from "./util";
 import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
 
 export const DEFAULTS: Record<string, any> = {
@@ -67,6 +68,7 @@ export const DEFAULTS: Record<string, any> = {
   "app.autoUpdate": true,
   "app.onboarded": false,
   "compose.undoSeconds": 10,
+  "compose.ownWindow": false,
   "notify.primaryOnly": true,
   "lock.enabled": false,
   "lock.minutes": 10,
@@ -75,15 +77,19 @@ export const DEFAULTS: Record<string, any> = {
   "phone.tabs": ["mail", "addressbook", "calendar", "tasks", "settings"],
 };
 
-export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files";
+export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files" | "person" | "space";
 export interface Tab { id: string; kind: TabKind; title: string; params?: any }
 export interface Toast { id: number; text: string; kind?: "info" | "error" | "ok"; action?: { label: string; run: () => void } }
 export interface Dialog { kind: string; props?: any }
-export interface ComposeWin { id: number; init: Partial<Compose> & { quoteHtml?: string; sigAdded?: boolean }; minimized: boolean }
+export interface ComposeWin { id: number; init: Partial<Compose> & { quoteHtml?: string; sigAdded?: boolean }; minimized: boolean; dirty?: boolean }
 export interface UndoEntry { label: string; run: () => Promise<void> }
 export interface Alert { id: number; items: NewMailItem[] }
 
 interface Ctx {
+  /** this is an email or a draft in a window of its own */
+  own: boolean;
+  /** closes a window of its own; in the main window nothing happens */
+  leave: () => void;
   boot: Boot | null;
   accounts: Account[];
   folders: Folder[];
@@ -109,7 +115,7 @@ interface Ctx {
   openDialog: (kind: string, props?: any) => void;
   closeDialog: () => void;
   composes: ComposeWin[];
-  openCompose: (init: ComposeWin["init"]) => void;
+  openCompose: (init: ComposeWin["init"], dirty?: boolean) => void;
   closeCompose: (id: number) => void;
   setComposeMin: (id: number, min: boolean) => void;
   getNewMail: (accountId?: number | null) => Promise<void>;
@@ -151,7 +157,11 @@ function beep() {
   } catch { /* no audio */ }
 }
 
-export function AppProvider({ children }: { children: React.ReactNode }) {
+/** Tells windows apart when one tells the others what changed. */
+const me = Math.random().toString(36).slice(2);
+export const tell = (event: string, value?: any) => { emit("tamurt-" + event, { from: me, value }).catch(() => {}); };
+
+export function AppProvider({ children, own = false }: { children: React.ReactNode; own?: boolean }) {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -206,12 +216,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           { duration: 420, easing: "cubic-bezier(.3,0,.1,1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
     } else apply();
     api.setSetting(key, value).catch(() => {});
+    tell("setting", { key, value });
   }, []);
 
-  const invalidate = useCallback(() => {
+  const reload = useCallback(() => {
     setDataVersion((v) => v + 1);
     api.folders().then(setFolders).catch(() => {});
   }, []);
+  // something changed here: this window reloads, and so do the others
+  const invalidate = useCallback(() => { reload(); tell("changed"); }, [reload]);
 
   const toast = useCallback((text: string, kind: Toast["kind"] = "info", action?: Toast["action"], ms?: number) => {
     const id = toastSeq++;
@@ -221,6 +234,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   const openTab = useCallback((t: Omit<Tab, "id"> & { id?: string }, focus = true) => {
+    // tabs live in the main window
+    if (own) { tell("open-tab", t); api.showMain().catch(() => {}); return; }
     const id = t.id || `${t.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setTabs((tabs) => {
       if (tabs.some((x) => x.id === id)) return tabs.map((x) => (x.id === id ? { ...x, ...t, id } : x));
@@ -239,17 +254,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const updateTab = useCallback((id: string, patch: Partial<Tab>) => setTabs((tabs) => tabs.map((t) => (t.id === id ? { ...t, ...patch } : t))), []);
 
-  const openCompose = useCallback((init: ComposeWin["init"]) => {
+  const openCompose = useCallback((init: ComposeWin["init"], dirty?: boolean) => {
+    const apart = !isAndroid && !window.matchMedia("(max-width: 700px)").matches && (own || settingsRef.current["compose.ownWindow"]);
+    if (apart) { api.openOwnWindow(`Write: ${init.subject || "(no subject)"}`, { kind: "compose", init: init as any, dirty }).catch((e) => toast(errText(e), "error")); return; }
     const id = composeSeq++;
-    setComposes((c) => [...c.map((x) => ({ ...x, minimized: true })), { id, init, minimized: false }]);
+    setComposes((c) => [...c.map((x) => ({ ...x, minimized: true })), { id, init, minimized: false, dirty }]);
   }, []);
-  const closeCompose = useCallback((id: number) => setComposes((c) => c.filter((x) => x.id !== id)), []);
+  const leave = useCallback(() => { if (own) api.closeOwn().catch(() => {}); }, []);
+  const closeCompose = useCallback((id: number) => { if (own) leave(); else setComposes((c) => c.filter((x) => x.id !== id)); }, []);
   const setComposeMin = useCallback((id: number, min: boolean) => setComposes((c) => c.map((x) => (x.id === id ? { ...x, minimized: min } : min ? x : { ...x, minimized: true }))), []);
 
   const dismissAlert = useCallback((id: number) => setAlerts((a) => a.filter((x) => x.id !== id)), []);
 
   // coming back to Tamurt after a while (or after the computer slept): check mail now
   useEffect(() => {
+    if (own) return;
     let hiddenSince = document.hidden ? Date.now() : 0;
     let lastBeat = Date.now();
     const back = () => {
@@ -302,6 +321,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [invalidate, toast]);
 
   const focusMessage = useCallback((folderId: number, msgId: number) => {
+    if (own) return;
     setActive("mail");
     setFocusRequest((r) => ({ folderId, msgId, n: (r?.n || 0) + 1 }));
   }, []);
@@ -334,10 +354,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!boot || boot.screenshot) return;
     let pending: ReturnType<typeof setTimeout> | null = null;
     // many folders can report at once: reload once, a moment later
-    const soon = () => { if (!pending) pending = setTimeout(() => { pending = null; invalidate(); }, 400); };
+    const soon = () => { if (!pending) pending = setTimeout(() => { pending = null; reload(); }, 400); };
     const offs: Promise<UnlistenFn>[] = [
       listen("mail-changed", soon),
-      listen<NewMailItem[]>("mail-new", (e) => { showNewMail(e.payload); soon(); }),
+      listen<NewMailItem[]>("mail-new", (e) => { if (!own) showNewMail(e.payload); soon(); }),
+      listen<{ from: string }>("tamurt-changed", (e) => { if (e.payload.from !== me) soon(); }),
+      listen<{ from: string; value: { key: string; value: any } }>("tamurt-setting", (e) => { if (e.payload.from !== me) setSettings((s) => ({ ...s, [e.payload.value.key]: e.payload.value.value })); }),
+      ...(own ? [] : [
+        listen<{ value: any }>("tamurt-open-tab", (e) => openTab(e.payload.value)),
+        // a window of its own closed after sending or moving: its message shows here, with Undo
+        listen<{ value: { text: string; sentId?: number; ms?: number; back?: { id: number; folderId: number }[] } }>("tamurt-toast", (e) => {
+          const v = e.payload.value;
+          const undo = v.sentId ? async () => { try { const m = await api.cancelSend(v.sentId!); openCompose(m, true); invalidate(); } catch (x) { toast(errText(x), "error"); } }
+            : v.back ? async () => { for (const b of v.back!) await api.move([b.id], b.folderId).catch(() => {}); invalidate(); } : null;
+          toast(v.text, "info", undo ? { label: "Undo", run: undo } : undefined, v.ms);
+        }),
+      ]),
       // the computer woke up: lists reload as the accounts catch up
       listen("system-woke", () => { setStatus("Checking for new messages..."); soon(); }),
       listen<{ accountId: number; state: string; detail: string }>("mail-sync", (e) => {
@@ -348,11 +380,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }),
     ];
     return () => { if (pending) clearTimeout(pending); offs.forEach((p) => p.then((f) => f())); };
-  }, [boot, invalidate, showNewMail]);
+  }, [boot, invalidate, reload, showNewMail]);
 
   // periodic mail check for POP3 accounts (IMAP ones are kept up to date by the engine)
   useEffect(() => {
-    if (!boot || boot.screenshot) return;
+    if (!boot || boot.screenshot || own) return;
     const real = accounts.filter((a) => a.kind === "pop3" && a.checkEvery > 0);
     const timers = real.map((a) => setInterval(() => getNewMail(a.id), a.checkEvery * 60_000));
     return () => timers.forEach(clearInterval);
@@ -361,12 +393,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // check on start
   const started = useRef(false);
   useEffect(() => {
-    if (!boot || started.current || boot.screenshot) return;
+    if (!boot || started.current || boot.screenshot || own) return;
     started.current = true;
     accounts.filter((a) => a.checkOnStart && a.kind === "pop3").forEach((a) => getNewMail(a.id));
   }, [boot, accounts, getNewMail]);
 
   const value: Ctx = {
+    own, leave,
     boot, accounts, folders, tags, tagRecs, identities, settings, dataVersion, setting, setSetting, refresh, invalidate,
     tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dismissToast, dialog,
     openDialog: (kind, props) => setDialog({ kind, props }), closeDialog: () => setDialog(null),

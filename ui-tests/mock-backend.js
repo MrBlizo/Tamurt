@@ -115,6 +115,17 @@
     set_muted: ({ ids, on }) => { const t = new Set(msgs.filter((m) => ids.includes(m.id)).map((m) => m.threadId)); msgs.forEach((m) => { if (t.has(m.threadId)) m.muted = on; }); return null; },
     block_sender: ({ address }) => { records.push({ id: ++recSeq, kind: "blocked", parentId: 0, data: { address, since: now } }); const hit = msgs.filter((m) => m.fromAddr === address && m.folderId === 2).slice(0, 3); return hit.map((m) => [m.id, m.folderId]); },
     unblock_sender: ({ address }) => { const i = records.findIndex((r) => r.kind === "blocked" && r.data.address === address); if (i >= 0) records.splice(i, 1); return null; },
+    open_own_window: ({ title, what }) => { (window.__own = window.__own || []).push({ title, what }); return null; },
+    own_window_content: () => window.__ownWhat || { kind: "message", id: 5 },
+    close_own_window: () => { window.__closed = true; return null; },
+    save_pdf: ({ name, html }) => { window.__pdf = { name, html }; return `C:\\Users\\me\\Downloads\\${name}.pdf`; },
+    person_card: ({ address }) => { const l = msgs.filter((m) => m.fromAddr === address.toLowerCase()); return { address: address.toLowerCase(), name: l[0]?.fromName || "", received: l.length, sent: 3, first: now - 400 * 86400000, last: now, size: 1e6, blocked: false, months: [1, 0, 2, 4, 3, 6, 2, 1, 5, 7, 3, 9], mails: l.slice(0, 200),
+      files: [{ id: 1, filename: "rental-contract.pdf", mime: "application/pdf", size: 240000, messageId: 1, subject: "Your room", date: now, mine: false }, { id: 2, filename: "passport.jpg", mime: "image/jpeg", size: 900000, messageId: 2, subject: "Documents", date: now - 86400000, mine: true }] }; },
+    space_report: () => ({ onDisk: 734003200, mail: 5368709120, count: 21450, accounts: [[1, 18000, 4e9], [7, 3450, 1.3e9]], large: msgs.slice(0, 14).map((m, i) => ({ ...m, size: 24e6 - i * 1.4e6 })),
+      senders: people.map((n, i) => ({ address: n.toLowerCase().replace(/[^a-z]/g, "") + "@example.org", name: n, count: 900 - i * 90, unread: i * 40, size: 8e8 / (i + 1), last: now - i * 86400000, list: n === "TikTok" })),
+      bins: [{ folderId: 1, role: "trash", count: 320, size: 9e7 }], copies: [[90, 4000, 3.1e8], [365, 2100, 1.7e8], [1095, 0, 0]] }),
+    sender_emails: ({ address, keepNewest }) => msgs.filter((m) => m.fromAddr === address).slice(keepNewest).map((m) => [m.id, m.folderId]),
+    free_space: () => [4000, 3.1e8],
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
     list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" || kind === "search" || kind === "note" || kind === "quickstep" || kind === "blocked" ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {

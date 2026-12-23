@@ -7,6 +7,7 @@ import { EmptyState, Fab } from "./Phone";
 import { Field, Toggle } from "./Dialog";
 import { useMailActions } from "../mailActions";
 import { menuAt, showMenu } from "./Menu";
+import { PersonPanel } from "./Person";
 
 export interface Contact {
   firstName: string; lastName: string; displayName: string; nickname?: string; email: string; email2?: string;
@@ -270,7 +271,6 @@ export function AddressBookTab() {
               </div>
               <div className="cv-actions">
                 <button className="btn primary" onClick={() => actions.newMessage(undefined, [`${current.data.displayName} <${current.data.email}>`])}><Mail size={15} /> Write</button>
-                <button className="btn" onClick={() => app.openTab({ kind: "search", title: `Search: ${current.data.email}`, params: { text: current.data.email } })}><Search size={15} /> Messages</button>
                 <button className="btn" onClick={() => { setEditBook(current.parentId); setEditing({ rec: current, data: current.data }); }}><Pencil size={15} /> Edit</button>
                 <button className="btn danger" onClick={() => app.openDialog("confirm", { title: "Delete Contact", text: `Delete ${current.data.displayName}?`, danger: true, okLabel: "Delete", onOk: async () => { await api.deleteRecord(current.id); setSel(null); load(); } })}><Trash2 size={15} /></button>
               </div>
@@ -288,6 +288,7 @@ export function AddressBookTab() {
                 {current.data.notes && <><dt><StickyNote size={14} /> Notes</dt><dd className="pre">{current.data.notes}</dd></>}
                 <dt>Address book</dt><dd>{books.find((b) => b.id === current.parentId)?.data.name}</dd>
               </dl>
+              {current.data.email && <PersonPanel address={current.data.email} />}
             </div>
           ) : (
             <div className="empty-reader"><BookUser size={46} className="muted" /><p className="muted">Select a contact to see the details.</p></div>

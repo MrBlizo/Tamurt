@@ -6,7 +6,7 @@ import { api, errText, FullMessage, Rec, Security } from "../../api";
 import { useApp } from "../../store";
 import { useSnooze, useUnsubscribe } from "../Productivity";
 import { useMailActions } from "../../mailActions";
-import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, splitAddrs, nameOf, addrOf } from "../../util";
+import { isAndroid, avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, splitAddrs, nameOf, addrOf } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
 import { editNote, NoteCard, useBlock, useQuickSteps } from "../Everyday";
@@ -24,6 +24,7 @@ function AddressList({ label, value }: { label: string; value: string }) {
   if (!list.length) return null;
   const menu = (a: string): MenuItem[] => [
     { label: "Write a Message", onClick: () => actions.newMessage(undefined, [a]) },
+    { label: "All Emails and Files", onClick: () => actions.person(addrOf(a), nameOf(a)) },
     { label: "Add to Address Book", onClick: async () => {
       const books = await api.records("book");
       const personal = books.find((b) => b.data.kind === "personal") || books[0];
@@ -164,6 +165,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
 
   const moreMenu = (): MenuItem[] => [
     ...(inTab ? [] : [{ label: "Open in New Tab", onClick: () => actions.openInTab(m) }]),
+    ...(app.own || isAndroid ? [] : [{ label: "Open in New Window", onClick: () => actions.openInWindow(m), shortcut: "Shift+Enter" }]),
     { label: m.read ? "Mark as Unread" : "Mark as Read", onClick: () => actions.read([m], !m.read), shortcut: "M" },
     { label: m.starred ? "Remove Star" : "Add Star", onClick: () => actions.star([m]), shortcut: "S" },
     { label: m.pinned ? "Unpin" : "Pin to Top", onClick: () => actions.pin([m]), shortcut: "I" },
@@ -193,6 +195,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
     ] },
     { label: "View Source", onClick: () => actions.viewSource(m), shortcut: "Ctrl+U" },
     { label: "Save As...", onClick: () => actions.saveAs(m), shortcut: "Ctrl+S" },
+    { label: "Save as PDF", onClick: () => actions.savePdf(m), shortcut: "Ctrl+Shift+P" },
     { label: "Print...", onClick: () => actions.print(m), shortcut: "Ctrl+P" },
   ];
 
@@ -204,6 +207,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
           <div className="hdr-from">
             <div className="hdr-from-name" onClick={(e) => menuAt(e.currentTarget, [
               { label: "Write a Message", onClick: () => actions.newMessage(undefined, [`${m.fromName} <${m.fromAddr}>`]) },
+              { label: "All Emails and Files", onClick: () => actions.person(m.fromAddr, m.fromName) },
               { label: "Add to Address Book", onClick: async () => {
                 const books = await api.records("book");
                 const personal = books.find((b) => b.data.kind === "personal") || books[0];
@@ -247,7 +251,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
             <button className={"icon-btn" + (m.junk ? " active-junk" : "")} title={m.junk ? "Not Junk (Shift+J)" : "Junk (J)"} onClick={() => actions.junk([m], !m.junk)}><Flame size={17} /></button>
             <button className="icon-btn" title="Delete (Del)" onClick={() => actions.del([m])}><Trash2 size={17} /></button>
             <button className="icon-btn" title="More" onClick={(e) => menuAt(e.currentTarget, moreMenu())}><MoreHorizontal size={17} /></button>
-            {inTab && onClose && <button className="icon-btn" title="Close" onClick={onClose}><X size={17} /></button>}
+            {!app.own && inTab && onClose && <button className="icon-btn" title="Close" onClick={onClose}><X size={17} /></button>}
           </div>
         </div>
         <div className="hdr-subject">

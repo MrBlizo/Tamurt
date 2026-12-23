@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X, Layers, UserPlus, UserCog, Zap } from "lucide-react";
-import { accountColor, initials, usePhone } from "../../util";
+import { isAndroid, accountColor, initials, usePhone } from "../../util";
 import { Drawer, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
 import { AnimatePresence, motion } from "motion/react";
 import { Logo } from "../Logo";
@@ -274,7 +274,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     const f = app.folders.find((x) => x.id === r.m.folderId);
     if (f?.role === "drafts" || f?.role === "outbox") { actions.openDraft(r.m.id); return; }
     if (f?.role === "templates") { actions.editAsNew(r.m.id); return; }
-    actions.openInTab(r.m);
+    if (app.setting("read.openIn") === "window" && !phone) actions.openInWindow(r.m); else actions.openInTab(r.m);
   };
 
   const quick = useQuickSteps();
@@ -292,7 +292,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     const hs = selected.has(r.m.id) ? actHeaders() : [r.m];
     const m = r.m;
     showMenu(e.clientX, e.clientY, [
-      { label: "Open in New Tab", onClick: () => actions.openInTab(m) },
+      { label: "Open in New Tab", onClick: () => actions.openInTab(m), shortcut: "Enter" },
+      ...(isAndroid ? [] : [{ label: "Open in New Window", onClick: () => actions.openInWindow(m), shortcut: "Shift+Enter" }]),
       { separator: true },
       { label: "Reply", onClick: () => actions.reply(m.id), shortcut: "Ctrl+R" },
       { label: "Reply All", onClick: () => actions.reply(m.id, "all"), shortcut: "Ctrl+Shift+R" },
@@ -336,6 +337,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { separator: true },
       { label: "Create Filter From Message...", onClick: () => actions.createFilterFrom(m) },
       { label: "Save As...", onClick: () => actions.saveAs(m), shortcut: "Ctrl+S" },
+      { label: "Save as PDF", onClick: () => actions.savePdf(m), shortcut: "Ctrl+Shift+P" },
       { label: "Print...", onClick: () => actions.print(m), shortcut: "Ctrl+P" },
       { label: "View Source", onClick: () => actions.viewSource(m), shortcut: "Ctrl+U" },
     ]);
@@ -369,6 +371,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       if (ctrl && key.toLowerCase() === "l" && one) { actions.forward(one.id); handled(); return; }
       if (ctrl && key.toLowerCase() === "e" && one) { actions.editAsNew(one.id); handled(); return; }
       if (ctrl && key.toLowerCase() === "u" && one) { actions.viewSource(one); handled(); return; }
+      if (ctrl && e.shiftKey && key.toLowerCase() === "p" && one) { actions.savePdf(one); handled(); return; }
       if (ctrl && key.toLowerCase() === "p" && one) { actions.print(one); handled(); return; }
       if (ctrl && key.toLowerCase() === "s" && one) { actions.saveAs(one); handled(); return; }
       if (ctrl && key.toLowerCase() === "a") { setSelected(new Set(rows.map((r) => r.m.id))); handled(); return; }
@@ -379,7 +382,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         case "ArrowUp": move(-1, undefined, e.shiftKey); break;
         case "Home": if (rows[0]) selectRow(rows[0].m.id); break;
         case "End": if (rows.length) selectRow(rows[rows.length - 1].m.id); break;
-        case "Enter": if (one) { const r = rows.find((x) => x.m.id === one.id); if (r) openRow(r); } break;
+        case "Enter": if (one && e.shiftKey && !isAndroid) actions.openInWindow(one); else if (one) { const r = rows.find((x) => x.m.id === one.id); if (r) openRow(r); } break;
         case "Delete": actions.del(hs, e.shiftKey); break;
         case "ArrowRight": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && r.collapsed) toggleThread(r); else return; break; }
         case "ArrowLeft": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && !r.collapsed) toggleThread(r); else return; break; }
@@ -723,7 +726,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           <div className="m3-drawer-head"><Logo size={30} /><span>Tamurt</span></div>
           <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
           <div className="m3-drawer-more">
-            {([["addressbook", "Contacts"], ["calendar", "Calendar"], ["tasks", "Tasks"], ["files", "Files"], ["snoozed", "Snoozed"], ["subscriptions", "Newsletters"], ["settings", "Settings"]] as const)
+            {([["addressbook", "Contacts"], ["calendar", "Calendar"], ["tasks", "Tasks"], ["files", "Files"], ["snoozed", "Snoozed"], ["subscriptions", "Newsletters"], ["space", "Free up space"], ["settings", "Settings"]] as const)
               .filter(([k]) => !(app.setting<string[]>("phone.tabs") || []).includes(k))
               .map(([k, l]) => <button key={k} className="m3-row" onClick={() => { back(); app.openTab({ id: k, kind: k, title: l }); }}><span className="m3-row-text"><span className="m3-row-title">{l}</span></span></button>)}
           </div>
@@ -744,10 +747,12 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                     { label: single.pinned ? "Unpin" : "Pin to top", onClick: () => actions.pin([single]) },
                     { label: single.muted ? "Unmute" : "Mute", onClick: () => actions.mute([single]) },
                     { label: "Note", onClick: () => editNote(single.id) },
+                    { label: `Emails and files with ${single.fromName || single.fromAddr}`, onClick: () => actions.person(single.fromAddr, single.fromName) },
                     { label: "Snooze", submenu: () => snoozer.menu([single]) },
                     { label: "Quick steps", submenu: () => quick.menu([single]) },
                     blockItem(single),
                     { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },
+                    { label: "Print or save as PDF", onClick: () => actions.savePdf(single) },
                   ])}><MoreVertical size={21} /></button>
                 </>}
               />

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Lock, LockOpen, PenLine } from "lucide-react";
+import { AppWindow, Lock, LockOpen, PenLine } from "lucide-react";
 import {
   MoreHorizontal, Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
   AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette,
@@ -9,7 +9,8 @@ import { api, Compose as ComposeData, ComposeAttachment, errText, Rec } from "..
 import { timeChoices, whenText } from "./Productivity";
 import { PhoneTopBar } from "./Phone";
 import { usePhone } from "../util";
-import { ComposeWin, useApp } from "../store";
+import { listen } from "@tauri-apps/api/event";
+import { ComposeWin, tell, useApp } from "../store";
 import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate } from "../util";
 import { menuAt } from "./Menu";
 import { signatureHtml } from "../mailActions";
@@ -148,7 +149,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   const [sidebar, setSidebar] = useState(false);
   const [spell, setSpell] = useState(app.setting<boolean>("compose.spellcheck"));
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(!!win.dirty);
   const [maximized, setMaximized] = useState(false);
   const phone = usePhone();
   const [confirmClose, setConfirmClose] = useState(false);
@@ -258,7 +259,10 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     setBusy(true);
     try {
       const r = await api.send(c, later);
-      if (r.undo) {
+      if (app.own) {
+        // this window closes: the main one shows what happened, with Undo while there is time
+        tell("toast", r.undo ? { text: "Sending...", sentId: r.sentId, ms: Math.max(1500, r.sendAt - Date.now()) } : { text: r.sendAt ? `Scheduled: it will be sent ${whenText(r.sendAt)}. Until then it waits in the Outbox.` : r.note || "Message sent" });
+      } else if (r.undo) {
         // undo send: it waits a few seconds in the Outbox before it goes
         const ms = Math.max(1500, r.sendAt - Date.now());
         app.toast("Sending...", "info", { label: "Undo", run: async () => {
@@ -307,6 +311,18 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   };
 
   const tryClose = () => { if (dirty) setConfirmClose(true); else app.closeCompose(win.id); };
+  // in a window of its own, the window's close button asks here first
+  const closing = useRef(tryClose); closing.current = tryClose;
+  useEffect(() => {
+    if (!app.own) return;
+    const off = listen("own-close", () => closing.current());
+    return () => { off.then((f) => f()); };
+  }, []);
+  useEffect(() => { if (app.own) api.titleOwn(`Write: ${data.subject || "(no subject)"}`).catch(() => {}); }, [data.subject]);
+  const popOut = async () => {
+    try { await api.openOwnWindow(`Write: ${data.subject || "(no subject)"}`, { kind: "compose", init: collect(), dirty }); app.closeCompose(win.id); }
+    catch (e) { app.toast(errText(e), "error"); }
+  };
 
   const onKey = (e: React.KeyboardEvent) => {
     const ctrl = e.ctrlKey || e.metaKey;
@@ -345,7 +361,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   );
 
   return (
-    <div className={"compose-win" + (maximized ? " maximized" : "")} onKeyDown={onKey}
+    <div className={"compose-win" + (maximized || app.own ? " maximized" : "") + (app.own ? " own" : "")} onKeyDown={onKey}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragOver(true); } }}
       onDragLeave={() => setDragOver(false)}
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragOver(false); addFiles(Array.from(e.dataTransfer.files)); } }}>
@@ -368,9 +384,10 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
           </>}
         />
       )}
-      {!phone && <div className="compose-titlebar" onDoubleClick={() => setMaximized((m) => !m)}>
+      {!phone && !app.own && <div className="compose-titlebar" onDoubleClick={() => setMaximized((m) => !m)}>
         <span className="ellipsis">Write: {data.subject || "(no subject)"} - Tamurt</span>
         <div className="win-btns">
+          <button className="icon-btn tiny" title="Open in a window of its own" onClick={popOut}><AppWindow size={13} /></button>
           <button className="icon-btn tiny" title="Minimize" onClick={() => app.setComposeMin(win.id, true)}><Minimize2 size={13} /></button>
           <button className="icon-btn tiny" title={maximized ? "Restore" : "Maximize"} onClick={() => setMaximized((m) => !m)}>{maximized ? <Square size={12} /> : <Maximize2 size={13} />}</button>
           <button className="icon-btn tiny" title="Close" onClick={tryClose}><X size={14} /></button>

@@ -354,23 +354,24 @@ pub fn free_copies(c: &Connection, days: i64) -> R<i64> {
     Ok(ids.len() as i64)
 }
 
-/// The emails of one sender that a clean-up may delete: never starred or pinned ones.
-pub fn sender_mail(c: &Connection, address: &str, keep_newest: i64, older_than_days: i64) -> R<Vec<i64>> {
+/// The emails of one sender that a clean-up may delete, each with its folder: never starred
+/// or pinned ones.
+pub fn sender_mail(c: &Connection, address: &str, keep_newest: i64, older_than_days: i64) -> R<Vec<(i64, i64)>> {
     let before = if older_than_days > 0 { db::now_ms() - older_than_days * 86_400_000 } else { i64::MAX };
     let mut st = c
         .prepare(&format!(
-            "SELECT m.id, m.account_id||' '||CASE WHEN m.message_id='' THEN m.id ELSE m.message_id END, m.date, m.starred OR m.pinned FROM messages m JOIN folders f ON f.id=m.folder_id
+            "SELECT m.id, m.account_id||' '||CASE WHEN m.message_id='' THEN m.id ELSE m.message_id END, m.date, m.starred OR m.pinned, m.folder_id FROM messages m JOIN folders f ON f.id=m.folder_id
              WHERE lower(m.from_addr)=lower(?1) AND f.role NOT IN {NOT_MAIL} ORDER BY m.date DESC"
         ))
         .map_err(err)?;
-    let rows: Vec<(i64, String, i64, bool)> = st.query_map([address.trim()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?.flatten().collect();
+    let rows: Vec<(i64, String, i64, bool, i64)> = st.query_map([address.trim()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(err)?.flatten().collect();
     let (mut order, mut out) = (std::collections::HashMap::new(), vec![]);
-    for (id, key, date, keep) in rows {
+    for (id, key, date, keep, folder) in rows {
         // copies of one email count as one
         let n = order.len() as i64;
         let n = *order.entry(key).or_insert(n);
         if n >= keep_newest && date < before && !keep {
-            out.push(id);
+            out.push((id, folder));
         }
     }
     Ok(out)
@@ -382,7 +383,7 @@ pub fn space_report(state: State<AppState>, account_id: Option<i64>) -> R<Space>
 }
 
 #[tauri::command(async)]
-pub fn sender_emails(state: State<AppState>, address: String, keep_newest: i64, older_than_days: i64) -> R<Vec<i64>> {
+pub fn sender_emails(state: State<AppState>, address: String, keep_newest: i64, older_than_days: i64) -> R<Vec<(i64, i64)>> {
     sender_mail(&db::open(&state.db_path)?, &address, keep_newest, older_than_days)
 }
 

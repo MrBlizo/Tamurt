@@ -32,6 +32,8 @@ mod providers;
 mod invite;
 mod search;
 mod everyday;
+mod own_windows;
+mod saves;
 mod zones;
 mod secrets;
 mod openpgp;
@@ -120,6 +122,10 @@ pub fn run() {
             .plugin(tauri_plugin_process::init())
             .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])));
     }
+    #[cfg(windows)]
+    {
+        app_builder = app_builder.register_uri_scheme_protocol("tamurt-print", |_, req| own_windows::page(&req));
+    }
     app_builder
         .plugin(tauri_plugin_notification::init())
         // closing the window keeps Tamurt in the notification area (unless turned off)
@@ -129,6 +135,13 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+                #[cfg(desktop)]
+                if window.label().starts_with("own-") && own_windows::ask_before_close(window) {
+                    api.prevent_close();
+                }
+            }
+            if let tauri::WindowEvent::Destroyed = event {
+                own_windows::closed(window.label());
             }
         })
         .setup(move |app| {
@@ -196,9 +209,7 @@ pub fn run() {
                     .title("Tamurt")
                     .inner_size(1360.0, 860.0)
                     .min_inner_size(900.0, 600.0)
-                    .additional_browser_args(
-                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling",
-                    );
+                    .additional_browser_args(own_windows::BROWSER_ARGS);
             }
             #[cfg(desktop)]
             if screenshot.is_some() {
@@ -323,6 +334,12 @@ pub fn run() {
             commands::run_filters,
             commands::search_messages,
             commands::search_waiting,
+            own_windows::open_own_window,
+            own_windows::own_window_content,
+            own_windows::close_own_window,
+            own_windows::title_own_window,
+            own_windows::show_main,
+            own_windows::save_pdf,
             everyday::set_pinned,
             everyday::set_muted,
             everyday::block_sender,

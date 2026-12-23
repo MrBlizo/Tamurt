@@ -204,7 +204,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
     ) : null;
     const views = mailAccounts.length ? (
       <div key="views" className="account-block views-block">
-        {([["snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />], ["subscriptions", "Subscriptions", <MailMinus size={16} className="folder-icon" />], ["files", "Files", <Paperclip size={16} className="folder-icon" />]] as const).map(([k, l, ic]) => (
+        {([["snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />], ["subscriptions", "Subscriptions", <MailMinus size={16} className="folder-icon" />], ["files", "Files", <Paperclip size={16} className="folder-icon" />], ["space", "Free up space", <HardDrive size={16} className="folder-icon" />]] as const).map(([k, l, ic]) => (
           <div key={k} className="folder-row view-row" style={{ paddingLeft: 10 }} onClick={() => app.openTab({ id: k, kind: k, title: l })}>
             <span className="twisty" />{ic}<span className="folder-name">{l}</span>
           </div>

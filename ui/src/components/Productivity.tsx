@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
 import { FileGlyph, openFiles } from "./Viewer";
-import { useApp } from "../store";
+import { tell, useApp } from "../store";
 import { useMailActions } from "../mailActions";
 import { MenuItem } from "./Menu";
 import { Dialog, Field, Toggle } from "./Dialog";
@@ -344,7 +344,9 @@ export function AppLock() {
   const app = useApp();
   const enabled = app.setting<boolean>("lock.enabled");
   const minutes = app.setting<number>("lock.minutes");
-  const [locked, setLocked] = useState<boolean>(() => !!enabled);
+  // a window of its own opens from an unlocked Tamurt, and locks and unlocks with it
+  const [locked, setLockedHere] = useState<boolean>(() => !!enabled && !app.own);
+  const setLocked = (v: boolean) => { setLockedHere(v); tell("lock", v); };
   const [pin, setPin] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -352,14 +354,19 @@ export function AppLock() {
   useEffect(() => {
     const lockNow = () => { if (app.setting<boolean>("lock.enabled")) setLocked(true); };
     window.addEventListener("tamurt-lock", lockNow);
-    return () => window.removeEventListener("tamurt-lock", lockNow);
+    const offs = [
+      listen<{ value: boolean }>("tamurt-lock", (e) => { setLockedHere(e.payload.value); if (!e.payload.value) last.current = Date.now(); }),
+      listen("tamurt-seen", () => { last.current = Date.now(); }),
+    ];
+    return () => { window.removeEventListener("tamurt-lock", lockNow); offs.forEach((o) => o.then((f) => f())); };
   }, [app]);
   useEffect(() => {
     if (!enabled || !minutes) return;
-    const seen = () => { last.current = Date.now(); };
+    // using one window keeps the others open
+    const seen = () => { if (app.own && Date.now() - last.current > 10_000) tell("seen"); last.current = Date.now(); };
     const evs = ["mousemove", "keydown", "mousedown", "wheel"];
     evs.forEach((e) => window.addEventListener(e, seen, { passive: true }));
-    const t = setInterval(() => { if (Date.now() - last.current > minutes * 60_000) setLocked(true); }, 15_000);
+    const t = setInterval(() => { if (!app.own && Date.now() - last.current > minutes * 60_000) setLocked(true); }, 15_000);
     return () => { evs.forEach((e) => window.removeEventListener(e, seen)); clearInterval(t); };
   }, [enabled, minutes]);
   // Windows Hello: offered when it's turned on and set up on this computer

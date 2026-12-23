@@ -286,4 +286,90 @@ object Notifier {
     shared = null
     return s
   }
+
+  // ---------------------------------------------------------------- files and printing
+
+  /**
+   * Copies a file into the phone's Downloads and says where it is; with `open` another app shows
+   * it. Null: it could not be saved. "?": saved, but nothing on the phone opens it.
+   */
+  @JvmStatic
+  fun saveToDownloads(path: String, name: String, mime: String, open: Boolean): String? {
+    val c = app ?: return null
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: mime.ifEmpty { "application/octet-stream" }
+    return try {
+      val uri: Uri
+      val said: String
+      if (Build.VERSION.SDK_INT >= 29) {
+        val r = c.contentResolver
+        val v = android.content.ContentValues().apply {
+          put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+          put(android.provider.MediaStore.MediaColumns.MIME_TYPE, type)
+          put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        uri = r.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return null
+        try {
+          val out = r.openOutputStream(uri) ?: throw java.io.IOException("no stream")
+          out.use { o -> File(path).inputStream().use { it.copyTo(o) } }
+        } catch (e: Exception) {
+          // half a file helps nobody
+          r.delete(uri, null, null)
+          throw e
+        }
+        v.clear()
+        v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+        r.update(uri, v, null, null)
+        said = "Downloads"
+      } else {
+        // before Android 10 the shared folder needs a permission; Tamurt's own folder doesn't
+        val dir = c.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: return null
+        var f = File(dir, name)
+        var n = 1
+        while (f.exists()) f = File(dir, "${name.substringBeforeLast('.')} (${n++})" + if (ext.isEmpty()) "" else ".$ext")
+        File(path).copyTo(f)
+        uri = androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".fileprovider", f)
+        said = f.absolutePath
+      }
+      if (open) {
+        try {
+          c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: android.content.ActivityNotFoundException) {
+          return "?"
+        }
+      }
+      said
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  // held until Android has the page: the garbage collector would take the web page away while it prints
+  private var printing: android.webkit.WebView? = null
+
+  /** Opens Android's print page for an email ("Save as PDF" or a printer). Scripts are off. */
+  @JvmStatic
+  fun printHtml(title: String, html: String): Boolean {
+    val a = activity?.get() ?: return false
+    if (a.isFinishing) return false
+    a.runOnUiThread {
+      val w = android.webkit.WebView(a)
+      w.settings.javaScriptEnabled = false
+      w.settings.allowFileAccess = false
+      w.settings.allowContentAccess = false
+      w.webViewClient = object : android.webkit.WebViewClient() {
+        override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = true
+        private var asked = false
+        override fun onPageFinished(v: android.webkit.WebView, url: String?) {
+          if (asked) return
+          asked = true
+          val pm = a.getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+          pm.print(title, v.createPrintDocumentAdapter(title), android.print.PrintAttributes.Builder().setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4).build())
+        }
+      }
+      printing = w
+      w.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+    }
+    return true
+  }
 }

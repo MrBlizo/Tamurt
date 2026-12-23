@@ -2,7 +2,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound } from "lucide-react";
 import { api, errText, MsgHeader, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -14,6 +14,8 @@ import { AddressBookTab } from "./components/AddressBook";
 import { CalendarTab, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
+import { PersonTab } from "./components/Person";
+import { SpaceTab } from "./components/SpaceCleaner";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
 import { FolderPropsDialog, MessageTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
@@ -33,7 +35,7 @@ import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, Subscrip
 const TAB_ICON: Record<string, React.ReactNode> = {
   mail: <Mail size={15} />, message: <MessageSquare size={15} />, search: <Search size={15} />, addressbook: <BookUser size={15} />,
   calendar: <CalendarDays size={15} />, tasks: <ListTodo size={15} />, settings: <Gear size={15} />, accountSettings: <UserCog size={15} />, source: <FileCode size={15} />,
-  snoozed: <AlarmClock size={15} />, subscriptions: <MailMinus size={15} />, files: <Paperclip size={15} />,
+  snoozed: <AlarmClock size={15} />, subscriptions: <MailMinus size={15} />, files: <Paperclip size={15} />, person: <UserRound size={15} />, space: <HardDrive size={15} />,
 };
 
 function useSpaces() {
@@ -88,7 +90,7 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
   );
 }
 
-function DialogHost() {
+export function DialogHost() {
   const app = useApp();
   return <AnimatePresence>{app.dialog && <OpenDialog key={app.dialog.kind} d={app.dialog} />}</AnimatePresence>;
 }
@@ -119,7 +121,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
 
 const isPhoneNow = () => window.matchMedia("(max-width: 700px)").matches;
 
-function Toasts() {
+export function Toasts() {
   const app = useApp();
   return (
     <div className="toasts">
@@ -174,6 +176,8 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "source": return <SourceTab params={tab.params} />;
     case "snoozed": return <SnoozedTab />;
     case "subscriptions": return <SubscriptionsTab />;
+    case "person": return <PersonTab params={tab.params} tabId={tab.id} />;
+    case "space": return <SpaceTab tabId={tab.id} />;
     case "files": return <FilesTab />;
   }
 }
@@ -423,6 +427,7 @@ export default function App() {
       { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
       { label: "Snoozed", onClick: () => openView("snoozed") },
       { label: "Subscriptions", onClick: () => openView("subscriptions") },
+      { label: "Free Up Space", onClick: () => app.openTab({ id: "space", kind: "space", title: "Free up space" }) },
       { label: "Files", onClick: () => openView("files") },
       ...(app.setting<boolean>("lock.enabled") ? [{ label: "Lock Tamurt", onClick: () => window.dispatchEvent(new Event("tamurt-lock")) }] : []),
       { separator: true },
@@ -530,6 +535,7 @@ export default function App() {
       c("check", "Actions", "Check for new mail", () => app.getNewMail(null), ic(<RefreshCw size={14} />), "F5"),
       c("snoozed", "Go to", "Snoozed", () => openView("snoozed"), ic(<AlarmClock size={14} />)),
       c("subs", "Go to", "Subscriptions (unsubscribe)", () => openView("subscriptions"), ic(<MailMinus size={14} />)),
+      c("space", "Go to", "Free up space (large emails, old copies)", () => app.openTab({ id: "space", kind: "space", title: "Free up space" }), ic(<HardDrive size={14} />)),
       c("files", "Go to", "Files (all attachments)", () => openView("files"), ic(<Paperclip size={14} />)),
       c("mail", "Go to", "Mail", () => openSpace("mail"), ic(<Mail size={14} />), "Ctrl+1"),
       c("ab", "Go to", "Address Book", () => openSpace("addressbook"), ic(<BookUser size={14} />), "Ctrl+2"),
@@ -581,7 +587,7 @@ export default function App() {
     const pr = press.current;
     const pressStart = () => { pr.held = false; clearTimeout(pr.t); pr.t = setTimeout(() => { pr.held = true; try { navigator.vibrate?.(16); } catch {} setArranging(true); }, 480); };
     const pressEnd = () => clearTimeout(pr.t);
-    const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || (["snoozed", "files", "subscriptions", "addressbook", "calendar", "tasks", "settings"].includes(space || "") && !has(space!)) || (space === "accountSettings" && !has("settings")))) || (k === "settings" && space === "accountSettings");
+    const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "person" || space === "space" || (["snoozed", "files", "subscriptions", "addressbook", "calendar", "tasks", "settings"].includes(space || "") && !has(space!)) || (space === "accountSettings" && !has("settings")))) || (k === "settings" && space === "accountSettings");
     return (
       <MotionConfig reducedMotion={calm() ? "always" : "never"}>
       <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }}>
@@ -669,8 +675,8 @@ export default function App() {
         {app.setting("view.spaces") && (
           <nav className="spaces">
             {[["mail", "Mail", <Mail size={20} />], ["addressbook", "Address Book", <BookUser size={20} />], ["calendar", "Calendar", <CalendarDays size={20} />], ["tasks", "Tasks", <ListTodo size={20} />]].map(([k, l, ic]) => (
-              <button key={k as string} className={"space-btn" + (space === k || (k === "mail" && (space === "message" || space === "search" || space === "source")) ? " on" : "")} title={l as string} onClick={() => openSpace(k as string)}>
-                {(space === k || (k === "mail" && (space === "message" || space === "search" || space === "source"))) && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}
+              <button key={k as string} className={"space-btn" + (space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "person" || space === "space")) ? " on" : "")} title={l as string} onClick={() => openSpace(k as string)}>
+                {(space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "person" || space === "space"))) && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}
                 <span className="space-ic">{ic}</span>
                 {k === "mail" && inboxUnread > 0 && <span className="space-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
               </button>

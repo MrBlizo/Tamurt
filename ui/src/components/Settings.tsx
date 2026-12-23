@@ -23,10 +23,10 @@ export const SHORTCUTS: [string, [string, string][]][] = [
   ]],
   ["Reading mail", [
     ["Up / Down", "Previous / next message"], ["F / B", "Next / previous message"], ["N / P", "Next / previous unread message"], ["T", "Next unread thread"],
-    ["Enter", "Open message in a new tab"], ["M", "Mark read / unread"], ["R", "Mark thread as read"], ["Shift+C", "Mark folder as read"], ["S", "Star / unstar"], ["Z", "Snooze"],
+    ["Enter", "Open message in a new tab"], ["Shift+Enter", "Open message in a new window"], ["M", "Mark read / unread"], ["R", "Mark thread as read"], ["Shift+C", "Mark folder as read"], ["S", "Star / unstar"], ["Z", "Snooze"],
     ["I", "Pin / unpin"], ["Shift+M", "Mute / unmute the conversation"], ["E", "Write a note"], ["Shift+B", "Block the sender"], ["Ctrl+Shift+1 ... 9", "Run a quick step"], ["1 ... 9", "Toggle tag"], ["0", "Remove all tags"], ["J / Shift+J", "Mark as junk / not junk"], ["A", "Archive"], ["Delete", "Delete (Shift+Delete: permanently)"],
     ["* / \\", "Expand / collapse all threads"], ["Left / Right", "Collapse / expand thread"], ["Ctrl+A", "Select all"], ["Ctrl+F", "Find in this message"],
-    ["Ctrl+U", "View message source"], ["Ctrl+S", "Save message as file"], ["Ctrl+P", "Print"], ["Ctrl+E", "Edit as new message"],
+    ["Ctrl+U", "View message source"], ["Ctrl+S", "Save message as file"], ["Ctrl+P", "Print"], ["Ctrl+Shift+P", "Save as PDF"], ["Ctrl+E", "Edit as new message"],
   ]],
   ["Replying", [["Ctrl+R", "Reply"], ["Ctrl+Shift+R", "Reply to all"], ["Ctrl+L", "Forward"]]],
   ["Writing", [
@@ -123,6 +123,7 @@ export function SettingsTab({ params }: { params?: any }) {
             <Field label="Message list">
               <div className="seg">{[["table", "Table"], ["cards", "Cards"]].map(([v, l]) => <button key={v} className={s("view.listMode") === v ? "on" : ""} onClick={() => set("view.listMode", v)}>{l}</button>)}</div>
             </Field>
+            {!isAndroid && <Field label="Double-click or Enter opens an email in"><select value={s("read.openIn")} onChange={(e) => set("read.openIn", e.target.value)}><option value="tab">A new tab</option><option value="window">A window of its own</option></select></Field>}
             <Toggle checked={s("view.threaded")} onChange={(v) => set("view.threaded", v)} label="Group messages into conversations (threads)" />
             <Field label="Display message body as">
               <select value={s("view.bodyAs")} onChange={(e) => set("view.bodyAs", e.target.value)}><option value="html">Original HTML</option><option value="simple">Simple HTML</option><option value="plain">Plain text</option></select>
@@ -135,6 +136,7 @@ export function SettingsTab({ params }: { params?: any }) {
             <h2>Composition</h2>
             <h3>Composing</h3>
             <Toggle checked={s("compose.html")} onChange={(v) => set("compose.html", v)} label="Compose new messages in rich text (HTML)" />
+            {!isAndroid && <Toggle checked={s("compose.ownWindow")} onChange={(v) => set("compose.ownWindow", v)} label="Write emails in a window of their own" />}
             <div className="row2">
               <Field label="Default font"><select value={s("compose.font")} onChange={(e) => set("compose.font", e.target.value)}>{["Segoe UI", "Arial", "Georgia", "Verdana", "Times New Roman", "Consolas"].map((f) => <option key={f}>{f}</option>)}</select></Field>
               <Field label="Text color"><input type="color" value={s("compose.color")} onChange={(e) => set("compose.color", e.target.value)} /></Field>

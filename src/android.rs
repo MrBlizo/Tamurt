@@ -161,3 +161,38 @@ pub fn open_settings(which: &str) -> Result<(), String> {
         Ok(())
     })
 }
+
+/// Puts a file into the phone's Downloads (and opens it in another app, if asked).
+pub fn save_to_downloads(file: &std::path::Path, name: &str, mime: &str, open: bool) -> Result<String, String> {
+    let r = with_notifier(|env, class| {
+        let (f, n, m) = (env.new_string(file.to_string_lossy())?, env.new_string(name)?, env.new_string(mime)?);
+        let o = env
+            .call_static_method(
+                class,
+                "saveToDownloads",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;",
+                &[JValue::Object(&f), JValue::Object(&n), JValue::Object(&m), JValue::Bool(open as u8)],
+            )?
+            .l()?;
+        if o.is_null() {
+            return Ok(None);
+        }
+        let js = JString::from(o);
+        let s: String = env.get_string(&js)?.into();
+        Ok(Some(s))
+    })?;
+    match r.as_deref() {
+        None => Err(format!("“{name}” could not be saved. Check that the phone has free space.")),
+        Some("?") => Err(format!("“{name}” is in your Downloads, but no app on this phone opens this kind of file.")),
+        Some(s) => Ok(s.to_string()),
+    }
+}
+
+/// Android's print page for an email; its first choice is "Save as PDF".
+pub fn print_html(title: &str, html: &str) -> Result<(), String> {
+    let ok = with_notifier(|env, class| {
+        let (t, h) = (env.new_string(title)?, env.new_string(html)?);
+        env.call_static_method(class, "printHtml", "(Ljava/lang/String;Ljava/lang/String;)Z", &[JValue::Object(&t), JValue::Object(&h)])?.z()
+    })?;
+    if ok { Ok(()) } else { Err("Android's print page could not open. Open Tamurt and try again.".into()) }
+}

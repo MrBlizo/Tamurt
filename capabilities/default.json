@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default permissions for the Tamurt main window",
+  "description": "Permissions for Tamurt's window, and for emails and drafts in windows of their own",
   "windows": [
-    "main"
+    "main",
+    "own-*"
   ],
   "permissions": [
     "core:default",
