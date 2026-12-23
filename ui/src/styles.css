@@ -1002,6 +1002,7 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 
 /* one person's page */
 .person-panel { max-width: 760px; margin-top: 10px; }
+.tool-page > .person-panel { margin: 18px auto 30px 24px; width: min(760px, calc(100% - 48px)); }
 .person-panel.loading { height: 160px; }
 .person-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 .person-head h2 { margin: 0; } .person-head p { margin: 2px 0 0; }
@@ -1018,7 +1019,8 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .person-row.unread .grow { font-weight: 650; }
 .person-row .small { white-space: nowrap; }
 /* free up space */
-.space-page section { margin: 6px 0 22px; }
+.space-page section { margin: 6px 20px 24px; max-width: 980px; }
+.space-page .tool-row { padding-left: 4px; padding-right: 4px; }
 .space-page h3 { display: flex; gap: 8px; align-items: center; font-size: 1.05em; margin: 0 0 6px; }
 .space-top > div:first-child { display: flex; gap: 10px; align-items: baseline; }
 .space-big { font-size: 2em; }

@@ -198,7 +198,7 @@ pub fn proton(email: &str, mut log: Vec<String>, imap: u16, smtp: u16) -> Detect
         } else {
             help(
                 "Start Proton Mail Bridge",
-                &["Proton only lets mail apps in through Proton Mail Bridge, which needs a paid Proton plan.", "Install Bridge on this computer, sign in to it and leave it running.", "Then check again."],
+                &["Check that your Proton plan is a paid one: Proton only gives those Bridge. With a free plan, use Proton's own app or website.", "Install Proton Mail Bridge on this computer, sign in to it and leave it running.", "Then check again here."],
                 "https://proton.me/mail/bridge", "Get Proton Mail Bridge", "Bridge password",
             )
         },

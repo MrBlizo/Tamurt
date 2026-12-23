@@ -214,7 +214,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       )}
       {step === "found" && detect && (
         <div className="wizard-found">
-          {detect.source === "bridgeOff" ? <div className="notice warn"><AlertCircle size={16} /> Proton Mail Bridge isn't running on this computer</div> : <div className="notice ok"><CheckCircle2 size={16} /> {({
+          {detect.source === "bridgeOff" ? <div className="notice warn"><AlertCircle size={16} /> Proton Mail Bridge isn't running on this computer. It needs a paid Proton plan.</div> : <div className="notice ok"><CheckCircle2 size={16} /> {({
             provider: "Configuration found in Tamurt's provider list",
             autoconfig: "Configuration found at your email provider",
             ispdb: "Configuration found in Thunderbird's provider database",
@@ -222,7 +222,8 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
             microsoft365: "This work or school address uses Microsoft 365",
             bridge: "Proton Mail Bridge is running on this computer",
           } as Record<string, string>)[detect.source] ?? "Configuration found by trying common server names"}</div>}
-          <div className="proto-choice">
+          {/* without Bridge there is nothing to choose or check yet */}
+          {detect.source !== "bridgeOff" && <><div className="proto-choice">
             {detect.incoming.some((i) => i.protocol === "imap") && (
               <label className={"proto-card" + (protocol === "imap" ? " on" : "")}>
                 <input type="radio" checked={protocol === "imap"} onChange={() => chooseProtocol("imap")} />
@@ -243,7 +244,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
               <tr><th>Username</th><td colSpan={3}>{incoming.username || email}</td></tr>
               <tr><th><ShieldCheck size={14} /> Sign-in</th><td colSpan={3}>{incoming.auth === "oauth2" ? `Browser sign-in with ${detect.oauthProvider === "google" ? "Google" : "Microsoft"} (OAuth2)` : "Password"}</td></tr>
             </tbody>
-          </table>
+          </table></>}
           {incoming.auth !== "oauth2" && detect.help && (
             <div className="wizard-tip">
               <b>{detect.help.title}</b>
