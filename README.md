@@ -31,6 +31,11 @@ Website: [mrblizo.github.io/tamurt](https://mrblizo.github.io/Tamurt/) · [Priva
 - Writing mail with formatting, attachments, signatures and several identities
 - Drafts, Outbox and working offline
 - Undo send, scheduled send and "remind me if nobody replies"
+- Search in every email and inside attached files, with words like `from:` and `has:attachment`, saved searches, and older mail from the server
+- Pin, mute, private notes, blocked senders, and quick steps that do several things in one click
+- Emails and drafts in windows of their own, and emails saved as PDF
+- Encrypted backups, accounts moved to a phone with a code, and an optional encrypted mail store
+- A page for each person with every email and file, and a space cleaner
 - Snooze, one-click unsubscribe with a Subscriptions page, and a Files view of every attachment
 - Address book, calendar and tasks, kept in sync with Google Calendar, Contacts and Tasks or with Outlook
 - Ctrl+K command palette, and a lock with a PIN, Windows Hello or your fingerprint

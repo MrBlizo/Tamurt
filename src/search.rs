@@ -392,6 +392,8 @@ fn role_of(v: &str) -> Option<&'static str> {
     })
 }
 
+/// The plus before m.id keeps SQLite from collecting every match and sorting it: it walks the
+/// emails from the newest and stops when there are enough (index idx_msg_date).
 fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
     let mut arg = |v: Value| {
         p.push(v);
@@ -414,7 +416,7 @@ fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
                 }
             }
             if has("files") {
-                ors.push(format!("m.id IN (SELECT message_id FROM attachments WHERE filename LIKE ?{n})"));
+                ors.push(format!("+m.id IN (SELECT message_id FROM attachments WHERE filename LIKE ?{n})"));
             }
             format!("({})", ors.join(" OR "))
         }
@@ -422,18 +424,24 @@ fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
             let ph = phrase(v)?;
             let cols: Vec<&str> = col.split(' ').filter(|c| !c.is_empty() && *c != "files").collect();
             let n = arg(Value::Text(if cols.is_empty() { ph.clone() } else { format!("{{{}}} : {ph}", cols.join(" ")) }));
-            let hit = format!("m.id IN (SELECT rowid FROM search WHERE search MATCH ?{n})");
+            let hit = format!("SELECT rowid FROM search WHERE search MATCH ?{n}");
             if col.is_empty() || col.contains("files") {
                 let f = arg(Value::Text(ph));
-                let note = if col.is_empty() { format!(" OR m.message_id IN (SELECT json_extract(data,'$.messageId') FROM records WHERE kind='note' AND json_extract(data,'$.text') LIKE ?{})", arg(like(v))) } else { String::new() };
-                format!("({hit}{note} OR m.id IN (SELECT message_id FROM attachments WHERE id IN (SELECT rowid FROM search_files WHERE search_files MATCH ?{f})))")
+                let files = format!("SELECT message_id FROM attachments WHERE id IN (SELECT rowid FROM search_files WHERE search_files MATCH ?{f})");
+                // your own notes on emails count as well
+                let note = if col.is_empty() {
+                    format!(" UNION ALL SELECT id FROM messages WHERE message_id IN (SELECT json_extract(data,'$.messageId') FROM records WHERE kind='note' AND json_extract(data,'$.text') LIKE ?{})", arg(like(v)))
+                } else {
+                    String::new()
+                };
+                format!("+m.id IN ({hit} UNION ALL {files}{note})")
             } else {
-                hit
+                format!("+m.id IN ({hit})")
             }
         }
         Atom::File(v) => {
             let n = arg(like(v));
-            format!("m.id IN (SELECT message_id FROM attachments WHERE filename LIKE ?{n})")
+            format!("+m.id IN (SELECT message_id FROM attachments WHERE filename LIKE ?{n})")
         }
         Atom::Has(v) => match v.as_str() {
             "link" => "m.body_text LIKE '%http%'".into(),
@@ -695,6 +703,10 @@ mod tests {
         assert_eq!(find(&c, "keys OR creme").len(), 2);
         assert_eq!(find(&c, "-keys").len(), 3);
         assert_eq!(find(&c, "").len(), 4);
+        c.execute("INSERT INTO records(kind,parent_id,data) SELECT 'note',0,json_object('messageId',message_id,'text','call the plumber') FROM messages WHERE subject='Lab keys'", []).unwrap();
+        assert_eq!(find(&c, "plumber"), ["Lab keys"], "words of your own note find its email");
+        assert_eq!(find(&c, "plumber nadia"), ["Lab keys"]);
+        assert_eq!(find(&c, "has:note"), ["Lab keys"]);
         for odd in ["\"", "*", "a* OR", "OR", "(", "-", "from:", "::", "%", "_", "\\", "NEAR(a b)", "x'y", "from:\"", "AND NOT", "10:30", "a\"b", "has:x is:y"] {
             let _ = find(&c, odd);
         }

@@ -223,7 +223,7 @@ export function MoveOutDialog({ onClose }: { onClose: () => void }) {
           <p className="muted small">The code holds the sign-ins of these accounts. Show it only to your own phone: whoever films it could read your mail.</p>
           {err && <div className="error-text" role="alert">{err}</div>}
         </> : <div className="move-out">
-          <ol><li>Open Tamurt on your phone.</li><li>Tap <b>Move from my computer</b> on the first screen, or Settings &gt; Backup & Safety &gt; Scan the code.</li><li>Hold the phone still in front of this picture until it is full.</li></ol>
+          <ol><li>Open Tamurt on your phone.</li><li>Tap <b>Move from my computer</b> on the first screen, or Settings &gt; Backup & Safety &gt; Scan the code.</li><li>Hold the phone still in front of this picture until the ring on the phone is full.</li></ol>
           <MovingCode codes={codes} />
           <p className="muted small">It closes by itself after 3 minutes. The accounts stay on this computer too.</p>
         </div>}

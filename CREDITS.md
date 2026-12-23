@@ -13,7 +13,13 @@ calendar data are original to Tamurt.
 | React, React DOM | User interface | MIT |
 | Vite, TypeScript | Building the user interface | MIT / Apache-2.0 |
 | Lucide icons (lucide-react) | Toolbar and menu icons | ISC |
-| rusqlite + SQLite | Local mail store | MIT / public domain |
+| rusqlite + SQLite | Local mail store and search index | MIT / public domain |
+| SQLCipher Community Edition | Encrypting the mail store and backups | BSD-3-Clause, © Zetetic LLC |
+| OpenSSL | Cryptography for SQLCipher | Apache-2.0 |
+| pdf-extract | Finding words inside PDF files | MIT |
+| DOMPurify | Making quoted emails safe | MPL-2.0 / Apache-2.0 |
+| qrcode-generator, jsQR | The code that moves accounts to a phone | MIT, Apache-2.0 |
+| flate2, zip, fs2 | Reading Office files, backups | MIT / Apache-2.0 |
 | imap | IMAP mail retrieval | MIT / Apache-2.0 |
 | lettre | Sending mail over SMTP | MIT |
 | mail-parser | Reading messages | Apache-2.0 / MIT |

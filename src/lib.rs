@@ -35,6 +35,8 @@ mod everyday;
 mod own_windows;
 mod saves;
 mod vault;
+#[cfg(desktop)]
+mod selftest;
 mod zones;
 mod secrets;
 mod openpgp;
@@ -100,6 +102,9 @@ pub fn run() {
     // started by Windows at sign-in: open minimised
     let minimized = args.iter().any(|a| a == "--minimized");
 
+    #[cfg(desktop)]
+    let self_test: Option<std::path::PathBuf> = args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(Into::into);
+
     let open_on_start: Option<String> = args.iter().position(|a| a == "--open").and_then(|i| args.get(i + 1)).cloned();
 
     #[allow(unused_mut)]
@@ -155,6 +160,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("tamurt.sqlite");
+            vault::mend(&db_path);
             bring_over_postwell_data(&dir, &db_path);
             vault::prepare(&db_path);
             let conn = db::open(&db_path)?;
@@ -245,6 +251,10 @@ pub fn run() {
                 }
             }
 
+            #[cfg(desktop)]
+            if let Some(dir) = self_test.clone() {
+                selftest::run(app.handle().clone(), dir);
+            }
             if let Some(out) = screenshot.clone() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {

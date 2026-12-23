@@ -51,6 +51,12 @@ jobs:
           if (-not $running) { throw "Tamurt did not stay open after an email link" }
           $running | Stop-Process -Force
           Start-Sleep 2
+          # what only works on Windows: an email as a PDF, and mail encrypted with a key that Windows keeps
+          $st = "$env:RUNNER_TEMP\selftest"
+          $p = Start-Process $exe -ArgumentList "--self-test `"$st`"" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p | Stop-Process -Force; throw "The self-test did not finish" }
+          if (Test-Path "$st\result.txt") { Get-Content "$st\result.txt" } else { throw "The self-test said nothing" }
+          if ((Get-Content "$st\result.txt" -Raw) -notmatch "mail: ok" -or (Get-Content "$st\result.txt" -Raw) -notmatch "pdf: ok") { throw "The self-test failed" }
           $un = Get-ChildItem (Split-Path $exe) -Filter uninstall.exe
           Start-Process $un.FullName -ArgumentList "/S" -Wait
           for ($i = 0; $i -lt 30 -and (Test-Path "HKCU:\Software\Clients\Mail\Tamurt"); $i++) { Start-Sleep 1 }

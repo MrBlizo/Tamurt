@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         )
         .map_err(err)?;
     }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_msg_date ON messages(date, folder_id);").map_err(err)?;
     crate::search::create(conn)?;
     // Gmail's [Gmail]/All Mail holds every email, so it is shown under Gmail's own name
     conn.execute("UPDATE folders SET name='All Mail' WHERE remote_path='[Gmail]/All Mail' AND name<>'All Mail'", []).map_err(err)?;

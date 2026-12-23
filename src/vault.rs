@@ -206,13 +206,17 @@ fn plan_file(db: &Path) -> PathBuf {
 const NEW: &str = "tamurt.new.sqlite";
 const OLD: &str = "tamurt.old.sqlite";
 
-/// Runs before anything opens the database: finishes what Settings asked for, and steps around
-/// a database that can't be unlocked (it is kept, never deleted).
-pub fn prepare(db: &Path) {
-    // switched off between the two renames of an earlier change
+/// The computer was switched off between the two renames of an earlier change: the old file goes back.
+pub fn mend(db: &Path) {
     if !db.exists() && beside(db, OLD).exists() {
         let _ = std::fs::rename(beside(db, OLD), db);
     }
+}
+
+/// Runs before anything opens the database: finishes what Settings asked for, and steps around
+/// a database that can't be unlocked (it is kept, never deleted).
+pub fn prepare(db: &Path) {
+    mend(db);
     if let Ok(text) = std::fs::read_to_string(plan_file(db)) {
         let plan: Option<Plan> = serde_json::from_str(&text).ok();
         // one try: a change that can't be made must not stop Tamurt from starting
@@ -437,7 +441,7 @@ pub fn plan_restore(db: &Path, backup: &Path, password: &str) -> R<BackupInfo> {
     Ok(info)
 }
 
-fn plan(db: &Path, what: &str) -> R<()> {
+pub fn plan(db: &Path, what: &str) -> R<()> {
     write_safely(&plan_file(db), serde_json::to_string(&Plan { what: what.into() }).map_err(err)?.as_bytes())
 }
 
@@ -873,7 +877,9 @@ mod tests {
         prepare(&p);
         println!("encrypting {} MB: {:?}", std::fs::metadata(&p).unwrap().len() >> 20, t.elapsed());
         assert_eq!(is_plain(&p), Some(false));
-        time(&db::open(&p).unwrap(), "encrypted");
+        for _ in 0..2 {
+            time(&db::open(&p).unwrap(), "encrypted");
+        }
         std::fs::remove_dir_all(d).unwrap();
     }
 

@@ -1,9 +1,9 @@
-**Tamurt 1.2.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 1.5.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.2.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
-- **Microsoft Store package:** `Tamurt-1.2.1-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
-- **Android 7+:** `Tamurt-1.2.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Windows 10/11:** `Tamurt_1.5.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Microsoft Store package:** `Tamurt-1.5.0-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
+- **Android 7+:** `Tamurt-1.5.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -14,6 +14,20 @@
 - Calendar, contacts and tasks, kept in sync with Google or Outlook
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### New in 1.5
+- **Search everything:** answers while you type, also inside attached PDF, Word, Excel and PowerPoint files, and older mail is looked up on your mail server. Words such as `from:sara`, `has:attachment`, `before:2026-06` or `larger:5m` narrow it, and searches can be saved. The phone's search bar now looks through all mail.
+- **Pin** emails to the top (I), **mute** a conversation (Shift+M), write a private **note** on an email (E), and **block** a sender (Shift+B).
+- **Quick steps:** several actions in one click, or with Ctrl+Shift+1 to 9.
+- **Windows of their own** for emails (Shift+Enter) and drafts.
+- **Save as PDF** (Ctrl+Shift+P); on Android through the phone's print page.
+- **A page for each person:** every email both ways and every file. Click a sender's name, or open a contact.
+- **Free up space:** large emails, who takes the most room, and old downloaded copies.
+- **Backup and restore:** one encrypted file with your accounts, contacts, calendar, notes and mail, in Settings > Backup & Safety.
+- **Move accounts to a phone:** show a code on the computer and scan it with Tamurt on Android. Nothing goes over the internet.
+- **Encrypt all mail** on this device, if you want (Settings > Backup & Safety).
+- Fixed on Android: saved files now go to the phone's Downloads, where you can find them.
+- Files saved from an email are marked as coming from the internet, so Windows and Office open them with care, and nothing in Downloads is ever overwritten.
 
 ### Fixed in 1.2.1 (security)
 - **Please update.** In 1.2.0 and earlier, an email made for the purpose could run code inside Tamurt when you replied to it, forwarded it or printed it. Only reading an email was never affected. Quoted and printed emails are now stripped of everything that can run.

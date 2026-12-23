@@ -1050,3 +1050,4 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .scan-track { stroke: rgba(255,255,255,.45); }
 .scan-got { stroke: #f2a33c; stroke-linecap: round; }
 .scan-count { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(8,24,21,.78); color: #fff; padding: 4px 13px; border-radius: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.settings-main section > .btn { align-self: flex-start; }

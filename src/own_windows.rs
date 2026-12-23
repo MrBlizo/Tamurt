@@ -155,7 +155,7 @@ pub async fn save_pdf(app: AppHandle, name: String, html: String) -> R<String> {
 }
 
 #[cfg(windows)]
-async fn print_to(app: &AppHandle, html: String, path: &std::path::Path) -> R<()> {
+pub async fn print_to(app: &AppHandle, html: String, path: &std::path::Path) -> R<()> {
     use std::sync::mpsc::channel;
     use std::time::Duration;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
