@@ -69,6 +69,9 @@ SERVICE = """        <service
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the email app's own connection to the person's mail servers open (IMAP IDLE) so new email arrives and is announced within seconds; the person can turn it off in the app's settings." />
         </service>
+        <receiver
+            android:name=".MailActionReceiver"
+            android:exported="false" />
 """
 if ".MailService" not in m:
     if "</application>" not in m:

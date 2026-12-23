@@ -58,7 +58,7 @@ export interface SenderSpace { address: string; name: string; count: number; unr
 export interface Space { onDisk: number; mail: number; count: number; accounts: [number, number, number][]; large: MsgHeader[]; senders: SenderSpace[]; bins: { folderId: number; role: string; count: number; size: number }[]; copies: [number, number, number][] }
 /** what a window of its own shows */
 export type OwnWhat = { kind: "message"; id: number } | { kind: "compose"; init: Compose & { quoteHtml?: string; sigAdded?: boolean }; dirty?: boolean };
-export interface NewMailItem { muted?: boolean; id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
+export interface NewMailItem { muted?: boolean; silent?: boolean; sound?: string; id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
 export interface SendResult { sentId: number; queued: boolean; deliveredLocally: number; note: string; sendAt: number; undo: boolean }
 export interface UnsubOutcome { kind: "done" | "open" | "mail"; url: string; to: string; subject: string; sender: string }
 export interface Subscription { sender: string; name: string; count: number; unread: number; last: number; latestId: number; oneClick: boolean; unsubscribed: number }
@@ -154,7 +154,8 @@ export const api = {
   helloVerify: () => invoke<boolean>("hello_verify"),
   defaultMailApp: () => invoke<string>("default_mail_app"),
   openDefaultApps: () => invoke("open_default_apps"),
-  takeShared: () => invoke<{ to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
+  pauseAccount: (id: number, paused: boolean) => invoke<Record<string, any>>("pause_account", { id, paused }),
+  takeShared: () => invoke<{ openMessage?: number; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),

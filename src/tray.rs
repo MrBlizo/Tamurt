@@ -88,26 +88,29 @@ pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
     if visible {
         return;
     }
-    let (alert, primary_only) = app
-        .try_state::<AppState>()
-        .and_then(|s| s.db.lock().ok().map(|c| (db::setting_bool(&c, "notify.alert", true), db::setting_bool(&c, "notify.primaryOnly", true))))
-        .unwrap_or((true, true));
-    if !alert {
+    let Some(ch) = app.try_state::<AppState>().and_then(|s| s.db.lock().ok().map(|c| crate::notify::choice(&c))) else { return };
+    let shown = crate::notify::chosen(items, &ch);
+    if shown.is_empty() {
         return;
     }
-    let shown: Vec<&NewMailItem> = items
-        .iter()
-        .filter(|m| !m.junk && !m.muted && (!primary_only || m.category.is_empty() || m.category == "primary" || m.category == "focused"))
-        .collect();
+    // a few emails: one notification each, with buttons
+    #[cfg(windows)]
+    if shown.len() <= 3 && shown.iter().all(|m| crate::notify::windows_toast(app, m, &ch).is_ok()) {
+        return;
+    }
     let (title, body) = match shown.as_slice() {
-        [] => return,
-        [m] => (m.from.clone(), format!("{}\n{}", m.subject, m.snippet.chars().take(120).collect::<String>())),
-        many => (
+        [m] => crate::notify::text_of(m, &ch),
+        many if ch.preview => (
             format!("{} new emails", many.len()),
             many.iter().take(4).map(|m| format!("{}: {}", m.from, m.subject)).collect::<Vec<_>>().join("\n"),
         ),
+        many => (format!("{} new emails", many.len()), "Open Tamurt to read them".into()),
     };
-    let _ = app.notification().builder().title(title).body(body).show();
+    let mut n = app.notification().builder().title(title).body(body);
+    if ch.sound {
+        n = n.sound("Default");
+    }
+    let _ = n.show();
 }
 
 /// Phones only (a background service on Android); desktops keep running in the tray.

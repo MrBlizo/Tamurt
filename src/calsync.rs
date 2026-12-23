@@ -619,7 +619,7 @@ pub fn note_deleting(conn: &Connection, id: i64) -> Option<i64> {
 pub fn sync_all(conn: &Connection) -> (usize, Vec<String>) {
     let mut n = 0;
     let mut errors = vec![];
-    for acc in db::accounts(conn).unwrap_or_default().into_iter().filter(|a| a.calendar_sync) {
+    for acc in db::accounts(conn).unwrap_or_default().into_iter().filter(|a| a.calendar_sync && !crate::notify::paused(conn, a.id)) {
         match sync_account(conn, &acc) {
             Ok(_) => n += 1,
             Err(e) => errors.push(format!("{}: {e}", acc.email)),

@@ -1,10 +1,8 @@
 //! Phones have no notification-area icon: these stand in for tray.rs.
 
 use crate::commands::AppState;
-use crate::db;
 use crate::send::NewMailItem;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 pub fn show(_app: &AppHandle) {}
 
@@ -19,39 +17,26 @@ pub fn build(_app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn set_tray_unread(_unread: i64) {}
 
-/// A phone notification for new mail (Primary/Focused only when that's chosen).
+/// Phone notifications for new mail (Primary/Focused only when that's chosen).
 pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
-    let settings = app
-        .try_state::<AppState>()
-        .and_then(|s| s.db.lock().ok().map(|c| (db::setting_bool(&c, "notify.alert", true), db::setting_bool(&c, "notify.primaryOnly", true))))
-        .unwrap_or((true, true));
-    if let Some((title, body)) = message(items, settings) {
-        #[cfg(target_os = "android")]
-        {
-            // posted by Tamurt's own Kotlin code, so it works with the window closed too
-            if crate::android::notify(&title, &body).is_ok() {
-                return;
-            }
-        }
-        let _ = app.notification().builder().title(title).body(body).show();
+    if let Some(ch) = app.try_state::<AppState>().and_then(|s| s.db.lock().ok().map(|c| crate::notify::choice(&c))) {
+        announce(items, &ch);
     }
 }
 
-/// The notification for new mail: one email shows who and what; several, a short list.
-/// None when notifications are off or nothing qualifies (junk, other tabs).
-pub fn message(items: &[NewMailItem], (alert, primary_only): (bool, bool)) -> Option<(String, String)> {
-    if !alert {
-        return None;
+/// One notification per email, posted by Tamurt's own Kotlin code, so it works with the
+/// window closed too. Android stacks them, and each has Reply, Archive and Mark as read.
+pub fn announce(items: &[NewMailItem], ch: &crate::notify::Choice) {
+    let shown = crate::notify::chosen(items, ch);
+    #[cfg(target_os = "android")]
+    for m in shown.iter().rev().take(8).rev() {
+        let (title, body) = crate::notify::text_of(m, ch);
+        if let Err(e) = crate::android::notify(m, &title, &body, ch.preview) {
+            eprintln!("notification: {e}");
+        }
     }
-    let shown: Vec<&NewMailItem> = items
-        .iter()
-        .filter(|m| !m.junk && !m.muted && (!primary_only || m.category.is_empty() || m.category == "primary" || m.category == "focused"))
-        .collect();
-    Some(match shown.as_slice() {
-        [] => return None,
-        [m] => (m.from.clone(), m.subject.clone()),
-        many => (format!("{} new emails", many.len()), many.iter().take(4).map(|m| format!("{}: {}", m.from, m.subject)).collect::<Vec<_>>().join("\n")),
-    })
+    #[cfg(not(target_os = "android"))]
+    let _ = shown;
 }
 
 /// Settings > "Keep checking for new mail when Tamurt is closed".

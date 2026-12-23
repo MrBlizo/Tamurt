@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -35,11 +36,16 @@ object Notifier {
   private const val CHECKING = "checking" // the channel of versions before 0.8, removed
   const val CONNECTION = "connection"
   const val CONNECTION_ID = 7
+  private const val HEAD = "mail-account"
+  const val OPEN_MAIL = "com.mrblizo.tamurt.OPEN_MAIL"
+  const val MESSAGE = "message"
+  const val ACCOUNT = "account"
+  const val WHAT = "what"
+  const val TYPED = "typed"
   private const val WORK = "tamurt-mail-check"
   private const val PREFS = "tamurt.background"
   private const val TAMURT_GREEN = 0xFF1B6E63.toInt()
   private var app: Context? = null
-  private var next = 100
 
   fun init(context: Context) {
     app = context.applicationContext
@@ -67,27 +73,127 @@ object Notifier {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+  /** Opens Tamurt on one email. */
+  private fun openMail(c: Context, id: Int): PendingIntent =
+    PendingIntent.getActivity(
+      c, id,
+      Intent(c, MainActivity::class.java).setAction(OPEN_MAIL).putExtra(MESSAGE, id)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+  private fun button(c: Context, id: Int, account: Int, what: String, mutable: Boolean = false): PendingIntent {
+    val i = Intent(c, MailActionReceiver::class.java).setAction("$what.$id").putExtra(MESSAGE, id).putExtra(ACCOUNT, account).putExtra(WHAT, what)
+    // Android writes a typed reply into the intent, so that one must be changeable
+    val kind = if (mutable && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else if (mutable) 0 else PendingIntent.FLAG_IMMUTABLE
+    return PendingIntent.getBroadcast(c, id, i, kind or PendingIntent.FLAG_UPDATE_CURRENT)
+  }
+
+  /** The channel for a sound. An account with a sound of its own has its own channel. */
+  private fun channelFor(c: Context, account: Int, email: String, sound: String): String {
+    if (sound == "default" || Build.VERSION.SDK_INT < 26) return MAIL
+    val id = "$MAIL.$account.$sound"
+    val nm = c.getSystemService(NotificationManager::class.java)
+    if (nm.getNotificationChannel(id) != null) return id
+    // a channel's sound can't be changed later: each sound gets a channel, and the old one goes
+    nm.notificationChannels.filter { it.id.startsWith("$MAIL.$account.") }.forEach { nm.deleteNotificationChannel(it.id) }
+    nm.createNotificationChannel(NotificationChannel(id, email.ifEmpty { "New mail" }, NotificationManager.IMPORTANCE_HIGH).apply {
+      description = "New mail for this account. Choose its sound in Tamurt: Settings > Accounts."
+      val raw = when (sound) {
+        "soft" -> R.raw.soft
+        "chime" -> R.raw.chime
+        "bell" -> R.raw.bell
+        "drop" -> R.raw.drop
+        else -> 0
+      }
+      if (raw == 0) setSound(null, null)
+      else setSound(
+        Uri.parse("android.resource://${c.packageName}/$raw"),
+        android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+      )
+    })
+    return id
+  }
+
+  private fun allowed(c: Context): Boolean =
+    Build.VERSION.SDK_INT < 33 ||
+      ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+  private fun base(c: Context, channel: String) = NotificationCompat.Builder(c, channel)
+    .setSmallIcon(R.drawable.ic_stat_tamurt)
+    .setColor(TAMURT_GREEN)
+    .setCategory(NotificationCompat.CATEGORY_EMAIL)
+    .setPriority(NotificationCompat.PRIORITY_HIGH)
+    .setAutoCancel(true)
+
+  /** One new email, with Reply, Archive and Mark as read. */
   @JvmStatic
-  fun show(title: String, body: String) {
+  fun show(id: Int, account: Int, email: String, title: String, body: String, sound: String, buttons: Boolean) {
     val c = app ?: return
-    if (Build.VERSION.SDK_INT >= 33 &&
-      ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-    ) return
-    val n = NotificationCompat.Builder(c, MAIL)
-      .setSmallIcon(R.drawable.ic_stat_tamurt)
-      .setColor(TAMURT_GREEN)
+    if (!allowed(c)) return
+    val channel = channelFor(c, account, email, sound)
+    val n = base(c, channel)
       // the Tamurt logo beside the text: phones that draw their own app icon show this one too
       .setLargeIcon(android.graphics.BitmapFactory.decodeResource(c.resources, R.mipmap.ic_launcher))
       .setContentTitle(title)
       .setContentText(body.lineSequence().firstOrNull() ?: "")
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-      .setCategory(NotificationCompat.CATEGORY_EMAIL)
-      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setSubText(email.ifEmpty { null })
+      .setContentIntent(openMail(c, id))
+      .setGroup("account.$account")
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+    if (buttons) {
+      val typed = RemoteInput.Builder(TYPED).setLabel("Reply").build()
+      n.addAction(
+        NotificationCompat.Action.Builder(0, "Reply", button(c, id, account, "reply", true))
+          .addRemoteInput(typed).setAllowGeneratedReplies(false).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build(),
+      )
+      n.addAction(NotificationCompat.Action.Builder(0, "Archive", button(c, id, account, "archive")).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_ARCHIVE).build())
+      n.addAction(NotificationCompat.Action.Builder(0, "Mark as read", button(c, id, account, "read")).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).build())
+    }
+    val head = base(c, channel)
+      .setContentTitle(email.ifEmpty { "New mail" })
+      .setStyle(NotificationCompat.InboxStyle().setSummaryText(email.ifEmpty { "New mail" }))
       .setContentIntent(openApp(c))
-      .setAutoCancel(true)
-      .build()
+      .setGroup("account.$account")
+      .setGroupSummary(true)
+      .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
     try {
-      NotificationManagerCompat.from(c).notify(next++, n)
+      val m = NotificationManagerCompat.from(c)
+      m.notify(MAIL, id, n.build())
+      m.notify(HEAD, account, head.build())
+    } catch (_: SecurityException) {
+    }
+  }
+
+  /** While a button's work waits for the network: the notification says so and has no buttons. */
+  fun working(c: Context, id: Int, account: Int, text: String) {
+    if (!allowed(c)) return
+    try {
+      NotificationManagerCompat.from(c).notify(
+        MAIL, id,
+        base(c, MAIL).setContentTitle(text).setSilent(true).setTimeoutAfter(60_000).setGroup("account.$account").setContentIntent(openMail(c, id)).build(),
+      )
+    } catch (_: SecurityException) {
+    }
+  }
+
+  /** Takes an email's notification away, and its account's heading when it was the last one. */
+  fun done(c: Context, id: Int, account: Int) {
+    NotificationManagerCompat.from(c).cancel(MAIL, id)
+    val nm = c.getSystemService(NotificationManager::class.java)
+    val left = nm.activeNotifications.count { it.tag == MAIL && it.id != id && it.notification.group == "account.$account" }
+    if (left == 0) nm.cancel(HEAD, account)
+  }
+
+  /** A button that couldn't do its work says why. */
+  fun failed(c: Context, id: Int, why: String) {
+    if (!allowed(c)) return
+    try {
+      NotificationManagerCompat.from(c).notify(
+        MAIL, id,
+        base(c, MAIL).setContentTitle("Tamurt couldn't do that").setContentText(why).setStyle(NotificationCompat.BigTextStyle().bigText(why)).setSilent(true).setContentIntent(openMail(c, id)).build(),
+      )
     } catch (_: SecurityException) {
     }
   }
@@ -239,6 +345,10 @@ object Notifier {
   fun receiveShare(c: Context, i: Intent?) {
     if (i == null) return
     val act = i.action ?: return
+    if (act == OPEN_MAIL) {
+      shared = JSONObject().put("openMessage", i.getIntExtra(MESSAGE, 0)).toString()
+      return
+    }
     if (act != Intent.ACTION_SEND && act != Intent.ACTION_SEND_MULTIPLE && act != Intent.ACTION_SENDTO && act != Intent.ACTION_VIEW) return
     val data = i.data
     if (act == Intent.ACTION_VIEW && data?.scheme != "mailto") return

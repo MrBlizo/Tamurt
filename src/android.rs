@@ -60,14 +60,36 @@ fn with_notifier<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<
     r
 }
 
-/// A new-mail notification (works with the window closed).
-pub fn notify(title: &str, body: &str) -> Result<(), String> {
+/// A new-mail notification with its buttons (works with the window closed).
+pub fn notify(m: &crate::send::NewMailItem, title: &str, body: &str, buttons: bool) -> Result<(), String> {
     with_notifier(|env, class| {
-        let t = env.new_string(title)?;
-        let b = env.new_string(body)?;
-        env.call_static_method(class, "show", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&t), JValue::Object(&b)])?;
+        let (email, t, b, s) = (env.new_string(&m.account)?, env.new_string(title)?, env.new_string(body)?, env.new_string(&m.sound)?);
+        env.call_static_method(
+            class,
+            "show",
+            "(IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+            &[
+                JValue::Int(m.id as jint),
+                JValue::Int(m.account_id as jint),
+                JValue::Object(&email),
+                JValue::Object(&t),
+                JValue::Object(&b),
+                JValue::Object(&s),
+                JValue::Bool(buttons as u8),
+            ],
+        )?;
         Ok(())
     })
+}
+
+/// A button of a notification (MailActions.kt), often with Tamurt closed.
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_mailAction<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>, id: jint, what: JString<'a>, text: JString<'a>) -> JString<'a> {
+    let mut s = |j: &JString| -> String { env.get_string(j).map(|s| s.into()).unwrap_or_default() };
+    let (path, what, text) = (s(&path), s(&what), s(&text));
+    let r = std::panic::catch_unwind(|| crate::notify::act_and_wait(std::path::Path::new(&path), id as i64, &what, &text))
+        .unwrap_or_else(|_| Err("Something went wrong. Open Tamurt to do it there.".into()));
+    env.new_string(r.err().unwrap_or_default()).unwrap_or_default()
 }
 
 /// Android's scheduled background work (MailWorker.kt), every 15 minutes or so with

@@ -27,7 +27,7 @@ import { Logo } from "./components/Logo";
 import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
-import { current, useMailActions } from "./mailActions";
+import { buildReply, current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
 import { ViewerHost } from "./components/Viewer";
 import { ArrangeTabs, SPRING, useRipple } from "./components/Phone";
@@ -216,6 +216,7 @@ export default function App() {
     if (!app.boot || app.boot.screenshot || !app.accounts.some((a) => a.kind !== "local")) return;
     const take = () => api.takeShared().then((sh) => {
       if (!sh) return;
+      if (sh.openMessage) { api.message(sh.openMessage).then((m) => app.focusMessage(m.folderId, m.id)).catch(() => app.toast("That email isn't here any more. It was moved or deleted on another device.")); return; }
       actions.newMessageWith({ to: sh.to, cc: sh.cc, bcc: sh.bcc, subject: sh.subject, text: sh.text, attachments: sh.files });
       if (sh.skipped.length) app.toast(`Not attached (larger than 25 MB or unreadable): ${sh.skipped.join(", ")}`, "error");
     }).catch(() => {});
@@ -512,6 +513,11 @@ export default function App() {
     const offs = [
       listen("tray-write", () => actions.newMessage()),
       listen("tray-check", () => app.getNewMail(null)),
+      // a click on Windows' notification of a new email, or its Reply button
+      listen<{ id: number; folderId: number; reply: boolean }>("notification-open", (e) => {
+        app.focusMessage(e.payload.folderId, e.payload.id);
+        if (e.payload.reply) api.message(e.payload.id).then((m) => app.openCompose(buildReply(app, m, "reply"))).catch((x) => app.toast(errText(x), "error"));
+      }),
     ];
     return () => offs.forEach((p) => p.then((f) => f()));
   }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps

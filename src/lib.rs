@@ -27,6 +27,7 @@ mod android;
 mod filters;
 mod junk;
 mod net;
+mod notify;
 mod mailto;
 mod providers;
 mod invite;
@@ -81,6 +82,13 @@ fn bring_over_postwell_data(dir: &std::path::Path, db_path: &std::path::Path) {
             }
         }
     }
+}
+
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// The running app, for code that Android calls without one; None when only a background job runs.
+pub(crate) fn app_handle() -> Option<&'static tauri::AppHandle> {
+    APP.get()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -152,6 +160,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            let _ = APP.set(app.handle().clone());
             // the Microsoft Store build is updated by the Store, never from GitHub
             #[cfg(desktop)]
             if !STORE_BUILD {
@@ -307,6 +316,7 @@ pub fn run() {
             send::focused_off,
             send::calendar_sync_on,
             commands::take_shared,
+            notify::pause_account,
             mailto::default_mail_app,
             mailto::open_default_apps,
             send::calendar_sync_off,

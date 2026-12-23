@@ -265,11 +265,17 @@ pub(crate) fn server_queue(job: Box<dyn FnOnce() + Send>) {
 /// test that checks the server too early would fail for the wrong reason.
 #[cfg(test)]
 pub fn server_queue_flush() {
+    assert!(server_queue_wait(std::time::Duration::from_secs(300)), "the server changes queued by the tests didn't finish within 5 minutes");
+}
+
+/// Waits until every change queued so far has reached the servers; false when it took too long.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn server_queue_wait(longest: std::time::Duration) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     server_queue(Box::new(move || {
         let _ = tx.send(());
     }));
-    rx.recv_timeout(std::time::Duration::from_secs(300)).expect("the server changes queued by the tests didn't finish within 5 minutes");
+    rx.recv_timeout(longest).is_ok()
 }
 
 pub(crate) fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)>, op: &'static str) {
@@ -1364,6 +1370,9 @@ pub struct Shared {
     pub files: Vec<SharedFile>,
     /// files left out (too big or unreadable)
     pub skipped: Vec<String>,
+    /// a notification was tapped: show this email instead of starting one
+    #[serde(rename = "openMessage")]
+    pub open_message: i64,
 }
 
 /// Android's Share > Tamurt, and mailto: links on Android and Windows: what came in since the last call, once.
@@ -1383,7 +1392,7 @@ fn read_shared(json: &str) -> Shared {
     use base64::Engine;
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let strs = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), ..Default::default() };
+    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), ..Default::default() };
     for f in v["files"].as_array().into_iter().flatten() {
         let (path, name) = (f["path"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file").to_string());
         match std::fs::read(path) {

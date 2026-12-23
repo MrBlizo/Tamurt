@@ -3,6 +3,8 @@ import React, { useEffect, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Plus, Minus, Trash2, HardDrive, Filter } from "lucide-react";
 import { api, Account, errText, Identity, Rec } from "../api";
 import { useApp } from "../store";
+import { AccountPref } from "../sounds";
+import { pauseAccount } from "../mailActions";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { FolderPicker } from "./mail/FolderPane";
 
@@ -174,6 +176,7 @@ type Section = "account" | "server" | "copies" | "composition" | "junk" | "smtp"
 /** All accounts, and the pages of the one that is opened. `list` shows only the list (used while searching). */
 export function AccountsSettings({ accountId, n, list }: { accountId?: number; n?: number; list?: boolean }) {
   const app = useApp();
+  const prefs = app.setting<Record<string, AccountPref>>("account.prefs") || {};
   const [accId, setAccId] = useState<number>(accountId ?? 0);
   const [section, setSection] = useState<Section>("account");
   const acc = app.accounts.find((a) => a.id === accId);
@@ -193,7 +196,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
       {app.accounts.filter((a) => a.kind !== "local").map((a) => (
         <button key={a.id} className="account-card" onClick={() => { setAccId(a.id); setSection("account"); }}>
           <span className="avatar" style={{ background: accountColor(a.sortOrder, a.id) }}>{initials(a.fullName || a.email)}</span>
-          <span className="grow"><b>{a.name}</b><small>{[a.email !== a.name && a.email, a.oauthProvider === "google" ? "Google" : a.oauthProvider === "microsoft" ? "Microsoft" : a.kind.toUpperCase()].filter(Boolean).join(" · ")}</small></span>
+          <span className="grow"><b>{a.name}{prefs[a.id]?.paused && <em className="paused-mark">Paused</em>}</b><small>{[a.email !== a.name && a.email, a.oauthProvider === "google" ? "Google" : a.oauthProvider === "microsoft" ? "Microsoft" : a.kind.toUpperCase()].filter(Boolean).join(" · ")}</small></span>
           <ChevronRight size={17} />
         </button>
       ))}
@@ -206,6 +209,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
     </section>
   );
   const set = (patch: Partial<Account>) => setForm({ ...form, ...patch });
+  const paused = !!prefs[form.id]?.paused;
   const save = async () => {
     try {
       await api.saveAccount({ ...form, password: password ? password : null });
@@ -232,6 +236,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
         })}>Remove account</button>}
       </div>
       <h1 className="account-name">{form.kind !== "local" && <i className="acc-mark" style={{ background: accountColor(form.sortOrder, form.id) }} />}{form.name}</h1>
+      {paused && <div className="notice paused-note"><span className="grow">This account is paused. Tamurt doesn't check it, and its mail here stays as it is.</span><button className="btn" onClick={() => pauseAccount(app, form, false)}>Resume</button></div>}
       {form.kind !== "local" && <div className="account-tabs" role="tablist">{nav.map(([k, l]) => <button key={k} role="tab" aria-selected={section === k} className={section === k ? "on" : ""} onClick={() => setSection(k)}>{l}</button>)}</div>}
         {form.kind === "local" ? (
           <section>
@@ -336,6 +341,8 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
                   </>
                 )}
                 <h3>Checking for mail</h3>
+                <Toggle checked={paused} onChange={(v) => pauseAccount(app, form, v)} label="Pause this account: stop checking it for a while" />
+                <Toggle checked={prefs[form.id]?.alerts !== false} onChange={(v) => app.setSetting("account.prefs", { ...prefs, [form.id]: { ...prefs[form.id], alerts: v } })} label="Alerts and sounds for this account's new mail" />
                 <Toggle checked={form.checkOnStart} onChange={(v) => set({ checkOnStart: v })} label="Check for new messages at startup" />
                 <div className="inline-field">
                   <Toggle checked={form.checkEvery > 0} onChange={(v) => set({ checkEvery: v ? 10 : 0 })} label="Check for new messages every" />

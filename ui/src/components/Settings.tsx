@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Palette, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
+import { ArrowLeft, Check, Palette, PenLine, Lock, CalendarDays, Search, Play, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
@@ -8,6 +8,7 @@ import { api, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
 import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, isAndroid, pickColour, usePhone } from "../util";
 import { ACCENTS } from "../theme";
+import { AccountPref, playSound, Quiet, QUIET, SOUNDS } from "../sounds";
 import { comboOf, FIXED, isChanged, KEYS, keysOf, KeyGroup, reserved, usedBy } from "../shortcuts";
 import { ListRow, PhoneTopBar } from "./Phone";
 import { CalendarSyncPanel } from "./Calendar";
@@ -24,7 +25,7 @@ type Sec = "look" | "accounts" | "notifications" | "reading" | "writing" | "cale
 const NAV: { key: Sec; label: string; icon: React.ReactNode; phone: string; more?: boolean; words: string }[] = [
   { key: "look", label: "Look and layout", icon: <Palette size={17} />, phone: "Theme, colours, list", words: "appearance dark light density compact font size animations columns" },
   { key: "accounts", label: "Accounts", icon: <Users size={17} />, phone: "Sign-in, servers, signatures", words: "account settings identity signature server password imap smtp pop remove add focused inbox" },
-  { key: "notifications", label: "Notifications", icon: <Bell size={17} />, phone: "New mail, sounds", words: "alert startup start windows default mail app offline background" },
+  { key: "notifications", label: "Notifications", icon: <Bell size={17} />, phone: "New mail, sounds", words: "alert startup start windows default mail app offline background quiet hours do not disturb silent" },
   { key: "reading", label: "Reading", icon: <BookOpen size={17} />, phone: "Opening and marking mail", words: "mark read conversations threads zoom" },
   { key: "writing", label: "Writing", icon: <PenLine size={17} />, phone: "Font, replies, undo send", words: "composition compose reply forward spelling autosave" },
   { key: "calendar", label: "Calendar and tasks", icon: <CalendarDays size={17} />, phone: "Sync, week start, reminders", more: true, words: "sync google outlook contacts" },
@@ -88,6 +89,48 @@ export function AccountColours() {
       </div>
     );
   })}</>;
+}
+
+/** The sound of each account's new mail. */
+function AccountSounds() {
+  const app = useApp();
+  const prefs = app.setting<Record<string, AccountPref>>("account.prefs") || {};
+  if (!isAndroid && !app.setting("notify.sound")) return null;
+  return <>{app.accounts.filter((a) => a.kind !== "local").map((a) => {
+    const now = prefs[a.id]?.sound || "default";
+    return (
+      <Row key={a.id} label={`Sound for ${a.name}`}>
+        <select aria-label={`Sound for ${a.name}`} value={now} onChange={(e) => { app.setSetting("account.prefs", { ...prefs, [a.id]: { ...prefs[a.id], sound: e.target.value } }); playSound(e.target.value); }}>
+          {SOUNDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <button className="icon-btn" title="Hear it" aria-label={`Hear the sound for ${a.name}`} disabled={now === "none"} onClick={() => playSound(now)}><Play size={15} /></button>
+      </Row>
+    );
+  })}</>;
+}
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Hours without alerts and sounds; mail still arrives. */
+function QuietHours() {
+  const app = useApp();
+  const q: Quiet = { ...QUIET, ...(app.setting<Quiet>("notify.quiet") || {}) };
+  const set = (p: Partial<Quiet>) => app.setSetting("notify.quiet", { ...q, ...p });
+  const days = q.days || QUIET.days!;
+  const first = Number(app.setting("cal.weekStart") ?? 1);
+  return (
+    <>
+      <h3>Quiet hours</h3>
+      <Toggle checked={q.on} onChange={(v) => set({ on: v })} label="No alerts and no sounds at set times (new mail still arrives)" />
+      {q.on && <>
+        <Row label="From"><input type="time" aria-label="Quiet from" value={q.from} onChange={(e) => e.target.value && set({ from: e.target.value })} /><span className="muted">to</span><input type="time" aria-label="Quiet until" value={q.to} onChange={(e) => e.target.value && set({ to: e.target.value })} /></Row>
+        <Row label="Starting on"><div className="day-picks" role="group" aria-label="Days">{DAYS.map((_, i) => (i + first) % 7).map((d) => (
+          <button key={d} className={"day-pick" + (days.includes(d) ? " on" : "")} aria-pressed={days.includes(d)} title={DAYS[d]} aria-label={DAYS[d]} onClick={() => set({ days: days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort() })}>{DAYS[d].slice(0, 2)}</button>
+        ))}</div></Row>
+        <Toggle checked={q.favorites !== false} onChange={(v) => set({ favorites: v })} label="Favorite contacts still come through" />
+      </>}
+    </>
+  );
 }
 
 /** Every shortcut, each one changeable by pressing the new keys. */
@@ -240,8 +283,10 @@ export function SettingsTab({ params }: { params?: any }) {
         <Toggle checked={s("notify.alert")} onChange={(v) => set("notify.alert", v)} label="Show an alert when new messages arrive" />
         {s("notify.alert") && <Row label="Show the alert for"><select value={s("notify.seconds")} onChange={(e) => set("notify.seconds", Number(e.target.value))}>{[...new Set([3, 6, 10, 20, 60, Number(s("notify.seconds"))])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} seconds</option>)}</select></Row>}
         <Toggle checked={s("notify.showPreview")} onChange={(v) => set("notify.showPreview", v)} label="Show sender, subject and a preview in the alert" />
-        <Toggle checked={s("notify.sound")} onChange={(v) => set("notify.sound", v)} label="Play a sound" />
+        {!isAndroid && <Toggle checked={s("notify.sound")} onChange={(v) => set("notify.sound", v)} label="Play a sound" />}
+        <AccountSounds />
         <Toggle checked={s("notify.primaryOnly")} onChange={(v) => set("notify.primaryOnly", v)} label="Only for real mail: promotions, social, updates and forums arrive quietly" />
+        <QuietHours />
         {!isAndroid && <><h3>Starting Tamurt</h3><AutostartToggle /><DefaultMail /></>}
         <h3>Network</h3>
         <Toggle checked={s("app.offline")} onChange={(v) => set("app.offline", v)} label="Work offline (messages you send wait in the Outbox)" />

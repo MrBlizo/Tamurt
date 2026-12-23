@@ -11,4 +11,7 @@ object Native {
 
   /** Checks each Inbox once (the scheduled background check); returns how many new emails. */
   @JvmStatic external fun checkMail(dbPath: String): Int
+
+  /** A notification's button ("reply", "archive", "read"); returns what went wrong, or "". */
+  @JvmStatic external fun mailAction(dbPath: String, id: Int, what: String, text: String): String
 }

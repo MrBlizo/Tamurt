@@ -1122,3 +1122,11 @@ svg.up { transform: rotate(180deg); }
 .key-row kbd { font-size: 12.5px; padding: 2px 8px; border-radius: 6px; } .key-row.fixed kbd { margin-right: 10px; }
 .settings-main .field { max-width: 560px; }
 .own-window .msg-pane { border-radius: 0; }
+
+/* ---------------------------------------------------------------- 1.7: paused accounts, quiet hours */
+.paused-ic { color: var(--muted); flex: none; }
+.paused-mark { font: 600 11px/1 inherit; font-style: normal; color: var(--muted); background: var(--sunken); border-radius: 6px; padding: 3px 7px; margin-left: 8px; }
+.notice.paused-note { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.day-picks { display: flex; gap: 6px; flex-wrap: wrap; }
+.day-pick { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border); background: none; color: var(--text); cursor: pointer; font-size: 12.5px; }
+.day-pick.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }

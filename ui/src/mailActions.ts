@@ -1,9 +1,17 @@
-import { api, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
+import { api, Account, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
 import { tell, useApp } from "./store";
 import { buildDoc } from "./mailDoc";
 import { isAndroid, escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
 
 type App = ReturnType<typeof useApp>;
+
+/** Stops checking an account, or starts again. What it has stays, and it can still send. */
+export async function pauseAccount(app: App, a: Account, paused: boolean) {
+  try {
+    app.setSetting("account.prefs", await api.pauseAccount(a.id, paused));
+    app.toast(paused ? `${a.name} is paused. Its mail stays here, and you can still send from it.` : `${a.name} is checked again.`, "ok", { label: paused ? "Resume" : "Pause", run: () => { pauseAccount(app, a, !paused); } });
+  } catch (e) { app.toast(errText(e), "error"); }
+}
 
 /** What the main mail view has selected; used by the menu bar. */
 export const current: { headers: MsgHeader[]; folderIds: number[] } = { headers: [], folderIds: [] };

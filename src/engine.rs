@@ -79,7 +79,7 @@ pub fn start(app: AppHandle, db_path: PathBuf) {
     std::thread::spawn(move || loop {
         if let Ok(c) = db::open(&db_path) {
             if let Ok(accounts) = db::accounts(&c) {
-                for a in accounts.into_iter().filter(|a| a.kind == "imap") {
+                for a in accounts.into_iter().filter(|a| a.kind == "imap" && !crate::notify::paused(&c, a.id)) {
                     let mut r = running.lock().unwrap_or_else(|e| e.into_inner());
                     if r.insert(a.id) {
                         let (app, path, running) = (app.clone(), db_path.clone(), running.clone());
@@ -91,7 +91,9 @@ pub fn start(app: AppHandle, db_path: PathBuf) {
                 }
             }
         }
-        std::thread::sleep(Duration::from_secs(20));
+        // soon after an account was resumed too
+        pause(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(500));
     });
 }
 
@@ -123,6 +125,10 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
         let Ok(acc) = db::account(&c, account_id) else { return }; // account removed
         if acc.kind != "imap" {
             return;
+        }
+        if crate::notify::paused(&c, account_id) {
+            status(app, account_id, "paused", "");
+            return; // the engine starts a new worker when the account is resumed
         }
         if net::wake_generation() != seen_wake {
             seen_wake = net::wake_generation();
@@ -178,7 +184,7 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
         let stop = move || {
             db::open(&path)
                 .ok()
-                .map(|c| db::setting_bool(&c, "app.offline", false) || db::account(&c, account_id).is_err())
+                .map(|c| db::setting_bool(&c, "app.offline", false) || crate::notify::paused(&c, account_id) || db::account(&c, account_id).is_err())
                 .unwrap_or(false)
         };
         match net::imap_idle_inbox(&c, &acc, left, &stop) {
@@ -219,17 +225,13 @@ pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
         return Ok(0);
     }
     let mut fresh = vec![];
-    for acc in db::accounts(&c)?.into_iter().filter(|a| a.kind == "imap") {
+    for acc in db::accounts(&c)?.into_iter().filter(|a| a.kind == "imap" && !crate::notify::paused(&c, a.id)) {
         match net::imap_sync_inbox(&c, &acc) {
             Ok(inc) => fresh.extend(incoming(&c, &acc, inc.ids)),
             Err(e) => eprintln!("background check {}: {e}", acc.name),
         }
     }
-    let settings = (db::setting_bool(&c, "notify.alert", true), db::setting_bool(&c, "notify.primaryOnly", true));
-    if let Some((_title, _body)) = crate::tray::message(&fresh, settings) {
-        #[cfg(target_os = "android")]
-        let _ = crate::android::notify(&_title, &_body);
-    }
+    crate::tray::announce(&fresh, &crate::notify::choice(&c));
     let _ = crate::calsync::sync_all(&c);
     Ok(fresh.len())
 }

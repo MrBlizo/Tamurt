@@ -756,6 +756,8 @@ pub async fn send_outbox(state: State<'_, AppState>) -> R<Value> {
 pub struct NewMailItem {
     pub id: i64,
     pub account_id: i64,
+    /// the account's address
+    pub account: String,
     pub folder_id: i64,
     pub from: String,
     pub subject: String,
@@ -765,6 +767,10 @@ pub struct NewMailItem {
     pub muted: bool,
     /// primary, promotions, social, updates, forums ("" = not sorted)
     pub category: String,
+    /// arrives without an alert or a sound (quiet hours, or its account's choice)
+    pub silent: bool,
+    /// the account's sound: default, soft, chime, bell, drop, none
+    pub sound: String,
 }
 
 #[derive(Serialize, Default)]
@@ -780,6 +786,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         .query_row("SELECT subject, from_addr, from_name, body_text FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?;
     let from = format!("{from_name} {from_addr}");
+    let (silent, sound) = crate::notify::how(c, acc.id, &from_addr, chrono::Local::now().naive_local());
     let muted = crate::everyday::inherit(c, id)?;
     let mut is_junk = crate::everyday::is_blocked(c, &from_addr);
     if is_junk {
@@ -814,6 +821,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
     Ok(NewMailItem {
         id,
         account_id: acc.id,
+        account: acc.email.clone(),
         folder_id,
         from: if from_name.is_empty() { from_addr } else { from_name },
         subject,
@@ -821,6 +829,8 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         junk: is_junk,
         muted,
         category,
+        silent,
+        sound,
     })
 }
 
@@ -838,6 +848,12 @@ pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -
         }
         let all = db::accounts(&c)?;
         for acc in all.into_iter().filter(|a| account_id.map(|x| x == a.id).unwrap_or(true)) {
+            if crate::notify::paused(&c, acc.id) {
+                if account_id.is_some() {
+                    res.errors.push(format!("{} is paused. Resume it in Settings > Accounts to check for mail.", acc.name));
+                }
+                continue;
+            }
             res.checked.push(acc.id);
             let ids: Vec<i64> = match acc.kind.as_str() {
                 "imap" => match net::imap_sync(&c, &acc) {

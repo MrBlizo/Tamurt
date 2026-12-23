@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from "react";
 import {
   Archive, ChevronDown, ChevronRight, FileText, Folder as FolderIcon, Inbox, MoreHorizontal, Pencil, Send, ShieldAlert,
-  Star, Trash2, Upload, HardDrive, Mail, LayoutTemplate, Layers, AlarmClock, MailMinus, Paperclip,
+  CirclePause, Star, Trash2, Upload, HardDrive, Mail, LayoutTemplate, Layers, AlarmClock, MailMinus, Paperclip,
   type LucideIcon,
 } from "lucide-react";
 import { api, errText, Folder } from "../../api";
 import { useApp } from "../../store";
 import { MenuItem, menuAt, showMenu } from "../Menu";
-import { useMailActions } from "../../mailActions";
+import { pauseAccount, useMailActions } from "../../mailActions";
+import { AccountPref } from "../../sounds";
 import { hint } from "../../shortcuts";
 import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, pickColour } from "../../util";
 
@@ -108,6 +109,8 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
     ];
   };
 
+  const paused = (id: number) => !!app.setting<Record<string, AccountPref>>("account.prefs")?.[id]?.paused;
+
   const accountMenu = (accountId: number): MenuItem[] => {
     const acc = app.accountOf(accountId);
     return [
@@ -127,6 +130,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           { label: "Automatic", checked: !picked[acc.id], radio: true, onClick: () => { const { [acc.id]: _, ...rest } = picked; app.setSetting("accounts.colors", rest); } },
         ];
       } }] : []),
+      ...(acc && acc.kind !== "local" ? [{ label: paused(acc.id) ? "Resume This Account" : "Pause This Account", onClick: () => pauseAccount(app, acc, !paused(acc.id)) }] : []),
       { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings", params: { accountId } }) },
     ];
   };
@@ -242,6 +246,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
             <span className="twisty">{collapsed[k] ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</span>
             {a.kind === "local" ? <HardDrive size={15} className="folder-icon" /> : <i className="acc-mark" style={{ background: accountColor(a.sortOrder, a.id) }} />}
             <span className="folder-name">{a.name}</span>
+            {paused(a.id) && <CirclePause size={14} className="paused-ic" aria-label="Paused" />}
             {collapsed[k] && unread > 0 && <span className="badge">{unread}</span>}
           </div>
           {!collapsed[k] && roots.map((f) => renderFolder(f, 1))}

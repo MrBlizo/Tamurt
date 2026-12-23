@@ -3,6 +3,7 @@ import { calm } from "./motion";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
 import { isAndroid } from "./util";
+import { playSound, QUIET } from "./sounds";
 import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
 
 export const DEFAULTS: Record<string, any> = {
@@ -79,6 +80,8 @@ export const DEFAULTS: Record<string, any> = {
   "compose.undoSeconds": 10,
   "compose.ownWindow": false,
   "notify.primaryOnly": true,
+  "notify.quiet": QUIET,
+  "account.prefs": {},
   "lock.enabled": false,
   "lock.minutes": 10,
   "app.closeToTray": true,
@@ -151,20 +154,6 @@ const lastPoint = { x: 0, y: 0 };
 if (typeof window !== "undefined") window.addEventListener("pointerdown", (e) => { lastPoint.x = e.clientX; lastPoint.y = e.clientY; }, { capture: true, passive: true });
 let toastSeq = 1;
 let composeSeq = 1;
-
-function beep() {
-  try {
-    const ac = new AudioContext();
-    const o = ac.createOscillator();
-    const g = ac.createGain();
-    o.frequency.value = 880;
-    g.gain.setValueAtTime(0.08, ac.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.35);
-    o.connect(g).connect(ac.destination);
-    o.start();
-    o.stop(ac.currentTime + 0.35);
-  } catch { /* no audio */ }
-}
 
 /** Tells windows apart when one tells the others what changed. */
 const me = Math.random().toString(36).slice(2);
@@ -297,21 +286,28 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     return () => { clearInterval(beat); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
   }, []);
 
+  /** The window's own alert, and each account's sound once. */
+  const announce = useCallback((fresh: NewMailItem[]) => {
+    if (!fresh.length) return;
+    if (settingsRef.current["notify.alert"] !== false) {
+      const id = toastSeq++;
+      setAlerts((a) => [...a, { id, items: fresh }]);
+      const secs = settingsRef.current["notify.seconds"] ?? DEFAULTS["notify.seconds"];
+      setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), secs * 1000);
+    }
+    // out of sight, the notification of Windows or Android plays the sound instead
+    if (settingsRef.current["notify.sound"] && !isAndroid && document.hasFocus()) playSound(fresh.find((m) => m.sound && m.sound !== "none")?.sound || fresh[0].sound);
+  }, []);
+
   const getNewMail = useCallback(async (accountId: number | null = null) => {
     setChecking(true);
     setStatus("Checking for new messages...");
     try {
       const r = await api.getNewMail(accountId ?? null);
       r.errors.forEach((e) => toast(e, "error"));
-      const fresh = r.newMail.filter((m) => !m.junk);
-      setStatus(fresh.length ? `${fresh.length} new message${fresh.length > 1 ? "s" : ""} received` : "No new messages");
-      if (fresh.length && settingsRef.current["notify.alert"] !== false) {
-        const id = toastSeq++;
-        setAlerts((a) => [...a, { id, items: fresh }]);
-        const secs = settingsRef.current["notify.seconds"] ?? DEFAULTS["notify.seconds"];
-        setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), secs * 1000);
-      }
-      if (fresh.length && settingsRef.current["notify.sound"]) beep();
+      const got = r.newMail.filter((m) => !m.junk);
+      setStatus(got.length ? `${got.length} new message${got.length > 1 ? "s" : ""} received` : "No new messages");
+      announce(got.filter((m) => !m.silent));
       invalidate();
     } catch (e) {
       toast(errText(e), "error");
@@ -319,7 +315,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     } finally {
       setChecking(false);
     }
-  }, [invalidate, toast]);
+  }, [invalidate, toast, announce]);
 
   const pushUndo = useCallback((u: UndoEntry) => {
     undoStack.current.push(u);
@@ -350,17 +346,10 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     setStatus(`${notJunk.length} new message${notJunk.length > 1 ? "s" : ""} received`);
     // by default only real mail pops up; promotions, social, updates and forums arrive quietly
     const primaryOnly = settingsRef.current["notify.primaryOnly"] ?? DEFAULTS["notify.primaryOnly"];
-    const heard = notJunk.filter((m) => !m.muted);
+    const heard = notJunk.filter((m) => !m.muted && !m.silent);
     const fresh = primaryOnly ? heard.filter((m) => !m.category || m.category === "primary" || m.category === "focused") : heard;
-    if (!fresh.length) return;
-    if (settingsRef.current["notify.alert"] !== false) {
-      const id = toastSeq++;
-      setAlerts((a) => [...a, { id, items: fresh }]);
-      const secs = settingsRef.current["notify.seconds"] ?? DEFAULTS["notify.seconds"];
-      setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), secs * 1000);
-    }
-    if (settingsRef.current["notify.sound"]) beep();
-  }, []);
+    announce(fresh);
+  }, [announce]);
   useEffect(() => {
     if (!boot || boot.screenshot) return;
     let pending: ReturnType<typeof setTimeout> | null = null;
@@ -396,17 +385,17 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   // periodic mail check for POP3 accounts (IMAP ones are kept up to date by the engine)
   useEffect(() => {
     if (!boot || boot.screenshot || own) return;
-    const real = accounts.filter((a) => a.kind === "pop3" && a.checkEvery > 0);
+    const real = accounts.filter((a) => a.kind === "pop3" && a.checkEvery > 0 && !settings["account.prefs"]?.[a.id]?.paused);
     const timers = real.map((a) => setInterval(() => getNewMail(a.id), a.checkEvery * 60_000));
     return () => timers.forEach(clearInterval);
-  }, [boot, accounts, getNewMail]);
+  }, [boot, accounts, getNewMail, settings["account.prefs"]]);
 
   // check on start
   const started = useRef(false);
   useEffect(() => {
     if (!boot || started.current || boot.screenshot || own) return;
     started.current = true;
-    accounts.filter((a) => a.checkOnStart && a.kind === "pop3").forEach((a) => getNewMail(a.id));
+    accounts.filter((a) => a.checkOnStart && a.kind === "pop3" && !settings["account.prefs"]?.[a.id]?.paused).forEach((a) => getNewMail(a.id));
   }, [boot, accounts, getNewMail]);
 
   const value: Ctx = {
