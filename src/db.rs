@@ -17,10 +17,18 @@ pub fn now_ms() -> i64 {
 
 pub fn open(path: &std::path::Path) -> R<Connection> {
     let conn = Connection::open(path).map_err(err)?;
-    conn.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
-    )
-    .map_err(err)?;
+    conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;").map_err(err)?;
+    // Switching a file to WAL is refused at once while another connection writes: SQLite's own
+    // waiting (busy_timeout) doesn't cover it. Giving up here would lose what the caller came to
+    // do, such as a star on its way to the server.
+    let mut tries = 0;
+    while let Err(e) = conn.execute_batch("PRAGMA journal_mode=WAL;") {
+        tries += 1;
+        if tries > 250 || e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) {
+            return Err(err(e));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     Ok(conn)
 }
 
@@ -1188,5 +1196,24 @@ iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAA
         save_record(&c, &Record { id: 0, kind: "contact".into(), parent_id: 0, data: serde_json::json!({"email": "test@site.example"}) }).unwrap();
         remove_demo_data(&c).unwrap();
         assert_eq!(n("SELECT COUNT(*) FROM records WHERE kind='contact'"), 2);
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn opening_waits_for_someone_who_is_writing() {
+        let path = std::env::temp_dir().join(format!("tamurt-open-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // not in WAL mode yet, and in the middle of a change
+        let w = rusqlite::Connection::open(&path).unwrap();
+        w.execute_batch("CREATE TABLE t (x); BEGIN IMMEDIATE; INSERT INTO t VALUES (1);").unwrap();
+        let p = path.clone();
+        let opener = std::thread::spawn(move || super::open(&p).map(|c| c.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap()));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        w.execute_batch("COMMIT").unwrap();
+        drop(w);
+        assert_eq!(opener.join().unwrap(), Ok(1));
+        let _ = std::fs::remove_file(&path);
     }
 }

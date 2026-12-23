@@ -300,7 +300,9 @@ pub(crate) fn push_items(path: std::path::PathBuf, items: Vec<(i64, String, i64)
         }
         for (a, list) in by_acc {
             if let Ok(acc) = db::account(&c, a) {
-                let _ = net::imap_push(&c, &acc, &list, op);
+                if let Err(e) = net::imap_push(&c, &acc, &list, op) {
+                    eprintln!("{op} on server: {e}");
+                }
             }
         }
     }));
