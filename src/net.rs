@@ -690,7 +690,7 @@ pub fn save_tokens(conn: &Connection, account_id: i64, t: &Tokens) -> R<()> {
 /// The attachments of a parsed email: name, type, bytes and Content-ID (for pictures
 /// the email shows inside its text as "cid:...").
 fn att_parts(msg: &mail_parser::Message) -> Vec<(String, String, Vec<u8>, String)> {
-    msg.attachments()
+    let list: Vec<_> = msg.attachments()
         .map(|att| {
             let name = att.attachment_name().unwrap_or("attachment").to_string();
             let mime = att
@@ -700,7 +700,25 @@ fn att_parts(msg: &mail_parser::Message) -> Vec<(String, String, Vec<u8>, String
             let cid = att.content_id().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').to_string();
             (name, mime, att.contents().to_vec(), cid)
         })
-        .collect()
+        .collect();
+    if !list.iter().any(|a| crate::tnef::is_wrapper(&a.0, &a.1)) {
+        return list;
+    }
+    // winmail.dat: the files inside it, instead of a file that nothing opens
+    let mut out = vec![];
+    for a in list {
+        match crate::tnef::is_wrapper(&a.0, &a.1).then(|| crate::tnef::open(&a.2)).flatten() {
+            Some(o) => out.extend(o.files.into_iter().map(|f| (f.name, f.mime, f.data, f.cid))),
+            None => out.push(a),
+        }
+    }
+    out
+}
+
+/// The text Outlook hid in winmail.dat, for an email that shows none itself.
+fn hidden_text(msg: &mail_parser::Message) -> Option<(String, String)> {
+    let o = msg.attachments().find(|a| crate::tnef::is_wrapper(a.attachment_name().unwrap_or(""), &a.content_type().map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or(""))).unwrap_or_default())).and_then(|a| crate::tnef::open(a.contents()))?;
+    (!o.html.trim().is_empty() || !o.text.trim().is_empty()).then_some((o.html, o.text))
 }
 
 /// Content-IDs of an email's attachments, in the order Tamurt stored them
@@ -733,8 +751,13 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
     };
     let from = msg.from().and_then(|a| a.first());
     let attachments: Vec<(String, String, Vec<u8>)> = att_parts(&msg).into_iter().map(|(n, m, d, _)| (n, m, d)).collect();
-    let html = msg.body_html(0).map(|s| s.to_string()).unwrap_or_default();
-    let text = msg.body_text(0).map(|s| s.to_string()).unwrap_or_default();
+    let mut html = msg.body_html(0).map(|s| s.to_string()).unwrap_or_default();
+    let mut text = msg.body_text(0).map(|s| s.to_string()).unwrap_or_default();
+    if db::html_to_text(&html).trim().is_empty() && text.trim().is_empty() {
+        if let Some((h, t)) = hidden_text(&msg) {
+            (html, text) = (h, t);
+        }
+    }
     let refs = match msg.references() {
         mail_parser::HeaderValue::Text(t) => format!("<{t}>"),
         mail_parser::HeaderValue::TextList(l) => l.iter().map(|t| format!("<{t}>")).collect::<Vec<_>>().join(" "),

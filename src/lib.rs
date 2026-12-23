@@ -37,6 +37,7 @@ mod dav;
 mod series;
 mod autoreply;
 mod setsync;
+mod tnef;
 mod search;
 mod everyday;
 mod own_windows;

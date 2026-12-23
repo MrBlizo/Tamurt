@@ -5281,6 +5281,7 @@ dependencies = [
  "calamine",
  "chrono",
  "chrono-tz",
+ "encoding_rs",
  "flate2",
  "fs2",
  "hex",
