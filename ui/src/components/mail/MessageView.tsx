@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { listen } from "@tauri-apps/api/event";
 import { api, errText, FullMessage, MsgHeader, Security } from "../../api";
 import { useApp } from "../../store";
 import { useUnsubscribe } from "../Productivity";
@@ -74,6 +75,22 @@ function toLine(m: FullMessage, own: Set<string>) {
   return [to && `to ${to}`, cc && `cc ${cc}`].filter(Boolean).join(", ") || "no recipients shown";
 }
 
+/** Shown when an email isn't on this device yet: what is known already, and how far the download is. */
+export function Arriving({ id, size, small }: { id: number; size: number; small?: boolean }) {
+  const [at, setAt] = useState<{ done: number; all: number } | null>(null);
+  useEffect(() => {
+    const off = listen<{ id: number; done: number; all: number }>("mail-download", (e) => { if (e.payload.id === id) setAt(e.payload); });
+    return () => { off.then((f) => f()).catch(() => {}); };
+  }, [id]);
+  const all = at?.all || size, part = at && all ? Math.min(1, at.done / all) : 0;
+  return (
+    <div className={"arriving" + (small ? " small" : "")} role="status">
+      <span>{part >= 1 ? "Opening..." : `Downloading this email${all > 100_000 ? ` (${at ? `${fmtSize(at.done)} of ` : ""}${fmtSize(all)})` : ""}...`}</span>
+      <div className={"arriving-bar" + (part ? "" : " waiting")} role="progressbar" aria-label="Download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={part ? Math.round(part * 100) : undefined}><i style={part ? { width: `${part * 100}%` } : undefined} /></div>
+    </div>
+  );
+}
+
 /** One email of the same conversation: a line that opens into its text. */
 function OtherMail({ h, onOpen }: { h: MsgHeader; onOpen?: (id: number) => void }) {
   const app = useApp();
@@ -94,6 +111,7 @@ function OtherMail({ h, onOpen }: { h: MsgHeader; onOpen?: (id: number) => void 
         <span className="other-text"><b>{who}</b>{!open && <span className="ellipsis muted">{h.snippet}</span>}</span>
         <span className="other-date">{fmtDate(h.date, "compact")}</span>
       </button>
+      {open && !m && <Arriving id={h.id} size={h.size} small />}
       {open && m && <>
         <MailFrame doc={buildDoc(m, { remote: false, ...look })} zoom={look.zoom} />
         {onOpen && <button className="link-btn" onClick={() => onOpen(h.id)}>Open this email{m.attachments.length ? ` and its ${m.attachments.length === 1 ? "attachment" : `${m.attachments.length} attachments`}` : ""}</button>}
@@ -129,6 +147,7 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
   const blocker = useBlock();
   const [m, setM] = useState<FullMessage | null>(null);
   const [error, setError] = useState("");
+  const [soFar, setSoFar] = useState<FullMessage | null>(null);
   const [allowOnce, setAllowOnce] = useState(false);
   const [images, setImages] = useState<Record<number, string>>({});
   const [findOpen, setFindOpen] = useState(false);
@@ -147,8 +166,10 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     let alive = true;
     setAllowOnce(false);
     if (page.current) page.current.scrollTop = 0;
-    api.message(id).then((x) => { if (alive) { setM(x); setError(""); } }).catch((e) => alive && setError(errText(e)));
-    return () => { alive = false; };
+    // a moment's patience, then the page says what is being waited for
+    const t = setTimeout(() => { api.peek(id).then((x) => { if (alive) setSoFar(x); }).catch(() => {}); }, 220);
+    api.message(id).then((x) => { if (alive) { clearTimeout(t); setSoFar(null); setM(x); setError(""); } }).catch((e) => { clearTimeout(t); if (alive) setError(errText(e)); });
+    return () => { alive = false; clearTimeout(t); };
   }, [id, app.dataVersion]);
 
   useEffect(() => {
@@ -213,6 +234,21 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
   };
 
   if (error) return <div className="msg-pane empty"><p className="muted">{error}</p></div>;
+  if (soFar && soFar.id === id && m?.id !== id) {
+    const who = soFar.fromName || soFar.fromAddr;
+    return (
+      <div className={"msg-pane" + (inTab ? " in-tab" : "")}>
+        <div className="reader"><div className="reader-col">
+          <h2 className="hdr-subject">{soFar.subject || "(no subject)"}</h2>
+          <div className="hdr-top">
+            <div className="avatar" style={{ background: avatarColor(who) }}>{initials(who)}</div>
+            <div className="hdr-from"><div className="hdr-from-name">{who} <span className="hdr-addr">{soFar.fromAddr}</span></div><span className="muted small">{fmtDate(soFar.date, "full")}</span></div>
+          </div>
+          <Arriving id={id} size={soFar.size} />
+        </div></div>
+      </div>
+    );
+  }
   if (!m) return <div className="msg-pane empty" />;
 
   const folder = app.folders.find((f) => f.id === m.folderId);

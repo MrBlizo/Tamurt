@@ -5,6 +5,24 @@ interface Page { box: HTMLElement; n: number; w: number; h: number; drawn: numbe
 let doc: any = null, pages: Page[] = [], zoom = 1, fit = 1, texts: string[] | null = null;
 let look: { key: string; list: [number, number][]; at: number } = { key: "", list: [], at: -1 };
 
+/** The frame can load nothing itself: Tamurt hands it the part of PDF.js that a file needs. */
+const asked = new Map<string, Promise<Uint8Array>>();
+class Parts {
+  fetch({ filename }: { kind: string; filename: string }) {
+    if (!asked.has(filename)) asked.set(filename, new Promise((yes, no) => {
+      const on = (e: MessageEvent) => {
+        if (e.source !== parent || e.data?.type !== "part" || e.data.name !== filename) return;
+        window.removeEventListener("message", on);
+        e.data.data ? yes(new Uint8Array(e.data.data)) : no(new Error(`${filename} is missing`));
+      };
+      window.addEventListener("message", on);
+      post({ type: "part", name: filename });
+    }));
+    // each reader takes its copy with it
+    return asked.get(filename)!.then((b) => b.slice());
+  }
+}
+
 const scale = () => fit * zoom;
 function layout() {
   const w = document.documentElement.clientWidth;
@@ -62,7 +80,7 @@ run({
   async open(data, extra) {
     const url = URL.createObjectURL(new Blob([extra.worker], { type: "text/javascript" }));
     pdfjs.GlobalWorkerOptions.workerPort = new Worker(url);
-    const task = pdfjs.getDocument({ data: new Uint8Array(data), enableXfa: false, isEvalSupported: false } as any);
+    const task = pdfjs.getDocument({ data: new Uint8Array(data), enableXfa: false, isEvalSupported: false, BinaryDataFactory: Parts, useWorkerFetch: false, cMapPacked: true, cMapUrl: "part/", standardFontDataUrl: "part/", wasmUrl: "part/" } as any);
     task.onPassword = (_: any, why: number) => { post({ type: "password", wrong: why === 2 }); const on = (e: MessageEvent) => { if (e.source === parent && e.data.type === "password") { window.removeEventListener("message", on); _(e.data.value); } }; window.addEventListener("message", on); };
     doc = await task.promise;
     root().className = "pdf";

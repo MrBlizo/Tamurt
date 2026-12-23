@@ -1,13 +1,14 @@
-import { strFromU8, unzipSync } from "fflate";
+import { unzipSync } from "fflate";
 import { format, isDateFormat } from "numfmt";
 import { currentZoom, el, post, root, run } from "./frame";
 
-interface Style { css: string; fmt: string; align: string }
+interface Style { px: number; css: string; fmt: string; align: string }
 interface Cell { t: string; num?: boolean; s?: Style }
 interface Sheet { name: string; load: () => Grid; grid?: Grid }
-interface Grid { rows: Map<number, Map<number, Cell>>; nRows: number; nCols: number; widths: number[]; heights: Map<number, number>; merges: { r: number; c: number; r2: number; c2: number }[]; frozen: number; lines: boolean }
+interface Grid { rows: Map<number, Map<number, Cell>>; nRows: number; nCols: number; widths: number[]; heights: Map<number, number>; merges: { r: number; c: number; r2: number; c2: number }[]; frozen: number; cut?: boolean; lines: boolean }
 
-const MAX_XML = 60_000_000;
+// a sheet's cells are read piece by piece, so size matters less than it did: this guards the memory
+const MAX_XML = 420_000_000, MAX_CELLS = 1_500_000;
 const ROW = 21, NUMS = 46;
 let sheets: Sheet[] = [], at = 0;
 
@@ -21,24 +22,64 @@ const kid = (e: Element | null | undefined, name: string) => kids(e, name)[0] as
 const INDEXED = ("000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF "
   + "000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333").split(" ");
 
+const attr = (tag: string, name: string) => { const m = tag.match(ATTR[name] ??= new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)); return m ? m[1] ?? m[2] : ""; };
+const ATTR: Record<string, RegExp> = {};
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** Text between tags, with its escapes turned back ("&amp;", "&#233;", Excel's own "_x000D_"). */
+const letters = (t: string) => {
+  if (t.includes("<![CDATA[")) t = t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, x: string) => x.replace(/&/g, "&amp;"));
+  if (t.includes("&")) t = t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, h, d, n) => { const k = h ? parseInt(h, 16) : d ? Number(d) : 0; return n ? NAMED[n] ?? all : k > 0 && k < 0x110000 ? String.fromCodePoint(k) : all; });
+  return t.includes("_x00") ? t.replace(/_x00([0-9a-f]{2})_/gi, (_, h) => String.fromCharCode(parseInt(h, 16))) : t;
+};
+/** The words of a rich text, without the reading aids (rPh) that Japanese files carry. */
+const textIn = (x: string) => {
+  if (x.includes("rPh")) x = x.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, "");
+  let out = ""; for (const m of x.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)) out += letters(m[1]);
+  return out;
+};
+const sharedOf = (x: string) => { const out: string[] = []; for (const m of x.matchAll(/<(?:\w+:)?si\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g)) out.push(textIn(m[1] || "")); return out; };
+
+/** What really is inside, whatever the name says: many programs save a table or an old workbook as ".xlsx". */
+function kindOf(b: Uint8Array): "zip" | "old" | "locked" | "html" | "text" {
+  if (b[0] === 0x50 && b[1] === 0x4b) return "zip";
+  if (b[0] === 0xd0 && b[1] === 0xcf) {
+    // a workbook with a password is wrapped in an old-style container
+    const mark = "EncryptedPackage", lim = Math.min(b.length, 4_000_000);
+    for (let i = 512; i < lim - 32; i += 64) if (b[i] === 69 && mark.split("").every((ch, k) => b[i + 2 * k] === ch.charCodeAt(0))) return "locked";
+    return "old";
+  }
+  return /^\s*(<\?xml|<!doctype|<html|<table|<head|<meta)/i.test(new TextDecoder().decode(b.subarray(0, 400)).replace(/^\ufeff/, "")) ? "html" : "text";
+}
+
+/** Tables on a web page saved as a workbook. */
+function htmlSheets(t: string): Sheet[] {
+  const doc = new DOMParser().parseFromString(t, "text/html");
+  return Array.from(doc.querySelectorAll("table")).filter((x) => !x.querySelector("table")).slice(0, 40).map((x, i) => plain(`Table ${i + 1}`, Array.from(x.rows).map((r) => Array.from(r.cells).map((c) => { const v = (c.textContent || "").trim(); return /^-?\d{1,15}(\.\d+)?$/.test(v) && !/^-?0\d/.test(v) ? Number(v) : v; }))));
+}
+
 function readXlsx(data: ArrayBuffer): Sheet[] {
   let total = 0;
   const zip = unzipSync(new Uint8Array(data), {
     filter: (f) => {
-      if (!/^xl\/(workbook\.xml|styles\.xml|sharedStrings\.xml|theme\/theme1\.xml|worksheets\/[^/]+\.xml|_rels\/workbook\.xml\.rels)$/i.test(f.name)) return false;
+      // some programs name the workbook differently, or write folders with a backslash
+      if (!/^\/?(_rels\/\.rels|xl\/(workbook[^/]*\.xml|styles[^/]*\.xml|sharedStrings[^/]*\.xml|theme\/theme1\.xml|worksheets\/[^/]+\.xml|_rels\/workbook[^/]*\.rels))$/i.test(f.name.replace(/\\/g, "/"))) return false;
       total += f.originalSize;
       if (total > MAX_XML) throw new Error("This workbook is too large to show here. Open it in Excel or another spreadsheet app.");
       return true;
     },
   });
-  const names = Object.keys(zip);
-  const xml = (path: string) => { const k = names.find((n) => n.toLowerCase() === path.toLowerCase()); return k ? new DOMParser().parseFromString(strFromU8(zip[k]), "application/xml").documentElement : null; };
-  const wb = xml("xl/workbook.xml");
+  const names = Object.keys(zip), tidy = (n: string) => n.replace(/\\/g, "/").replace(/^\//, "").toLowerCase();
+  const find = (path: string) => names.find((n) => tidy(n) === tidy(path));
+  const words = (path: string) => { const k = find(path); if (!k) return ""; const b = zip[k]; return new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : b[0] === 0xfe && b[1] === 0xff ? "utf-16be" : "utf-8").decode(b); };
+  const parse = (t: string) => (t ? new DOMParser().parseFromString(t.replace(/^(<\?xml[^>]*?)\s+encoding=["'][^"']*["']/, "$1"), "application/xml").documentElement : null);
+  const xml = (path: string) => parse(words(path));
+  const main = kids(xml("_rels/.rels"), "Relationship").find((r) => /\/officeDocument$/i.test(r.getAttribute("Type") || ""))?.getAttribute("Target") || "";
+  const book = find(main) ? main : find("xl/workbook.xml") ? "xl/workbook.xml" : names.find((n) => /^xl\/workbook[^/]*\.xml$/.test(tidy(n))) || "";
+  const wb = xml(book);
   if (!wb) throw new Error("This file is not a spreadsheet Tamurt can read.");
   const d1904 = /^(1|true)$/.test(kid(wb, "workbookPr")?.getAttribute("date1904") || "");
-  const rels = new Map(kids(xml("xl/_rels/workbook.xml.rels"), "Relationship").map((r) => [r.getAttribute("Id"), r.getAttribute("Target") || ""]));
-  const textOf = (si: Element) => Array.from(si.getElementsByTagNameNS("*", "t")).filter((t) => t.parentElement?.localName !== "rPh").map((t) => t.textContent).join("");
-  const shared = kids(xml("xl/sharedStrings.xml"), "si").map(textOf);
+  const rels = new Map(kids(xml(tidy(book).replace(/([^/]+)$/, "_rels/$1.rels")), "Relationship").map((r) => [r.getAttribute("Id"), r.getAttribute("Target") || ""]));
+  const shared = sharedOf(words(names.find((n) => /^xl\/sharedstrings[^/]*\.xml$/.test(tidy(n))) || ""));
 
   // colours: fixed, from the old palette, or from the theme with a tint
   const scheme = kid(kid(xml("xl/theme/theme1.xml"), "themeElements"), "clrScheme");
@@ -53,7 +94,7 @@ function readXlsx(data: ArrayBuffer): Sheet[] {
     const tint = Number(e.getAttribute("tint") || 0);
     return "#" + [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(tint < 0 ? v * (1 + tint) : v + (255 - v) * tint).toString(16).padStart(2, "0"); }).join("");
   };
-  const st = xml("xl/styles.xml");
+  const st = xml(names.find((n) => /^xl\/styles[^/]*\.xml$/.test(tidy(n))) || "");
   const fmts = new Map(kids(kid(st, "numFmts"), "numFmt").map((f) => [Number(f.getAttribute("numFmtId")), f.getAttribute("formatCode") || "General"]));
   const BUILT: Record<number, string> = { 0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00E+00", 12: "# ?/?", 13: "# ??/??", 14: "yyyy-mm-dd", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "yyyy-mm-dd h:mm", 37: "#,##0;(#,##0)", 38: "#,##0;[Red](#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;[Red](#,##0.00)", 45: "mm:ss", 46: "[h]:mm:ss", 47: "mm:ss.0", 48: "##0.0E+0", 49: "@" };
   const on = (e: Element | undefined) => !!e && !/^(0|false)$/.test(e.getAttribute("val") || "1");
@@ -68,6 +109,7 @@ function readXlsx(data: ArrayBuffer): Sheet[] {
     const n = (a: string) => Number(x.getAttribute(a) || 0), al = kid(x, "alignment");
     const h = al?.getAttribute("horizontal") || "", v = al?.getAttribute("vertical") || "bottom", fill = fills[n("fillId")] || "", font = fonts[n("fontId")] || "";
     return {
+      px: Number(/font-size:([\d.]+)/.exec(font)?.[1] || 0),
       css: font + fill + (fill && !/(^|;)color:/.test(font) ? "color:#1d2330;" : "") + (borders[n("borderId")] || "") + `align-items:${v === "top" ? "flex-start" : v === "center" ? "center" : "flex-end"};` + (al?.getAttribute("wrapText") === "1" ? "white-space:pre-wrap;" : "") + (al?.getAttribute("indent") ? `padding-left:${4 + Number(al.getAttribute("indent")) * 9}px;` : ""),
       fmt: fmts.get(n("numFmtId")) || BUILT[n("numFmtId")] || "General", align: /center/.test(h) ? "center" : h === "right" ? "flex-end" : h === "left" ? "flex-start" : "",
     };
@@ -81,8 +123,12 @@ function readXlsx(data: ArrayBuffer): Sheet[] {
     name: s.getAttribute("name") || "Sheet",
     load: () => {
       const id = s.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") || s.getAttribute("r:id");
-      const target = (rels.get(id) || "").replace(/^\/?(xl\/)?/, "");
-      const doc = xml("xl/" + target);
+      const target = (rels.get(id) || rels.get(s.getAttribute("r:id")) || "").replace(/\\/g, "/").replace(/^\/?(xl\/)?/, "");
+      const whole = words("xl/" + target);
+      // the cells are most of the file: they are read as text, and the rest as a document
+      const a = whole.search(/<(?:\w+:)?sheetData\b[^>]*>/), z = Math.max(whole.lastIndexOf("sheetData>"), 0);
+      const cellsAt = a >= 0 && z > a ? whole.indexOf(">", a) + 1 : -1, end = z ? whole.lastIndexOf("<", z) : -1;
+      const doc = parse(cellsAt > 0 ? whole.slice(0, cellsAt) + whole.slice(end) : whole);
       const g: Grid = { rows: new Map(), nRows: 0, nCols: 0, widths: [], heights: new Map(), merges: [], frozen: 0, lines: true };
       if (!doc) return g;
       const view = kid(kid(doc, "sheetViews"), "sheetView");
@@ -91,26 +137,37 @@ function readXlsx(data: ArrayBuffer): Sheet[] {
       if (pane && /frozen/i.test(pane.getAttribute("state") || "")) g.frozen = Math.min(12, Number(pane.getAttribute("ySplit") || 0));
       const dw = Number(kid(doc, "sheetFormatPr")?.getAttribute("defaultColWidth") || 9);
       for (const c of kids(kid(doc, "cols"), "col")) for (let i = Number(c.getAttribute("min")) - 1; i < Math.min(Number(c.getAttribute("max")), 1000); i++) g.widths[i] = /^(1|true)$/.test(c.getAttribute("hidden") || "") ? 0 : Math.round(Number(c.getAttribute("width") || dw) * 7 + 5);
-      let r = -1;
-      for (const row of kids(kid(doc, "sheetData"), "row")) {
-        r = row.hasAttribute("r") ? Number(row.getAttribute("r")) - 1 : r + 1;
-        if (/^(1|true)$/.test(row.getAttribute("hidden") || "")) g.heights.set(r, 0);
-        else if (row.hasAttribute("ht")) g.heights.set(r, Math.round(Number(row.getAttribute("ht")) * 4 / 3));
+      let r = -1, seen = 0, at = cellsAt > 0 ? cellsAt : end;
+      const rowOpen = /<(?:\w+:)?row\b([^>]*)>/g, cellRe = /<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
+      while (at < end) {
+        rowOpen.lastIndex = at;
+        const o = rowOpen.exec(whole);
+        if (!o || o.index >= end) break;
+        if (seen > MAX_CELLS) { g.cut = true; break; }
+        const attrs = o[1], shut = attrs.endsWith("/");
+        let stop = rowOpen.lastIndex;
+        if (!shut) { const m = /<\/(?:\w+:)?row>/g; m.lastIndex = stop; const e = m.exec(whole); stop = e ? e.index : end; }
+        r = attr(attrs, "r") ? Number(attr(attrs, "r")) - 1 : r + 1;
+        if (/^(1|true)$/.test(attr(attrs, "hidden"))) g.heights.set(r, 0);
+        else if (attr(attrs, "ht")) g.heights.set(r, Math.round(Number(attr(attrs, "ht")) * 4 / 3));
         const cells = new Map<number, Cell>(); let c = -1;
-        for (const x of Array.from(row.children)) {
-          c = x.hasAttribute("r") ? colNo(x.getAttribute("r")!) : c + 1;
-          const style = styles[Number(x.getAttribute("s") || 0)], type = x.getAttribute("t") || "n", raw = kid(x, "v")?.textContent ?? "";
+        if (!shut) for (const x of whole.slice(rowOpen.lastIndex, stop).matchAll(cellRe)) {
+          seen++;
+          const ref = attr(x[1], "r");
+          c = ref ? colNo(ref) : c + 1;
+          const style = styles[Number(attr(x[1], "s") || 0)], type = attr(x[1], "t") || "n", inside = x[2] || "", raw = letters(/<(?:\w+:)?v\b[^>]*>([\s\S]*?)<\/(?:\w+:)?v>/.exec(inside)?.[1] || "");
           let t = "", num = false;
           if (type === "s") t = shared[Number(raw)] ?? "";
-          else if (type === "inlineStr") t = textOf(x);
+          else if (type === "inlineStr") t = textIn(inside);
           else if (type === "b") t = raw === "1" ? "TRUE" : "FALSE";
           else if (type === "n") { if (raw !== "") { t = show(Number(raw), style); num = true; } }
           else t = raw;
           if (t || (style && /background|border/.test(style.css))) { cells.set(c, { t, num, s: style }); g.nCols = Math.max(g.nCols, c + 1); }
         }
+        at = stop;
         if (cells.size) { g.rows.set(r, cells); g.nRows = r + 1; }
         // a row without a height of its own is as tall as its largest text
-        if (!g.heights.has(r)) { let px = 0; for (const v of cells.values()) if (v.t) px = Math.max(px, Number(/font-size:([\d.]+)/.exec(v.s?.css || "")?.[1] || 0)); if (px > 15) g.heights.set(r, Math.round(px * 1.55)); }
+        if (!g.heights.has(r)) { let px = 0; for (const v of cells.values()) if (v.t && v.s) px = Math.max(px, v.s.px); if (px > 15) g.heights.set(r, Math.round(px * 1.55)); }
       }
       for (const m of kids(kid(doc, "mergeCells"), "mergeCell")) {
         const [a, b] = (m.getAttribute("ref") || "").split(":"); if (!b) continue;
@@ -209,11 +266,13 @@ function draw() {
   host.style.setProperty("--fs", `${12.6 * z}px`);
 }
 
+const rowsText = (g: Grid) => (g.cut ? `the first ${g.nRows.toLocaleString()} rows` : `${g.nRows.toLocaleString()} rows`);
+
 function open(i: number, fade = true) {
   at = i; measure(); host.scrollTo(0, 0); hitKey = ""; draw();
   if (fade) canvas.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(.2,0,0,1)" });
   const g = grid();
-  post({ type: "info", info: `${g.nRows.toLocaleString()} rows` });
+  post({ type: "info", info: rowsText(g) });
 }
 
 run({
@@ -223,7 +282,15 @@ run({
       const b = new Uint8Array(data); let t: string;
       try { t = new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { t = new TextDecoder("windows-1252").decode(b); }
       sheets = [plain("CSV", parseCsv(t).map((r) => r.map((v) => (/^-?\d{1,15}([.,]\d+)?$/.test(v) && !/^-?0\d/.test(v) ? (v.includes(",") ? v : Number(v)) : v))))];
-    } else sheets = readXlsx(data);
+    } else {
+      const b = new Uint8Array(data), kind = kindOf(b);
+      if (kind === "locked") throw new Error("This workbook is protected with a password. Open it in Excel or another spreadsheet app.");
+      const t = () => { try { return new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : "utf-8", { fatal: true }).decode(b); } catch { return new TextDecoder("windows-1252").decode(b); } };
+      if (kind === "zip") sheets = readXlsx(data);
+      else if (kind === "html") sheets = htmlSheets(t());
+      else if (kind === "text" && !b.subarray(0, 2000).includes(0)) sheets = [plain("Sheet", parseCsv(t()))];
+      else throw new Error("This file is damaged, or it is not a spreadsheet.");
+    }
     if (!sheets.length) throw new Error("This workbook has no visible sheets.");
     root().className = "sheet";
     host = el("div", "scroll"); corner = el("div", "corner"); head = el("div", "head"); nums = el("div", "nums"); canvas = el("div", "cells"); frozen = el("div", "frozen");
@@ -231,7 +298,7 @@ run({
     host.append(corner, head, nums, frozen, canvas); root().append(host);
     host.addEventListener("scroll", () => requestAnimationFrame(draw), { passive: true });
     open(0, false); host.focus();
-    return { info: `${grid().nRows.toLocaleString()} rows`, tabs: sheets.length > 1 ? sheets.map((s) => s.name) : undefined };
+    return { info: rowsText(grid()), tabs: sheets.length > 1 ? sheets.map((s) => s.name) : undefined };
   },
   zoom() {
     // the cell in the top left corner stays there

@@ -188,10 +188,46 @@ fn opening_an_undownloaded_email_fetches_it() {
     let (id, _) = uid_of(&c, &acc, "Open 0");
     // as if the background download had not reached it yet
     c.execute("UPDATE messages SET body_state=0, body_text='', body_html='', snippet='' WHERE id=?1", [id]).unwrap();
-    net::fetch_body_now(&c, &acc, id).unwrap();
+    net::fetch_body_now(&c, &acc, id, &|_, _| {}).unwrap();
     let m = db::full_message(&c, id).unwrap();
     assert_eq!(m.body_text.trim(), "Body of message 0.");
     assert!(m.header.downloaded);
+}
+
+#[test]
+fn a_large_email_comes_in_pieces_and_only_once() {
+    let (c, acc) = need_server!("large");
+    let mut a = admin(&c, &acc);
+    // 7 MB with one attachment whose bytes can be checked
+    let data: Vec<u8> = (0..5_200_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    let b64 = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(&data) };
+    let lines: Vec<&str> = b64.as_bytes().chunks(76).map(|x| std::str::from_utf8(x).unwrap()).collect();
+    let raw = format!("From: a@x.org\r\nTo: b@x.org\r\nSubject: Report\r\nMessage-ID: <large@x>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nHere it is.\r\n--B\r\nContent-Type: application/octet-stream; name=\"data.xlsx\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"data.xlsx\"\r\n\r\n{}\r\n--B--\r\n", lines.join("\r\n"));
+    append(&mut a, "INBOX", raw.as_bytes());
+    net::imap_sync(&c, &acc).unwrap();
+    let (id, _) = uid_of(&c, &acc, "Report");
+    c.execute("DELETE FROM attachments WHERE message_id=?1", [id]).unwrap();
+    c.execute("UPDATE messages SET body_state=0, body_text='', body_html='', raw=NULL WHERE id=?1", [id]).unwrap();
+    let seen = std::cell::RefCell::new(vec![]);
+    net::fetch_body_now(&c, &acc, id, &|done, all| seen.borrow_mut().push((done, all))).unwrap();
+    let steps = seen.borrow();
+    assert!(steps.len() >= 7 && steps[0].0 == 0 && steps.windows(2).all(|w| w[0].0 <= w[1].0), "{steps:?}");
+    assert_eq!(steps.last().unwrap().0, steps.last().unwrap().1);
+    let m = db::full_message(&c, id).unwrap();
+    assert_eq!((m.body_text.trim(), m.attachments.len(), m.attachments[0].filename.as_str()), ("Here it is.", 1, "data.xlsx"));
+    let got: Vec<u8> = c.query_row("SELECT data FROM attachments WHERE message_id=?1", [id], |r| r.get(0)).unwrap();
+    assert!(got == data, "every byte is right");
+    // asked for again: it is here already, nothing is downloaded
+    let again = std::cell::Cell::new(0);
+    net::fetch_body_now(&c, &acc, id, &|_, _| again.set(1)).unwrap();
+    assert_eq!(again.get(), 0);
+    // the Files page asks for several at once, large and small together
+    append(&mut a, "INBOX", &mail(1, "Small one"));
+    net::imap_sync(&c, &acc).unwrap();
+    let (small, _) = uid_of(&c, &acc, "Small one");
+    c.execute("UPDATE messages SET body_state=0, body_text=''", []).unwrap();
+    net::download_bodies(&c, &[id, small]).unwrap();
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM messages WHERE body_state=1 AND body_text<>''", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
 }
 
 #[test]
@@ -419,7 +455,7 @@ fn old_mail_is_listed_but_downloaded_only_when_opened() {
     assert_eq!(st("From today"), 1, "recent mail downloaded");
     assert_eq!(st("From 2019"), 0, "old mail waits until opened");
     let (id, _) = uid_of(&c, &acc, "From 2019");
-    net::fetch_body_now(&c, &acc, id).unwrap();
+    net::fetch_body_now(&c, &acc, id, &|_, _| {}).unwrap();
     assert_eq!(st("From 2019"), 1);
 }
 

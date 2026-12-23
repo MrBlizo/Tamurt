@@ -235,6 +235,26 @@ export function FilesTab() {
   const [kind, setKind] = useState<"all" | "images" | "docs" | "other">("all");
   const [list, setList] = useState<FileRow[] | null>(null);
   const [account, setAccount] = useToolAccount();
+  // files of emails that haven't been downloaded: older ones wait until they are asked for
+  const [away, setAway] = useState<[number, number, number][]>([]);
+  const [getting, setGetting] = useState<{ done: number; of: number } | null>(null);
+  const stop = useRef(false);
+  useEffect(() => { api.filesNotHere().then((r) => setAway(r || [])).catch(() => {}); return () => { stop.current = true; }; }, []);
+  const missing = away.filter((x) => account === null || x[1] === account);
+  const getAll = async () => {
+    stop.current = false;
+    const todo = [...missing], n = todo.length;
+    try {
+      for (let i = 0; i < n && !stop.current; i += 10) {
+        setGetting({ done: i, of: n });
+        const now = todo.slice(i, i + 10).map((x) => x[0]);
+        await api.downloadEmails(now);
+        setAway((a) => a.filter((x) => !now.includes(x[0])));
+        api.attachmentsList(q, 2000).then(setList).catch(() => {});
+      }
+    } catch (e) { app.toast(errText(e), "error"); }
+    setGetting(null);
+  };
   useEffect(() => {
     const t = setTimeout(() => api.attachmentsList(q, 2000).then(setList).catch(() => setList([])), 150);
     return () => clearTimeout(t);
@@ -243,7 +263,7 @@ export function FilesTab() {
   const shown = (list || []).filter((f) => account === null || f.accountId === account).filter((f) => kind === "all" || (kind === "images" ? isImage(f.mime) : kind === "docs" ? docRe.test(f.mime) || /\.(pdf|docx?|xlsx?|pptx?|txt|odt|ods|csv)$/i.test(f.filename) : !isImage(f.mime) && !docRe.test(f.mime)));
   return (
     <div className="tool-page">
-      <div className="tool-head"><Paperclip size={20} /><h2>Files</h2><span className="muted">Every attachment in your email, newest first.</span></div>
+      <div className="tool-head"><Paperclip size={20} /><h2>Files</h2><span className="muted">The attachments in your email, newest first.</span></div>
       <AccountPicker value={account} onChange={setAccount} />
       <div className="tool-bar">
         <div className="tool-search"><Search size={14} /><input placeholder="File name, sender or subject" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -251,6 +271,13 @@ export function FilesTab() {
           {(["all", "images", "docs", "other"] as const).map((k) => <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{k === "all" ? "All" : k === "images" ? "Images" : k === "docs" ? "Documents" : "Other"}</button>)}
         </div>
       </div>
+      {(missing.length > 0 || getting) && (
+        <div className="files-away" role="status">
+          <Paperclip size={15} />
+          <span className="grow">{getting ? `Downloading emails with files: ${getting.done} of ${getting.of}` : `${missing.length.toLocaleString()} older email${missing.length === 1 ? " has files that aren't" : "s have files that aren't"} here yet (${fmtSize(missing.reduce((s, x) => s + x[2], 0))}).`}</span>
+          <button className="btn small" onClick={() => (getting ? (stop.current = true) : getAll())}>{getting ? "Stop" : "Download"}</button>
+        </div>
+      )}
       {list === null ? <div className="muted pad">Loading...</div> : !shown.length ? (
         <div className="empty-state"><Paperclip size={34} /><div>No files found.</div></div>
       ) : (

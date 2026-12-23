@@ -1680,7 +1680,8 @@ fn fill_bodies(conn: &Connection, acc: &Account, s: &mut ImapSession, list: &[(i
 }
 
 /// Downloads one message right now (it was opened before the background download reached it).
-pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64) -> R<()> {
+/// `progress` hears how many bytes of how many have come.
+pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64, progress: &dyn Fn(i64, i64)) -> R<()> {
     let (uid, path): (i64, String) = conn
         .query_row(
             "SELECT m.remote_uid, f.remote_path FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1",
@@ -1691,12 +1692,79 @@ pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64) -> R<()> {
     if uid <= 0 || path.is_empty() {
         return Ok(());
     }
+    // opened twice, or the list changed while it was coming in: one download, and the others wait for it
+    let turn = {
+        let mut m = DOWNLOADS.lock().map_err(err)?;
+        m.get_or_insert_with(Default::default).entry(id).or_default().clone()
+    };
+    let _turn = turn.lock().map_err(err)?;
+    let here = |c: &Connection| c.query_row("SELECT body_state<>0 FROM messages WHERE id=?1", [id], |r| r.get::<_, bool>(0)).map_err(err);
+    if here(conn)? {
+        return Ok(());
+    }
+    let size: i64 = conn.query_row("SELECT size FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     let mut s = imap_connect(conn, acc)?;
     s.select(&path).map_err(err)?;
-    fill_bodies(conn, acc, &mut s, &[(id, uid)])?;
+    if size > PIECE {
+        // a large one comes in pieces, so the person sees how far it is
+        let mut raw: Vec<u8> = Vec::with_capacity(size.min(200_000_000) as usize);
+        loop {
+            progress(raw.len() as i64, size);
+            let got = s.uid_fetch(uid.to_string(), format!("(UID BODY.PEEK[]<{}.{PIECE}>)", raw.len())).map_err(err)?;
+            let part = got.iter().find_map(|f| f.body()).unwrap_or(&[]);
+            raw.extend_from_slice(part);
+            if (part.len() as i64) < PIECE {
+                break;
+            }
+        }
+        if raw.is_empty() {
+            return Err("The mail server didn't send this email. It may have been deleted or moved.".into());
+        }
+        progress(size, size);
+        db::fill_body(conn, id, &parse_raw(&raw, 0, acc.id).ok_or("This email could not be read.")?)?;
+    } else {
+        fill_bodies(conn, acc, &mut s, &[(id, uid)])?;
+    }
     let _ = s.logout();
+    if let Ok(mut m) = DOWNLOADS.lock() {
+        m.get_or_insert_with(Default::default).remove(&id);
+    }
     Ok(())
 }
+
+/// Downloads a handful of emails over one connection per folder.
+pub fn download_bodies(conn: &Connection, ids: &[i64]) -> R<()> {
+    let mut by: std::collections::BTreeMap<(i64, String), Vec<(i64, i64)>> = Default::default();
+    for id in ids {
+        let row = conn.query_row(
+            "SELECT m.account_id, f.remote_path, m.remote_uid, m.size FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1 AND m.body_state=0",
+            [id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
+        );
+        let Ok((acc, path, uid, size)) = row else { continue };
+        if uid <= 0 || path.is_empty() {
+            continue;
+        }
+        if size > PIECE {
+            fetch_body_now(conn, &db::account(conn, acc)?, *id, &|_, _| {})?;
+        } else {
+            by.entry((acc, path)).or_default().push((*id, uid));
+        }
+    }
+    for ((acc, path), list) in by {
+        let acc = db::account(conn, acc)?;
+        let mut s = imap_connect(conn, &acc)?;
+        s.select(&path).map_err(err)?;
+        fill_bodies(conn, &acc, &mut s, &list)?;
+        let _ = s.logout();
+    }
+    Ok(())
+}
+
+/// Emails above this size are downloaded in pieces of it.
+const PIECE: i64 = 1_000_000;
+type Turns = std::collections::HashMap<i64, std::sync::Arc<std::sync::Mutex<()>>>;
+static DOWNLOADS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.

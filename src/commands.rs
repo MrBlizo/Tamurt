@@ -141,6 +141,39 @@ pub fn conversations(c: &Connection, folder_ids: &[i64]) -> R<Vec<MsgHeader>> {
 
 /// Opens a message. If only its headers are stored so far, the full message
 /// is downloaded first (the background download had not reached it yet).
+fn told(id: i64, done: i64, all: i64) {
+    if let Some(app) = crate::app_handle() {
+        use tauri::Emitter;
+        let _ = app.emit("mail-download", serde_json::json!({ "id": id, "done": done, "all": all }));
+    }
+}
+
+/// What Tamurt has of an email right now: at least who, when and about what, while its text
+/// and files are still being downloaded.
+#[tauri::command(async)]
+pub fn peek_message(state: State<AppState>, id: i64) -> R<FullMessage> {
+    db::full_message(&db::open(&state.db_path)?, id)
+}
+
+/// Emails with files that haven't been downloaded yet, newest first: their files can't be listed.
+#[tauri::command(async)]
+pub fn files_not_here(state: State<AppState>) -> R<Vec<(i64, i64, i64)>> {
+    let c = db::open(&state.db_path)?;
+    let mut st = c
+        .prepare("SELECT m.id, m.account_id, m.size FROM messages m JOIN folders f ON f.id=m.folder_id JOIN accounts a ON a.id=m.account_id
+             WHERE m.body_state=0 AND m.has_attachments<>0 AND m.remote_uid>0 AND a.kind='imap' AND f.role NOT IN ('trash','junk','outbox') ORDER BY m.date DESC")
+        .map_err(err)?;
+    let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.flatten().collect();
+    Ok(v)
+}
+
+/// Downloads a few emails (the Files page asks for the rest a few at a time).
+#[tauri::command]
+pub async fn download_emails(state: State<'_, AppState>, ids: Vec<i64>) -> R<()> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || net::download_bodies(&db::open(&path)?, &ids)).await
+}
+
 #[tauri::command]
 pub async fn get_message(state: State<'_, AppState>, id: i64) -> R<FullMessage> {
     let path = state.db_path.clone();
@@ -151,7 +184,7 @@ pub async fn get_message(state: State<'_, AppState>, id: i64) -> R<FullMessage> 
         if body_state == 0 {
             if let Ok(acc) = db::account(&c, acc_id) {
                 if acc.kind == "imap" {
-                    if let Err(e) = net::fetch_body_now(&c, &acc, id) {
+                    if let Err(e) = net::fetch_body_now(&c, &acc, id, &|done, all| told(id, done, all)) {
                         let mut m = db::full_message(&c, id)?;
                         if m.body_html.is_empty() && m.body_text.is_empty() {
                             m.body_text = format!("This message hasn't been downloaded yet, and Tamurt couldn't reach the mail server just now.\n\n{e}");

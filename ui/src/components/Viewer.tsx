@@ -52,6 +52,13 @@ export function ViewerHost() {
 const code = new Map<string, Promise<string>>();
 const load = (n: string) => { if (!code.has(n)) code.set(n, fetch(`viewer/${n}`).then((r) => { if (!r.ok) throw new Error("The viewer is missing from this copy of Tamurt. Install Tamurt again."); return r.text(); }).catch((e) => { code.delete(n); throw e; })); return code.get(n)!; };
 
+/** A decoder, character table or font of the PDF reader, by its plain file name. */
+const part = async (name: unknown) => {
+  if (typeof name !== "string" || !/^[\w-]+\.(wasm|bcmap|pfb|ttf)$/.test(name)) return null;
+  const r = await fetch(`viewer/pdf/${name}`).catch(() => null);
+  return r?.ok ? r.arrayBuffer() : null;
+};
+
 function toBuffer(b64: string) {
   const s = atob(b64), out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
@@ -76,12 +83,14 @@ const Frame = React.forwardRef<HTMLIFrameElement, { file: ViewFile; dark: boolea
         how.native || how.show === "email" ? null : api.attachment(file.id),
       ]);
       if (how.native) extra.rows = await api.readSheet(file.id);
+      // an old workbook with a new name (.xlsx): read like the old ones
+      else if (how.frame === "sheet" && !how.show && bytes?.dataB64.startsWith("0M8R4KGxGuE")) { try { extra.rows = await api.readSheet(file.id); } catch { /* the sheet reader says what is wrong with it */ } }
       if (how.show === "email") { const m = await api.readEmailFile(file.id); extra.email = { ...m, date: m.date ? new Date(m.date).toLocaleString() : "" }; }
       if (worker) extra.worker = worker;
       if (!alive) return;
       pack.current = { data: bytes ? toBuffer(bytes.dataB64) : new ArrayBuffer(0), extra };
       const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-      const csp = `default-src 'none'; script-src 'nonce-${nonce}'; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; media-src blob: data:; form-action 'none'; base-uri 'none'`;
+      const csp = `default-src 'none'; script-src 'nonce-${nonce}'${how.frame === "pdf" ? " 'wasm-unsafe-eval'" : ""}; worker-src blob:; style-src 'unsafe-inline'; img-src blob: data:; font-src blob: data:; media-src blob: data:; form-action 'none'; base-uri 'none'`;
       setHtml(`<!doctype html><html class="${dark ? "dark" : ""}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script nonce="${nonce}">${js}</script></body></html>`);
     })().catch((e) => alive && say.current({ type: "error", message: errText(e) }));
     return () => { alive = false; };
@@ -91,6 +100,7 @@ const Frame = React.forwardRef<HTMLIFrameElement, { file: ViewFile; dark: boolea
       const w = own.current?.contentWindow;
       if (!w || e.source !== w || !e.data?.viewer) return;
       if (e.data.type === "ready" && pack.current) { const p = pack.current; pack.current = null; w.postMessage({ type: "open", dark, ...p }, "*", [p.data]); return; }
+      if (e.data.type === "part") { const name = e.data.name; part(name).then((data) => own.current?.contentWindow?.postMessage({ type: "part", name, data }, "*", data ? [data] : [])); return; }
       say.current(e.data);
     };
     window.addEventListener("message", on);
