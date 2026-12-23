@@ -31,6 +31,7 @@ mod mailto;
 mod providers;
 mod invite;
 mod search;
+mod everyday;
 mod zones;
 mod secrets;
 mod openpgp;
@@ -322,6 +323,14 @@ pub fn run() {
             commands::run_filters,
             commands::search_messages,
             commands::search_waiting,
+            everyday::set_pinned,
+            everyday::set_muted,
+            everyday::block_sender,
+            everyday::unblock_sender,
+            everyday::person_card,
+            everyday::space_report,
+            everyday::sender_emails,
+            everyday::free_space,
             commands::search_server,
             commands::list_records,
             commands::save_record,

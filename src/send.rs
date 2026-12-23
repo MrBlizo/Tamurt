@@ -761,6 +761,8 @@ pub struct NewMailItem {
     pub subject: String,
     pub snippet: String,
     pub junk: bool,
+    /// in a muted conversation: no notification
+    pub muted: bool,
     /// primary, promotions, social, updates, forums ("" = not sorted)
     pub category: String,
 }
@@ -778,10 +780,16 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         .query_row("SELECT subject, from_addr, from_name, body_text FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?;
     let from = format!("{from_name} {from_addr}");
-    let mut is_junk = false;
+    let muted = crate::everyday::inherit_mute(c, id)?;
+    let mut is_junk = crate::everyday::is_blocked(c, &from_addr);
+    if is_junk {
+        c.execute("UPDATE messages SET junk=1 WHERE id=?1", [id]).map_err(err)?;
+        let j = db::ensure_role_folder(c, acc.id, "junk")?;
+        crate::commands::move_everywhere(c, &[id], j)?;
+    }
     let trusted = db::setting_bool(c, "junk.trustContacts", true)
         && db::records(c, "contact")?.iter().any(|r| r.data["email"].as_str().map(|e| e.eq_ignore_ascii_case(&from_addr)).unwrap_or(false));
-    if acc.junk_enabled && !trusted {
+    if !is_junk && acc.junk_enabled && !trusted {
         let score = junk::score(c, &subject, &from, &body);
         is_junk = score >= junk::JUNK_THRESHOLD;
         c.execute("UPDATE messages SET junk_score=?2, junk=?3 WHERE id=?1", params![id, score, is_junk as i64]).map_err(err)?;
@@ -811,6 +819,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         subject,
         snippet,
         junk: is_junk,
+        muted,
         category,
     })
 }

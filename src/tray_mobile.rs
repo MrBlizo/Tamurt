@@ -45,7 +45,7 @@ pub fn message(items: &[NewMailItem], (alert, primary_only): (bool, bool)) -> Op
     }
     let shown: Vec<&NewMailItem> = items
         .iter()
-        .filter(|m| !m.junk && (!primary_only || m.category.is_empty() || m.category == "primary" || m.category == "focused"))
+        .filter(|m| !m.junk && !m.muted && (!primary_only || m.category.is_empty() || m.category == "primary" || m.category == "focused"))
         .collect();
     Some(match shown.as_slice() {
         [] => return None,

@@ -1266,7 +1266,7 @@ pub fn list_attachments(state: State<AppState>, text: String, limit: i64) -> R<V
 }
 
 /// Logos in email signatures: small pictures with names mail programs make up (image001.png, Outlook-abc.jpg).
-fn is_signature_picture(name: &str, mime: &str, size: i64) -> bool {
+pub(crate) fn is_signature_picture(name: &str, mime: &str, size: i64) -> bool {
     if !mime.starts_with("image/") || size > 30_000 {
         return false;
     }

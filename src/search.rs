@@ -425,7 +425,8 @@ fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
             let hit = format!("m.id IN (SELECT rowid FROM search WHERE search MATCH ?{n})");
             if col.is_empty() || col.contains("files") {
                 let f = arg(Value::Text(ph));
-                format!("({hit} OR m.id IN (SELECT message_id FROM attachments WHERE id IN (SELECT rowid FROM search_files WHERE search_files MATCH ?{f})))")
+                let note = if col.is_empty() { format!(" OR m.message_id IN (SELECT json_extract(data,'$.messageId') FROM records WHERE kind='note' AND json_extract(data,'$.text') LIKE ?{})", arg(like(v))) } else { String::new() };
+                format!("({hit}{note} OR m.id IN (SELECT message_id FROM attachments WHERE id IN (SELECT rowid FROM search_files WHERE search_files MATCH ?{f})))")
             } else {
                 hit
             }
