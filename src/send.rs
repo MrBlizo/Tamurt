@@ -246,6 +246,37 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
     // OpenPGP (PGP/MIME, RFC 3156) and Autocrypt
     let from_addr = from.email.to_string();
     let recipients: Vec<String> = o.to.iter().chain(&o.cc).chain(&o.bcc).filter_map(|a| mailbox(a).map(|m| m.email.to_string())).collect();
+    // with certificates instead (S/MIME), when the sender has one and it fits the recipients
+    if let Some(own) = (o.pgp_sign || o.pgp_encrypt).then(|| crate::smime::takes(&from_addr, &recipients, o.pgp_encrypt)).filter(|t| *t).and_then(|_| crate::smime::own_for(&from_addr)) {
+        let mut inner = match &body {
+            Body::Single(p) => p.formatted(),
+            Body::Multi(p) => p.formatted(),
+        };
+        let p7 = |kind: &str| header::ContentType::parse(kind).map_err(err);
+        let file = |name: &str, kind: &str, data: Vec<u8>| -> R<SinglePart> {
+            Ok(SinglePart::builder().header(p7(kind)?).header(header::ContentTransferEncoding::Base64).header(header::ContentDisposition::attachment(name)).body(data))
+        };
+        let mut outer = None;
+        if o.pgp_sign {
+            if inner.ends_with(b"\r\n") {
+                inner.truncate(inner.len() - 2);
+            }
+            let sig = crate::smime::sign(&inner, &own)?;
+            let m = MultiPart::signed("application/pkcs7-signature".into(), "sha-256".into());
+            let m = match body {
+                Body::Single(p) => m.singlepart(p),
+                Body::Multi(p) => m.multipart(p),
+            };
+            let m = m.singlepart(file("smime.p7s", "application/pkcs7-signature; name=\"smime.p7s\"", sig)?);
+            inner = m.formatted();
+            outer = Some(m);
+        }
+        if o.pgp_encrypt {
+            let sealed = crate::smime::encrypt(&inner, &own, &recipients)?;
+            return b.singlepart(file("smime.p7m", "application/pkcs7-mime; smime-type=enveloped-data; name=\"smime.p7m\"", sealed)?).map_err(err);
+        }
+        return b.multipart(outer.ok_or("Nothing to sign.")?).map_err(err);
+    }
     let plan = crate::openpgp::plan(&from_addr, &recipients, o.pgp_sign, o.pgp_encrypt)?;
     if let Some(ac) = &plan.autocrypt {
         // a long key: folded by hand so no line goes over the mail limit
@@ -592,7 +623,7 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
             encrypted: m.pgp_encrypt,
             signature: if m.pgp_sign { "good".into() } else { String::new() },
             signer: m.from_addr.clone(),
-            error: String::new(),
+            ..Default::default()
         }
         .to_json();
     }

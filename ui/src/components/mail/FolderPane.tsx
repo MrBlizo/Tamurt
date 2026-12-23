@@ -105,6 +105,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       { label: "Run Junk Mail Controls", onClick: async () => { const n = await api.runJunk(f.id); app.toast(`${n} message${n === 1 ? "" : "s"} detected as junk`); app.invalidate(); } },
       { separator: true },
       { label: f.favorite ? "Remove from Favorites" : "Add to Favorites", icon: <Star size={14} />, onClick: async () => { await api.favoriteFolder(f.id, !f.favorite); app.invalidate(); } },
+      { label: "Save as a file...", onClick: () => app.openDialog("exportFolders", { folderIds: [f.id] }) },
       { label: "Properties...", onClick: () => app.openDialog("folderProps", { folder: f }) },
     ];
   };

@@ -82,6 +82,30 @@ pub fn save(name: &str, mime: &str, data: &[u8], _from_mail: bool, open: bool) -
     r
 }
 
+/// The same for something large: it is written straight into the file, not kept in memory first.
+/// Nothing stays behind when it could not be finished.
+#[cfg(not(target_os = "android"))]
+pub fn save_written<T>(name: &str, _mime: &str, write: &mut dyn FnMut(&Path) -> R<T>) -> R<(String, T)> {
+    let path = new_download(name)?;
+    match write(&path) {
+        Ok(t) => Ok((path.display().to_string(), t)),
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            Err(e)
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn save_written<T>(name: &str, mime: &str, write: &mut dyn FnMut(&Path) -> R<T>) -> R<(String, T)> {
+    let dir = std::env::temp_dir().join("out");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let tmp = free_path(&dir, name);
+    let r = write(&tmp).and_then(|t| crate::android::save_to_downloads(&tmp, &safe_name(name), mime, false).map(|p| (p, t)));
+    let _ = std::fs::remove_file(&tmp);
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

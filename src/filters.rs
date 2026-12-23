@@ -154,12 +154,24 @@ pub fn matches(conn: &Connection, filter: &Value, msg_id: i64) -> R<bool> {
     if conds.is_empty() {
         return Ok(false);
     }
-    let all = filter["matchAll"].as_bool().unwrap_or(true);
-    Ok(if all {
-        conds.iter().all(|c| cond_matches(&f, c))
+    Ok(group_matches(&f, filter, 0))
+}
+
+/// Conditions joined by AND or OR; one of them can be a group of its own with the other word.
+fn group_matches(f: &MsgFacts, g: &Value, depth: u8) -> bool {
+    let conds = g["conditions"].as_array().map(|v| v.as_slice()).unwrap_or(&[]);
+    // an empty group asks for nothing: it neither lets an email through nor holds it back
+    let mut results = conds.iter().filter_map(|c| match c["conditions"].as_array() {
+        Some(inner) if inner.is_empty() || depth > 6 => None,
+        Some(_) => Some(group_matches(f, c, depth + 1) != c["not"].as_bool().unwrap_or(false)),
+        None => Some(cond_matches(f, c)),
+    });
+    if g["matchAll"].as_bool().unwrap_or(true) {
+        let mut any = false;
+        results.all(|r| { any = true; r }) && any
     } else {
-        conds.iter().any(|c| cond_matches(&f, c))
-    })
+        results.any(|r| r)
+    }
 }
 
 /// Applies a filter's actions. Returns false when the message was moved or
@@ -272,4 +284,39 @@ pub fn run_for_message(conn: &Connection, account_id: i64, msg_id: i64, trigger:
         }
     }
     Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn groups_of_and_and_or() {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        c.execute("INSERT INTO accounts(id,name,email,kind) VALUES (1,'A','a@x.org','imap')", []).unwrap();
+        c.execute("INSERT INTO folders(id,account_id,name,role,remote_path) VALUES (1,1,'Inbox','inbox','')", []).unwrap();
+        let put = |from: &str, subject: &str| db::insert_message(&c, &db::NewMessage { folder_id: 1, account_id: 1, from_addr: from.into(), subject: subject.into(), date: 1, ..Default::default() }).unwrap();
+        let (bill, news, other) = (put("shop@x.org", "Invoice 5"), put("shop@x.org", "Our news"), put("friend@y.org", "Invoice for you"));
+        let has = |f: &str, v: &str| json!({"field": f, "op": "contains", "value": v});
+        let hits = |f: Value| [bill, news, other].map(|id| matches(&c, &f, id).unwrap());
+        // from the shop AND (invoice OR receipt)
+        let either = json!({"matchAll": false, "conditions": [has("subject", "invoice"), has("subject", "receipt")]});
+        assert_eq!(hits(json!({"matchAll": true, "conditions": [has("from", "shop@"), either]})), [true, false, false]);
+        // a friend OR (shop AND news)
+        let both = json!({"matchAll": true, "conditions": [has("from", "shop"), has("subject", "news")]});
+        assert_eq!(hits(json!({"matchAll": false, "conditions": [has("from", "friend"), both.clone()]})), [false, true, true]);
+        let mut not = both;
+        not["not"] = json!(true);
+        assert_eq!(hits(json!({"matchAll": true, "conditions": [has("from", "shop"), not]})), [true, false, false]);
+        // an empty group changes nothing, and alone it matches nothing
+        let empty = json!({"matchAll": true, "conditions": []});
+        assert_eq!(hits(json!({"matchAll": true, "conditions": [has("from", "shop"), empty]})), [true, true, false]);
+        assert_eq!(hits(json!({"matchAll": true, "conditions": [empty]})), [false; 3]);
+        assert_eq!(hits(json!({"matchAll": false, "conditions": [empty, has("from", "friend")]})), [false, false, true]);
+        // plain lists as before
+        assert_eq!(hits(json!({"conditions": [has("from", "shop"), has("subject", "invoice")]})), [true, false, false]);
+        assert_eq!(hits(json!({"conditions": []})), [false; 3]);
+    }
 }

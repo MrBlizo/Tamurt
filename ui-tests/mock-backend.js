@@ -99,6 +99,7 @@
       // window.__slow = { id, ms }: an email that takes a while to come from the server
 if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() + w.ms; if (Date.now() < w.until) return new Promise((r) => setTimeout(() => r(window.__TAURI_INTERNALS__.invoke("get_message", { id })), w.until - Date.now() + 5)); }
       const m = msgs.find((x) => x.id === id); m.downloaded = true;
+      if (window.__sender) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "x", bodyHtml: window.__html || "<p>Hello</p>", attachments: [], sender: window.__sender, security: window.__security ? JSON.stringify(window.__security) : "" };
       if (window.__html) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "x", bodyHtml: window.__html, attachments: [] };
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
         bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
@@ -172,6 +173,12 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     find_message: ({ messageId }) => { const m = msgs.find((x) => x.messageId === messageId); return m ? [m.folderId, m.id] : null; },
     send_personal: ({ m, people, gap, start }) => { window.__personal = { m, people, gap, start }; return ["g1", start || now + 10000]; },
     cancel_personal: () => (window.__cancelled = window.__personal?.people.length || 0),
+    smime_list: () => window.__certs || [],
+    smime_import: ({ password }) => { if (password !== "pass") throw "The password doesn't open this certificate file."; const c = { id: 71, own: true, email: "test@gmail.com", name: "Test Person", issuer: "SwissSign AG", until: Date.now() + 300 * 86400000, fingerprint: "AB" }; window.__certs = [c, ...(window.__certs || [])]; return c; },
+    smime_delete: ({ id }) => { window.__certs = (window.__certs || []).filter((c) => c.id !== id); },
+    find_duplicates: () => window.__copies || [],
+    export_folders: (a) => { window.__export = a; return new Promise((r) => setTimeout(() => r(["C:\\Users\\me\\Downloads\\Inbox.mbox", 300]), 120)); },
+    export_stop: () => null,
     sync_state: () => ({ on: false, joining: false, accountId: 0, last: 0, ...(window.__sync || {}) }),
     sync_code: () => "7KQ2-M9XT-4HBD-0W3E-RZ6N-VC5J-8GAY",
     sync_begin: ({ accountId, code, fresh }) => {

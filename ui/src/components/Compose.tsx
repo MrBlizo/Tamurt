@@ -210,7 +210,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   };
 
   // OpenPGP: is there a key for the sender, and for each recipient?
-  const [pgp, setPgp] = useState<{ ownKey: boolean; haveKeys: boolean[] }>({ ownKey: false, haveKeys: [] });
+  const [pgp, setPgp] = useState<{ ownKey: boolean; haveKeys: boolean[]; smime?: boolean }>({ ownKey: false, haveKeys: [] });
   const pgpRecipients = [...data.to, ...data.cc, ...data.bcc];
   useEffect(() => {
     let alive = true;

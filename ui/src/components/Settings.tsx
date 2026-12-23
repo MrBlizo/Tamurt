@@ -1,12 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Palette, PenLine, Lock, CalendarDays, Search, Play, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Check, Palette, PenLine, Lock, CalendarDays, Search, Play, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
 import { invoke } from "@tauri-apps/api/core";
-import { api, errText, PgpKey, Tag } from "../api";
+import { api, Cert, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
-import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, isAndroid, pickColour, usePhone } from "../util";
+import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, fileToB64, isAndroid, pickColour, usePhone } from "../util";
 import { ACCENTS } from "../theme";
 import { AccountPref, playSound, Quiet, QUIET, SOUNDS } from "../sounds";
 import { comboOf, FIXED, isChanged, KEYS, keysOf, KeyGroup, reserved, usedBy } from "../shortcuts";
@@ -342,12 +342,14 @@ export function SettingsTab({ params }: { params?: any }) {
                 <div key={a} className="chip-row">{a} <button className="icon-btn tiny" onClick={() => set("privacy.remoteAllowed", (s("privacy.remoteAllowed") as string[]).filter((x) => x !== a))}><Trash2 size={12} /></button></div>
               ))}
             </div>
+            <Toggle checked={s("privacy.trackers")} onChange={(v) => set("privacy.trackers", v)} label="Remove trackers: hidden pictures that report when you read, and words in links that say who you are" />
             <Toggle checked={s("privacy.scamDetect")} onChange={(v) => set("privacy.scamDetect", v)} label="Tell me if a message looks like a scam" />
             <h3>Junk</h3>
             <Toggle checked={s("junk.trustContacts")} onChange={(v) => set("junk.trustContacts", v)} label="Never mark mail from people in my address books as junk" />
             <p className="muted small">Each account has its own junk settings under Accounts &gt; Junk mail.</p>
             <button className="btn" onClick={() => app.openDialog("confirm", { title: "Reset Training Data", text: "Forget everything the junk filter has learned?", okLabel: "Reset", danger: true, onOk: async () => { await api.resetJunk(); app.toast("Junk training data was reset", "ok"); } })}>Reset Training Data</button>
             <BlockedSettings />
+            <SmimeSettings />
             <PgpSettings />
             <LockSettings />
             <h3>Saved passwords</h3>
@@ -494,6 +496,50 @@ export function About() {
 }
 
 /** OpenPGP: your keys and the keys of people you write to. */
+/** Certificates for S/MIME: your own from a file, other people's from their signed emails. */
+function SmimeSettings() {
+  const app = useApp();
+  const [list, setList] = useState<Cert[]>([]);
+  const [file, setFile] = useState<File | null>(null);
+  const [pass, setPass] = useState("");
+  const [why, setWhy] = useState("");
+  const load = () => { api.smimeList().then((l) => setList(l || [])).catch(() => {}); };
+  useEffect(load, []);
+  const own = list.filter((c) => c.own), others = list.filter((c) => !c.own);
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const add = async () => {
+    if (!file) return;
+    try { const c = await api.smimeImport(await fileToB64(file), pass); setFile(null); setPass(""); setWhy(""); load(); app.toast(`You can now sign and encrypt as ${c.email}`, "ok"); } catch (e) { setWhy(errText(e)); }
+  };
+  const remove = (c: Cert) => app.openDialog("confirm", {
+    title: c.own ? "Delete your certificate?" : "Remove this certificate?", okLabel: c.own ? "Delete" : "Remove", danger: true,
+    text: c.own ? `Without it you can no longer read emails that were encrypted to ${c.email}. Delete it only if you still have the file.` : `You can't send encrypted emails to ${c.email} until they send you a signed one again.`,
+    onOk: async () => { await api.smimeDelete(c.id); load(); },
+  });
+  const row = (c: Cert) => (
+    <div key={c.id} className="pgp-key">
+      {c.own && <BadgeCheck size={16} />}
+      <div className="grow"><div><b>{c.email}</b> {c.name && c.name !== c.email && <span className="muted small">{c.name}</span>}</div>
+        <div className={"small " + (c.until < Date.now() ? "danger-text" : "muted")}>Issued by {c.issuer || "unknown"}, {c.until < Date.now() ? `ran out on ${day(c.until)}` : `valid until ${day(c.until)}`}</div></div>
+      <button className="icon-btn tiny" title={c.own ? "Delete" : "Remove"} onClick={() => remove(c)}><Trash2 size={13} /></button>
+    </div>
+  );
+  return <>
+    <h3>Certificates (S/MIME)</h3>
+    <p className="muted small">Many companies and universities sign and encrypt email with certificates. It works with Outlook, Apple Mail and Thunderbird. Your certificate is a .p12 or .pfx file from your employer or a certificate authority.</p>
+    <div className="pgp-keys">{own.map(row)}{!own.length && <div className="muted small">You have no certificate in Tamurt.</div>}</div>
+    {file ? (
+      <form className="pgp-import" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <Field label={`Password of ${file.name}`}><input type="password" autoFocus value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
+        {why && <div className="error-text" role="alert">{why}</div>}
+        <div className="row-btns"><button type="submit" className="btn primary">Add certificate</button><button type="button" className="btn" onClick={() => { setFile(null); setPass(""); setWhy(""); }}>Cancel</button></div>
+      </form>
+    ) : <div className="row-btns"><button className="btn" onClick={() => { const i = document.createElement("input"); i.type = "file"; i.accept = isAndroid ? "" : ".p12,.pfx"; i.onchange = () => setFile(i.files?.[0] || null); i.click(); }}>Add my certificate...</button></div>}
+    <h4 className="small">Other people's certificates ({others.length})</h4>
+    <div className="pgp-keys">{others.map(row)}{!others.length && <div className="muted small">None yet. They come with signed emails.</div>}</div>
+  </>;
+}
+
 function PgpSettings() {
   const app = useApp();
   const [keys, setKeys] = useState<PgpKey[]>([]);

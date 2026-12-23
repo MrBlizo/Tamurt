@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff } from "lucide-react";
+
+  BadgeCheck, ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { listen } from "@tauri-apps/api/event";
 import { api, errText, FullMessage, MsgHeader, Security } from "../../api";
@@ -12,6 +14,7 @@ import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
 import { NoteCard, useBlock } from "../Everyday";
 import { buildDoc, isDesigned } from "../../mailDoc";
+import { withoutTrackers } from "../../trackers";
 import { accentVars } from "../../theme";
 import { hit } from "../../shortcuts";
 import { ActionBar } from "./ActionBar";
@@ -113,7 +116,7 @@ function OtherMail({ h, onOpen }: { h: MsgHeader; onOpen?: (id: number) => void 
       </button>
       {open && !m && <Arriving id={h.id} size={h.size} small />}
       {open && m && <>
-        <MailFrame doc={buildDoc(m, { remote: false, ...look })} zoom={look.zoom} />
+        <MailFrame doc={buildDoc(app.setting<boolean>("privacy.trackers") ? { ...m, bodyHtml: withoutTrackers(m.bodyHtml).html } : m, { remote: false, ...look })} zoom={look.zoom} />
         {onOpen && <button className="link-btn" onClick={() => onOpen(h.id)}>Open this email{m.attachments.length ? ` and its ${m.attachments.length === 1 ? "attachment" : `${m.attachments.length} attachments`}` : ""}</button>}
       </>}
     </div>
@@ -194,7 +197,11 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     return () => { window.removeEventListener("keydown", k); window.removeEventListener("tamurt-find", open); };
   }, []);
 
-  const hasRemote = !!m?.bodyHtml && REMOTE_RE.test(m.bodyHtml) && bodyAs !== "plain";
+  const cleaning = app.setting<boolean>("privacy.trackers");
+  const cleaned = useMemo(() => (m?.bodyHtml && cleaning ? withoutTrackers(m.bodyHtml) : null), [m, cleaning]);
+  const shown = useMemo(() => (m && cleaned ? { ...m, bodyHtml: cleaned.html } : m), [m, cleaned]);
+  // only trackers and no real pictures: nothing to ask about
+  const hasRemote = !!shown?.bodyHtml && REMOTE_RE.test(shown.bodyHtml) && bodyAs !== "plain";
   const remoteOk = app.setting<boolean>("privacy.remoteContent") || allowOnce ||
     (m ? allowedSenders.includes(m.fromAddr.toLowerCase()) || allowedSenders.includes("@" + domainOf(m.fromAddr)) : false);
   const cids = useMemo(() => {
@@ -207,7 +214,7 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     const html = (m?.bodyHtml || "").toLowerCase();
     return new Set((m?.attachments || []).filter((a) => a.contentId && html.includes(`cid:${a.contentId.toLowerCase()}`)).map((a) => a.id));
   }, [m]);
-  const doc = useMemo(() => (m ? buildDoc(m, { remote: remoteOk, cids, ...look }) : ""), [m, remoteOk, cids, look.bodyAs, look.dark, look.zoom, look.mono, look.page, look.accent]);
+  const doc = useMemo(() => (shown ? buildDoc(shown, { remote: remoteOk, cids, ...look }) : ""), [shown, remoteOk, cids, look.bodyAs, look.dark, look.zoom, look.mono, look.page, look.accent]);
   const wide = !!m && isDesigned(m, bodyAs);
   const own = useMemo(() => new Set([...app.accounts.map((a) => a.email.toLowerCase()), ...app.identities.map((i) => i.data.email.toLowerCase())]), [app.accounts, app.identities]);
 
@@ -286,6 +293,8 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     { label: "Print...", onClick: () => actions.print(m), shortcut: "Ctrl+P" },
   ];
 
+  // your own emails need no check
+  const check = m.sender && !own.has(m.fromAddr.toLowerCase()) && !["sent", "drafts", "outbox", "templates"].includes(role) ? m.sender : null;
   const FEW = phone ? 4 : 6;
   const when = sameDay(m.date, Date.now()) ? fmtTime(m.date) : fmtDate(m.date, "full");
   const others = thread?.length ? <OtherMails key={m.id} list={thread} at={m.date} onOpen={onOpen} /> : null;
@@ -332,7 +341,7 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
               { label: "Copy Email Address", onClick: () => navigator.clipboard.writeText(m.fromAddr) },
               { label: "Create Filter From...", onClick: () => actions.createFilterFrom(m) },
             ])}>
-              {m.fromName || m.fromAddr} <span className="hdr-addr">{m.fromAddr}</span>
+              {m.fromName || m.fromAddr} <span className="hdr-addr">{m.fromAddr}</span>{check?.verdict === "good" && !check.nameSays && <span className="sender-ok" title={`${check.by} checked it: this email really comes from ${check.domain}.`}><BadgeCheck size={14} aria-label={`Really from ${check.domain}`} /></span>}
             </div>
               <button className="hdr-to" aria-expanded={details} title={details ? "Hide the details" : "Show all recipients and the full date"} onClick={() => setDetails(!details)}><span className="ellipsis">{toLine(m, own)}, {when}</span> <ChevronDown size={13} className={details ? "up" : ""} /></button>
             </div>
@@ -345,6 +354,8 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
               <AddressList label="Cc" value={m.cc} />
               {m.bcc && <AddressList label="Bcc" value={m.bcc} />}
               {m.replyTo && <AddressList label="Reply-To" value={m.replyTo} />}
+              {check?.verdict && <div className="hdr-row"><span className="hdr-label">Sender</span><span className="hdr-value">{check.verdict === "good" ? `Really from ${check.domain} (checked by ${check.by})` : check.verdict === "bad" ? `Failed the check of ${check.domain} (checked by ${check.by})` : `Not confirmed: ${check.domain} gives mail providers no way to check it`}</span></div>}
+              {cleaned && cleaned.pictures + cleaned.links > 0 && <div className="hdr-row"><span className="hdr-label">Trackers</span><span className="hdr-value">Removed: {[cleaned.pictures && `${cleaned.pictures} hidden picture${cleaned.pictures > 1 ? "s" : ""}`, cleaned.links && `tracking words in ${cleaned.links} link${cleaned.links > 1 ? "s" : ""}`].filter(Boolean).join(", ")}</span></div>}
               <div className="hdr-row"><span className="hdr-label">Date</span><span className="hdr-value">{fmtDate(m.date, "full")}</span></div>
               {app.setting("view.headers") === "all" && <>
                 <div className="hdr-row"><span className="hdr-label">Message-ID</span><span className="hdr-value">{m.messageId}</span></div>
@@ -386,13 +397,20 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
         try { sec = m.security ? JSON.parse(m.security) : null; } catch { sec = null; }
         if (!sec) return null;
         const sig = sec.signature;
-        const cls = sec.error || sig === "bad" ? "bad" : sig === "good" ? "good" : "info";
+        const cls = sec.error || sig === "bad" || sig === "other" ? "bad" : sig === "good" ? "good" : "info";
         const parts: React.ReactNode[] = [];
         if (sec.error) parts.push(<span key="e">{sec.error}</span>);
         else if (sec.encrypted) parts.push(<span key="enc"><b>Encrypted.</b> Only you and the other people on this email can read it.</span>);
         if (sig === "good") parts.push(<span key="g"> Signed by <b>{sec.signer}</b>: the signature checks out.</span>);
         if (sig === "bad") parts.push(<span key="b"> <b>The signature does not match.</b> This email was changed after it was signed, or it did not come from {sec.signer}.</span>);
-        if (sig === "unknown") parts.push(<span key="u"> Signed, but Tamurt doesn't have {sec.signer}'s key to check it. Import their public key in Settings &gt; Privacy and security.</span>);
+        const by = sec.issuer ? ` ${sec.issuer} vouches for the address.` : "";
+        if (sec.kind === "smime") {
+          if (sig === "good" && by) parts.push(<span key="i">{by}</span>);
+          if (sig === "untrusted") parts.push(<span key="t"> Signed by <b>{sec.signer}</b> and unchanged, but this device doesn't know who issued the certificate{sec.issuer ? ` (${sec.issuer})` : ""}. Check with them that it is theirs.</span>);
+          if (sig === "expired") parts.push(<span key="x"> Signed by <b>{sec.signer}</b> and unchanged. The certificate has run out since then.</span>);
+          if (sig === "other") parts.push(<span key="o"> <b>Signed by somebody else.</b> The email shows {m.fromAddr}, but the signature belongs to {sec.signer}.</span>);
+        }
+        if (sig === "unknown" && sec.kind !== "smime") parts.push(<span key="u"> Signed, but Tamurt doesn't have {sec.signer}'s key to check it. Import their public key in Settings &gt; Privacy and security.</span>);
         const Icon = cls === "bad" ? ShieldX : sig === "good" ? ShieldCheck : sec.encrypted ? Lock : ShieldQuestion;
         return <div className={"sec-banner " + cls} role="status"><Icon size={15} /><span>{parts}</span></div>;
       })()}
@@ -410,6 +428,8 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
             : <button className="btn small" onClick={() => actions.junk([m], false)}>Not Junk</button>}
         </div>
       )}
+      {check?.verdict === "bad" && <div className="notice warn sender-bad"><ShieldAlert size={16} /> <span><b>This may not be from {check.domain}.</b> {check.domain} lets mail providers check its emails, and this one failed. Don't open its files or links, and don't answer with passwords or money.</span></div>}
+      {check?.nameSays && <div className="notice warn sender-bad"><ShieldAlert size={16} /> <span>The name says <b>{check.nameSays}</b>, but the email comes from <b>{m.fromAddr}</b>.</span></div>}
       {scam && <div className="notice warn"><AlertTriangle size={16} /> This message may be a scam: a link's text doesn't match where it goes.</div>}
       {hasRemote && !remoteOk && (
         <div className="notice remote-bar"><ShieldAlert size={16} /> <span>Pictures from the internet are hidden, so the sender can't see when you open this email.</span>

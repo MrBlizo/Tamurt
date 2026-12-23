@@ -230,14 +230,29 @@ pub async fn save_attachment(state: State<'_, AppState>, id: i64, open: bool) ->
 
 #[tauri::command]
 pub fn get_raw(state: State<AppState>, id: i64) -> R<String> {
-    let c = conn!(state);
+    Ok(String::from_utf8_lossy(&raw_of(&*conn!(state), id)?).to_string())
+}
+
+/// An email as it came, or, when only its parts are kept (a draft, an old import), put together again.
+pub(crate) fn raw_of(c: &Connection, id: i64) -> R<Vec<u8>> {
     let raw: Option<Vec<u8>> = c.query_row("SELECT raw FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     if let Some(r) = raw {
-        return Ok(String::from_utf8_lossy(&r).to_string());
+        return Ok(r);
     }
-    let o = crate::send::outgoing_from_db(&c, id)?;
-    let m = crate::send::build_lettre(&o)?;
-    Ok(String::from_utf8_lossy(&m.formatted()).to_string())
+    if let Ok(m) = crate::send::outgoing_from_db(c, id).and_then(|o| crate::send::build_lettre(&o)) {
+        return Ok(m.formatted());
+    }
+    // without a usable address no mail program would build it: the words still count
+    let line = |s: String| s.replace(['\r', '\n'], " ");
+    c.query_row("SELECT from_addr, to_addrs, subject, date, message_id, body_text FROM messages WHERE id=?1", [id], |r| {
+        let date = chrono::DateTime::from_timestamp_millis(r.get(3)?).unwrap_or_default().to_rfc2822();
+        Ok(format!(
+            "From: {}\r\nTo: {}\r\nSubject: {}\r\nDate: {date}\r\nMessage-ID: {}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{}",
+            line(r.get(0)?), line(r.get(1)?), line(r.get(2)?), line(r.get(4)?), r.get::<_, String>(5)?
+        )
+        .into_bytes())
+    })
+    .map_err(err)
 }
 
 // ---------------------------------------------------------------- flags, tags, moves
@@ -1299,7 +1314,23 @@ pub async fn thunderbird_import(
     .await
 }
 
-// ---------------------------------------------------------------- OpenPGP
+// ---------------------------------------------------------------- S/MIME and OpenPGP
+
+#[tauri::command]
+pub fn smime_list(state: State<AppState>) -> R<Vec<crate::smime::CertInfo>> {
+    crate::smime::list(&*conn!(state))
+}
+
+/// The person's own certificate file (.p12, .pfx) and the password it was saved with.
+#[tauri::command]
+pub fn smime_import(state: State<AppState>, data_b64: String, password: String) -> R<crate::smime::CertInfo> {
+    crate::smime::import(&*conn!(state), &b64().decode(data_b64).map_err(err)?, &password)
+}
+
+#[tauri::command]
+pub fn smime_delete(state: State<AppState>, id: i64) -> R<()> {
+    crate::smime::delete(&*conn!(state), id)
+}
 
 #[tauri::command]
 pub fn pgp_list(state: State<AppState>) -> R<Vec<crate::openpgp::KeyInfo>> {
@@ -1336,7 +1367,11 @@ pub fn pgp_delete(state: State<AppState>, id: i64) -> R<()> {
 #[tauri::command]
 pub fn pgp_status(from: String, recipients: Vec<String>) -> serde_json::Value {
     let addrs: Vec<String> = recipients.iter().map(|a| crate::util_addr(a)).collect();
-    serde_json::json!({ "ownKey": crate::openpgp::own_key_for(&crate::util_addr(&from)), "haveKeys": crate::openpgp::has_keys(&addrs) })
+    let me = crate::util_addr(&from);
+    // the way it would go if it were encrypted now
+    let smime = crate::smime::takes(&me, &addrs, true);
+    let have = if smime { crate::smime::has_certs(&addrs) } else { crate::openpgp::has_keys(&addrs) };
+    serde_json::json!({ "ownKey": smime || crate::openpgp::own_key_for(&me), "haveKeys": have, "smime": smime })
 }
 
 // ---------------------------------------------------------------- 0.6: snooze, unsubscribe, files, app lock

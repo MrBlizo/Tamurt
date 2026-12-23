@@ -29,15 +29,42 @@ const ACTIONS: [string, string][] = [
   ["star", "Add Star"], ["setPriority", "Set Priority to"], ["markJunk", "Set Junk Status to Junk"], ["markNotJunk", "Set Junk Status to Not Junk"], ["delete", "Delete Message"], ["stop", "Stop Filter Execution"],
 ];
 
+interface Cond { field: string; op: string; value: string }
+/** conditions of their own, joined with the other word; `not`: none of them */
+interface Group { matchAll: boolean; not?: boolean; conditions: Cond[] }
+const isGroup = (c: Cond | Group): c is Group => Array.isArray((c as Group).conditions);
 export interface FilterData {
   name: string; enabled: boolean; matchAll: boolean; onNewMail: boolean; manual: boolean; afterSend: boolean;
-  conditions: { field: string; op: string; value: string }[]; actions: { kind: string; value: any }[]; order?: number;
+  conditions: (Cond | Group)[]; actions: { kind: string; value: any }[]; order?: number;
 }
+const freshCond = (): Cond => ({ field: "subject", op: "contains", value: "" });
+
+/** One condition: where, how, what. */
+function CondRow({ c, change, add, remove }: { c: Cond; change: (c: Cond) => void; add: () => void; remove?: () => void }) {
+  const app = useApp();
+  const set = (value: string) => change({ ...c, value });
+  const pick = (list: [string, string][], now: string) => <select aria-label="Value" value={now} onChange={(e) => set(e.target.value)}>{list.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
+  return (
+    <div className="rule-row">
+      <select aria-label="Field" value={c.field} onChange={(e) => change({ field: e.target.value, op: (OPS[e.target.value] || TEXT_OPS)[0][0], value: "" })}>{FIELDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      <select aria-label="Comparison" value={c.op} onChange={(e) => change({ ...c, op: e.target.value })}>{(OPS[c.field] || TEXT_OPS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      {c.field === "tag" ? pick([["", "Choose..."], ...app.tags.map((t) => [t.key, t.name] as [string, string])], c.value)
+        : c.field === "priority" ? pick(PRIORITIES, c.value)
+        : c.field === "hasAttachment" ? pick([["yes", "has attachments"], ["no", "has no attachments"]], c.value || "yes")
+        : c.field === "status" ? pick([["read", "Read"], ["unread", "Unread"], ["starred", "Starred"], ["junk", "Junk"]], c.value || "read")
+        : <input aria-label="Value" value={c.value} type={c.field === "date" ? "date" : c.field === "size" || c.field === "ageDays" ? "number" : "text"} onChange={(e) => set(e.target.value)} />}
+      <button className="icon-btn" title="Add a condition" onClick={add}><Plus size={14} /></button>
+      <button className="icon-btn" title="Remove this condition" disabled={!remove} onClick={remove}><Minus size={14} /></button>
+    </div>
+  );
+}
+const PRIORITIES: [string, string][] = [["1", "Highest"], ["2", "High"], ["3", "Normal"], ["4", "Low"], ["5", "Lowest"]];
 
 export function FilterEditor({ accountId, filter, recId, onClose, onSaved }: { accountId: number; filter: FilterData; recId?: number; onClose: () => void; onSaved?: () => void }) {
   const app = useApp();
   const [f, setF] = useState<FilterData>(filter);
-  const setCond = (i: number, patch: any) => setF({ ...f, conditions: f.conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const put = (list: FilterData["conditions"]) => setF({ ...f, conditions: list });
+  const swap = <T,>(l: T[], i: number, ...now: T[]) => [...l.slice(0, i), ...now, ...l.slice(i + 1)];
   const setAct = (i: number, patch: any) => setF({ ...f, actions: f.actions.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const save = async () => {
     if (!f.name.trim()) { app.toast("Please name the filter", "error"); return; }
@@ -45,14 +72,6 @@ export function FilterEditor({ accountId, filter, recId, onClose, onSaved }: { a
     onSaved?.();
     onClose();
     app.toast("Filter saved", "ok");
-  };
-  const valueInput = (c: FilterData["conditions"][number], i: number) => {
-    if (c.field === "tag") return <select value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}><option value="">Choose...</option>{app.tags.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}</select>;
-    if (c.field === "priority") return <select value={c.value} onChange={(e) => setCond(i, { value: e.target.value })}>{[["1", "Highest"], ["2", "High"], ["3", "Normal"], ["4", "Low"], ["5", "Lowest"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
-    if (c.field === "hasAttachment") return <select value={c.value || "yes"} onChange={(e) => setCond(i, { value: e.target.value })}><option value="yes">has attachments</option><option value="no">has no attachments</option></select>;
-    if (c.field === "status") return <select value={c.value || "read"} onChange={(e) => setCond(i, { value: e.target.value })}>{["read", "unread", "starred", "junk"].map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>;
-    if (c.field === "date") return <input type="date" value={c.value} onChange={(e) => setCond(i, { value: e.target.value })} />;
-    return <input value={c.value} onChange={(e) => setCond(i, { value: e.target.value })} type={c.field === "size" || c.field === "ageDays" ? "number" : "text"} />;
   };
   return (
     <Dialog title="Filter Rules" onClose={onClose} width={760}
@@ -68,21 +87,18 @@ export function FilterEditor({ accountId, filter, recId, onClose, onSaved }: { a
         <label><input type="radio" checked={f.matchAll} onChange={() => setF({ ...f, matchAll: true })} /> Match all of the following</label>
         <label><input type="radio" checked={!f.matchAll} onChange={() => setF({ ...f, matchAll: false })} /> Match any of the following</label>
       </div>
-      <div className="rule-list">
-        {f.conditions.map((c, i) => (
-          <div key={i} className="rule-row">
-            <select value={c.field} onChange={(e) => setCond(i, { field: e.target.value, op: (OPS[e.target.value] || TEXT_OPS)[0][0], value: "" })}>
-              {FIELDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-            <select value={c.op} onChange={(e) => setCond(i, { op: e.target.value })}>
-              {(OPS[c.field] || TEXT_OPS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-            {valueInput(c, i)}
-            <button className="icon-btn" onClick={() => setF({ ...f, conditions: [...f.conditions.slice(0, i + 1), { field: "subject", op: "contains", value: "" }, ...f.conditions.slice(i + 1)] })}><Plus size={14} /></button>
-            <button className="icon-btn" disabled={f.conditions.length < 2} onClick={() => setF({ ...f, conditions: f.conditions.filter((_, j) => j !== i) })}><Minus size={14} /></button>
+      <div className="rule-list conditions">
+        {f.conditions.map((c, i) => isGroup(c) ? (
+          <div key={i} className="rule-group" role="group" aria-label="Group of conditions">
+            <div className="rule-row"><select aria-label="How the group is joined" value={c.not ? "none" : c.matchAll ? "all" : "any"} onChange={(e) => put(swap(f.conditions, i, { ...c, matchAll: e.target.value === "all", not: e.target.value === "none" }))}>
+              <option value="any">Any of these</option><option value="all">All of these</option><option value="none">None of these</option></select>
+              <button className="icon-btn" title="Remove this group" disabled={f.conditions.length < 2} onClick={() => put(f.conditions.filter((_, j) => j !== i))}><Minus size={14} /></button></div>
+            {c.conditions.map((x, k) => <CondRow key={k} c={x} change={(n) => put(swap(f.conditions, i, { ...c, conditions: swap(c.conditions, k, n) }))} add={() => put(swap(f.conditions, i, { ...c, conditions: swap(c.conditions, k, x, freshCond()) }))}
+              remove={c.conditions.length > 1 ? () => put(swap(f.conditions, i, { ...c, conditions: c.conditions.filter((_, j) => j !== k) })) : undefined} />)}
           </div>
-        ))}
+        ) : <CondRow key={i} c={c} change={(n) => put(swap(f.conditions, i, n))} add={() => put(swap(f.conditions, i, c, freshCond()))} remove={f.conditions.length > 1 ? () => put(f.conditions.filter((_, j) => j !== i)) : undefined} />)}
       </div>
+      <button className="link-btn" onClick={() => put([...f.conditions, { matchAll: !f.matchAll, conditions: [freshCond(), freshCond()] }])}><Plus size={13} /> Add a group{f.matchAll ? ' ("any of these")' : ' ("all of these")'}</button>
       <h4>Perform these actions:</h4>
       <div className="rule-list">
         {f.actions.map((a, i) => (

@@ -1,6 +1,7 @@
 import { api, Account, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
 import { tell, useApp } from "./store";
 import { buildDoc } from "./mailDoc";
+import { withoutTrackers } from "./trackers";
 import { htmlToText, isAndroid, escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
 
 type App = ReturnType<typeof useApp>;
@@ -165,7 +166,7 @@ export async function printDoc(app: App, m: FullMessage): Promise<string> {
   const row = (k: string, v: string) => (v ? `<tr><th>${k}:</th><td>${escapeHtml(v)}</td></tr>` : "");
   const head = `<title>${escapeHtml(m.subject)}</title><style>.pw-print th{text-align:right;vertical-align:top;padding-right:8px;color:#555;font-weight:500}.pw-print{margin-bottom:10px;font-size:13px}@media print{body{margin:0!important}}</style></head>`;
   const table = `<table class="pw-print">${row("Subject", m.subject)}${row("From", m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr)}${row("Date", fmtDate(m.date, "full"))}${row("To", m.to)}${row("Cc", m.cc)}</table><hr>`;
-  return buildDoc(m, { remote, bodyAs: "html", dark: false, zoom: 100, cids }).replace("</head>", () => head).replace("<body>", () => `<body>${table}`);
+  return buildDoc(app.setting<boolean>("privacy.trackers") ? { ...m, bodyHtml: withoutTrackers(m.bodyHtml).html } : m, { remote, bodyAs: "html", dark: false, zoom: 100, cids }).replace("</head>", () => head).replace("<body>", () => `<body>${table}`);
 }
 
 /** Undo for moved emails: each goes back to the folder it was in. */
@@ -182,6 +183,8 @@ export function useMailActions() {
   };
 
   const open = async (id: number) => api.message(id);
+  // trackers aren't passed on to the next person
+  const clean = (m: FullMessage) => (app.setting<boolean>("privacy.trackers") ? { ...m, bodyHtml: withoutTrackers(m.bodyHtml).html } : m);
   // the emails left their folder: an email's own window closes, and the main one says so
   const moved = (text: string, prev?: { id: number; folderId: number }[]) => {
     if (app.own) { tell("toast", { text, back: prev }); app.leave(); }
@@ -205,14 +208,14 @@ export function useMailActions() {
     },
     async reply(id: number, mode: "reply" | "all" | "sender" = "reply", text?: string) {
       await withErr(async () => {
-        const c = buildReply(app, await withPictures(await open(id)), mode);
+        const c = buildReply(app, clean(await withPictures(await open(id))), mode);
         app.openCompose(text ? { ...c, bodyHtml: textToHtml(text) + c.bodyHtml, bodyText: text + c.bodyText } : c);
       });
     },
     async forward(id: number, how?: "inline" | "attachment", to?: string) {
       await withErr(async () => {
         const as = how || app.setting<"inline" | "attachment">("compose.forwardAs");
-        const c = await buildForward(app, as === "inline" ? await withPictures(await open(id)) : await open(id), as);
+        const c = await buildForward(app, as === "inline" ? clean(await withPictures(await open(id))) : await open(id), as);
         app.openCompose(to ? { ...c, to: splitAddrs(to) } : c);
       });
     },

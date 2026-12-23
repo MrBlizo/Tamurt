@@ -65,6 +65,9 @@ export function SafetySettings() {
         <button className="btn primary" onClick={() => app.openDialog("backup")}><DatabaseBackup size={15} /> Make a backup...</button>
         <button className="btn" onClick={() => app.openDialog("restore")}><ArchiveRestore size={15} /> Restore...</button>
       </div>
+      <h3>Emails as files</h3>
+      <p className="muted small">Saves folders in a form that other mail programs open.</p>
+      <button className="btn" onClick={() => app.openDialog("exportFolders")}><FolderOpen size={15} /> Save folders as files...</button>
       {isAndroid ? <>
         <h3>Accounts from your computer</h3>
         <p className="muted small">On the computer open Settings &gt; Backup and storage &gt; Move accounts to a phone, then scan the code there.</p>

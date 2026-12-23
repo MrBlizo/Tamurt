@@ -1250,3 +1250,14 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 .sync-code-out { display: block; width: 100%; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface2); color: var(--text); font: 600 17px/1.6 "Cascadia Mono", Consolas, "Roboto Mono", monospace; letter-spacing: .04em; cursor: copy; user-select: text; overflow-wrap: anywhere; }
 .sync-code ol { padding-left: 20px; line-height: 1.7; }
 .sync-code-in { font-family: "Cascadia Mono", Consolas, "Roboto Mono", monospace; }
+
+/* ---- 1.9: sender check, filter groups, folders as files */
+.sender-ok { display: inline-flex; vertical-align: -2px; margin-left: 5px; color: var(--accent); }
+.notice.sender-bad { align-items: flex-start; border-radius: 10px; margin: 10px 0; border: 0; } .notice.sender-bad svg { flex: none; margin-top: 1px; }
+.rule-list.conditions { max-height: 300px; }
+.rule-group { display: flex; flex-direction: column; gap: 5px; padding: 8px 8px 8px 12px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--surface2); }
+.rule-group > .rule-row:first-child > select { flex: none; width: auto; font-weight: 600; } .rule-group > .rule-row:first-child .icon-btn { margin-left: auto; }
+.export-list { max-height: 300px; overflow: auto; border: 1px solid var(--border2); border-radius: 10px; padding: 6px 10px; }
+.export-list .check { display: flex; width: 100%; padding-top: 3px; padding-bottom: 3px; } .export-acc { font-weight: 600; padding: 8px 0 3px; }
+.radio-col { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; } .radio-col label { display: flex; gap: 9px; align-items: flex-start; } .radio-col span { display: flex; flex-direction: column; }
+.wrap { overflow-wrap: anywhere; }

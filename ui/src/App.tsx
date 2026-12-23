@@ -22,7 +22,7 @@ import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialo
 import { PersonTab } from "./components/Person";
 import { SpaceTab } from "./components/SpaceCleaner";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
-import { FolderPropsDialog, MessageTab, SourceTab, TagEditDialog } from "./components/Misc";
+import { ExportDialog, FolderPropsDialog, MessageTab, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
 import { AwayNote, SnippetsDialog } from "./components/Writing";
@@ -124,6 +124,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
     case "backup": return <BackupDialog onClose={close} />;
     case "restore": return <RestoreDialog onClose={close} />;
+    case "exportFolders": return <ExportDialog folderIds={p.folderIds} onClose={close} />;
     case "syncCode": return <SyncCodeDialog onClose={close} />;
     case "syncOff": return <SyncOffDialog onStop={p.onStop} onClose={close} />;
     case "moveOut": return <MoveOutDialog onClose={close} />;

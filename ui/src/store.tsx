@@ -64,6 +64,7 @@ export const DEFAULTS: Record<string, any> = {
   "privacy.remoteContent": false,
   "privacy.remoteAllowed": [],
   "privacy.scamDetect": true,
+  "privacy.trackers": true,
   "junk.trustContacts": true,
   "cal.weekStart": 1,
   "cal.weekNumbers": true,

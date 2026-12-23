@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { HardDrive, Loader2, Mails, Trash2, Users } from "lucide-react";
-import { api, errText, MsgHeader, SenderSpace, Space } from "../api";
+import { Copy, HardDrive, Loader2, Mails, Trash2, Users } from "lucide-react";
+import { api, Copies, errText, MsgHeader, SenderSpace, Space } from "../api";
 import { useApp } from "../store";
 import { useMailActions } from "../mailActions";
 import { accountColor, fmtDate, fmtSize, usePhone } from "../util";
@@ -88,6 +88,8 @@ export function SpaceTab({ tabId }: { tabId: string }) {
           {s.large.length > 8 && <button className="link-btn" onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${s.large.length}`}</button>}
         </section>
 
+        <Duplicates />
+
         <section>
           <h3><Users size={16} /> Who takes the most space</h3>
           {s.senders.slice(0, 25).map((x) => (
@@ -119,5 +121,33 @@ export function SpaceTab({ tabId }: { tabId: string }) {
         </section>
       </>}
     </div>
+  );
+}
+
+/** The same email twice in the same folder, left behind by imports and other mail programs. */
+function Duplicates() {
+  const app = useApp();
+  const actions = useMailActions();
+  const [list, setList] = useState<Copies[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState(false);
+  const look = async () => { setBusy(true); try { setList(await api.duplicates()); } catch (e) { app.toast(errText(e), "error"); } setBusy(false); };
+  useEffect(() => { if (list) look(); }, [app.dataVersion]);
+  const n = (list || []).reduce((t, c) => t + c.extra.length, 0), size = (list || []).reduce((t, c) => t + c.size, 0);
+  return (
+    <section>
+      <h3><Copy size={16} /> Emails that are there twice {n > 0 && <button className="btn small primary" onClick={() => app.openDialog("confirm", {
+        title: `Move ${n.toLocaleString()} cop${n === 1 ? "y" : "ies"} to the Trash?`, okLabel: "Move to Trash", text: "One of each email stays where it is: the starred, tagged or answered one, if there is one.",
+        onOk: () => actions.del((list || []).flatMap((c) => c.extra.map((id) => ({ id, folderId: c.folderId }) as MsgHeader))),
+      })}><Trash2 size={13} /> Move {n.toLocaleString()} to Trash ({fmtSize(size)})</button>}</h3>
+      {!list ? <div className="tool-row"><div className="grow">Find the same email more than once in a folder<div className="muted small">Happens after an import or when two programs move the same mail.</div></div><button className="btn small" disabled={busy} onClick={look}>{busy ? "Looking..." : "Look for them"}</button></div>
+        : !list.length ? <p className="muted small">None found.</p> : <>
+          {list.slice(0, more ? 200 : 6).map((c) => (
+            <div key={c.keep} className="tool-row"><div className="grow ellipsis"><div className="ellipsis"><b>{c.subject || "(no subject)"}</b></div><div className="muted small ellipsis">{c.from} · {fmtDate(c.date, "short")} · {app.folderName(c.folderId)}</div></div>
+              <span className="space-size">{c.extra.length + 1} times</span><button className="btn small" onClick={() => actions.openInTab({ id: c.keep, subject: c.subject } as MsgHeader)}>Open</button></div>
+          ))}
+          {list.length > 6 && <button className="link-btn" onClick={() => setMore(!more)}>{more ? "Show fewer" : `Show all ${list.length.toLocaleString()}`}</button>}
+        </>}
+    </section>
   );
 }

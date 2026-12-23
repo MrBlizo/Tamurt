@@ -725,7 +725,7 @@ fn hidden_text(msg: &mail_parser::Message) -> Option<(String, String)> {
 /// (name, type, size, cid). Opens encrypted mail like parse_raw does.
 pub fn content_ids(raw: &[u8], from_addr: &str) -> Vec<(String, String, usize, String)> {
     let Some(msg) = mail_parser::MessageParser::default().parse(raw) else { return vec![] };
-    let inner = crate::openpgp::open(raw, from_addr).and_then(|(i, _)| i);
+    let inner = crate::openpgp::open(raw, from_addr).or_else(|| crate::smime::open(raw, from_addr)).and_then(|(i, _)| i);
     let parts = match inner.as_deref().and_then(|i| mail_parser::MessageParser::default().parse(i)) {
         Some(p) => att_parts(&p),
         None => att_parts(&msg),
@@ -772,19 +772,19 @@ pub fn parse_raw(raw: &[u8], folder_id: i64, account_id: i64) -> Option<NewMessa
     let from_addr = from.and_then(|f| f.address()).unwrap_or("").to_string();
     // OpenPGP: show the decrypted content, and remember what was checked
     let (mut html, mut text, mut attachments, mut security) = (html, text, attachments, String::new());
-    if let Some((inner, sec)) = crate::openpgp::open(raw, &from_addr) {
+    if let Some((inner, sec)) = crate::openpgp::open(raw, &from_addr).or_else(|| crate::smime::open(raw, &from_addr)) {
         if let Some(inner) = inner.as_deref().and_then(|i| mail_parser::MessageParser::default().parse(i).map(|p| (i, p))) {
             let (_, p) = inner;
             html = p.body_html(0).map(|s| s.to_string()).unwrap_or_default();
             text = p.body_text(0).map(|s| s.to_string()).unwrap_or_default();
-            attachments = att_parts(&p).into_iter().map(|(n, m, d, _)| (n, m, d)).collect();
+            attachments = att_parts(&p).into_iter().map(|(n, m, d, _)| (n, m, d)).filter(|a| !a.1.contains("pkcs7-signature")).collect();
         } else if sec.encrypted {
             html = String::new();
             text = if sec.error.is_empty() { "This message is encrypted and could not be opened.".into() } else { sec.error.clone() };
             attachments = vec![];
         } else {
             // signed: the signature file is not an attachment the reader needs
-            attachments.retain(|a| a.1 != "application/pgp-signature");
+            attachments.retain(|a| a.1 != "application/pgp-signature" && !a.1.contains("pkcs7-signature"));
         }
         security = sec.to_json();
     }

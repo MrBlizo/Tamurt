@@ -38,6 +38,8 @@ mod series;
 mod autoreply;
 mod setsync;
 mod tnef;
+mod checks;
+mod cleanup;
 mod search;
 mod everyday;
 mod own_windows;
@@ -48,6 +50,7 @@ mod selftest;
 mod zones;
 mod secrets;
 mod openpgp;
+mod smime;
 mod send;
 mod tbimport;
 mod unsub;
@@ -206,6 +209,9 @@ pub fn run() {
                 }
                 let _ = db::set_setting(&conn, "app.junkReset", &serde_json::json!(true));
             }
+            if let Err(e) = smime::load(&conn) {
+                eprintln!("certificates: {e}");
+            }
             if let Err(e) = openpgp::load(&conn) {
                 eprintln!("openpgp keys: {e}");
             }
@@ -298,6 +304,9 @@ pub fn run() {
             commands::bootstrap,
             commands::list_folders,
             commands::thunderbird_scan,
+            commands::smime_list,
+            commands::smime_import,
+            commands::smime_delete,
             commands::pgp_list,
             commands::list_conversations,
             commands::snooze,
@@ -325,6 +334,9 @@ pub fn run() {
             commands::take_shared,
             notify::pause_account,
             commands::find_message,
+            cleanup::find_duplicates,
+            cleanup::export_folders,
+            cleanup::export_stop,
             setsync::sync_state,
             setsync::sync_code,
             setsync::sync_begin,

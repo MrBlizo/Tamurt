@@ -546,6 +546,8 @@ pub struct FullMessage {
     pub body_text: String,
     pub attachments: Vec<AttachmentInfo>,
     pub compose_meta: String,
+    /// whether it is really from there, as the person's mail provider found
+    pub sender: crate::checks::SenderCheck,
 }
 
 /// A message about to be stored.
@@ -637,6 +639,9 @@ pub fn snippet_of(text: &str) -> String {
 pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
     // keys that travel with mail (Autocrypt): learn the sender's key
     if let Some(raw) = &m.raw {
+        if m.body_text.len() + m.body_html.len() > 0 && crate::smime::looks_signed(raw) {
+            let _ = crate::smime::learn(conn, raw, &m.from_addr);
+        }
         if raw.len() < 2_000_000 && raw.windows(10).take(64 * 1024).any(|w| w.eq_ignore_ascii_case(b"autocrypt:")) {
             let _ = crate::openpgp::learn_autocrypt(conn, raw, &m.from_addr);
         }
@@ -732,6 +737,9 @@ pub fn insert_message(conn: &Connection, m: &NewMessage) -> R<i64> {
 
 /// Stores the full message for a row that so far only had its headers.
 pub fn fill_body(conn: &Connection, id: i64, m: &NewMessage) -> R<()> {
+    if let Some(raw) = m.raw.as_ref().filter(|r| crate::smime::looks_signed(r)) {
+        let _ = crate::smime::learn(conn, raw, &m.from_addr);
+    }
     let text = if m.body_text.is_empty() { html_to_text(&m.body_html) } else { m.body_text.clone() };
     let tx = conn.unchecked_transaction().map_err(err)?;
     tx.execute(
@@ -903,6 +911,11 @@ pub fn full_message(conn: &Connection, id: i64) -> R<FullMessage> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     let mut attachments = attachments;
+    let sender = {
+        let top: Option<Vec<u8>> = conn.query_row("SELECT substr(raw,1,400000) FROM messages WHERE id=?1", [id], |r| r.get(0)).ok().flatten();
+        let host: String = conn.query_row("SELECT in_host FROM accounts WHERE id=?1", [header.account_id], |r| r.get(0)).unwrap_or_default();
+        top.map(|t| crate::checks::sender(&t, &host.to_lowercase(), &header.from_addr, &header.from_name)).unwrap_or_default()
+    };
     // pictures inside the text: find which attachment each "cid:" means
     if !attachments.is_empty() && body_html.to_ascii_lowercase().contains("cid:") {
         let raw: Option<Vec<u8>> = conn.query_row("SELECT raw FROM messages WHERE id=?1", [id], |r| r.get(0)).ok().flatten();
@@ -915,7 +928,7 @@ pub fn full_message(conn: &Connection, id: i64) -> R<FullMessage> {
             }
         }
     }
-    Ok(FullMessage { header, bcc, reply_to, refs, body_html, body_text, attachments, compose_meta })
+    Ok(FullMessage { header, bcc, reply_to, refs, body_html, body_text, attachments, compose_meta, sender })
 }
 
 // ---------------------------------------------------------------- records & settings

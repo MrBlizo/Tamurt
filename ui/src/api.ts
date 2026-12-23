@@ -22,7 +22,7 @@ export interface MsgHeader {
 export interface SearchHit extends MsgHeader { foundIn?: string[]; onServer?: boolean }
 export interface AttachmentInfo { id: number; filename: string; mime: string; size: number; contentId?: string }
 export interface FullMessage extends MsgHeader {
-  bcc: string; replyTo: string; refs: string; bodyHtml: string; bodyText: string; attachments: AttachmentInfo[]; composeMeta: string;
+  bcc: string; replyTo: string; refs: string; bodyHtml: string; bodyText: string; attachments: AttachmentInfo[]; composeMeta: string; sender?: SenderCheck;
 }
 export interface Rec<T = any> { id: number; kind: string; parentId: number; data: T }
 export interface Tag { key: string; name: string; color: string; order?: number }
@@ -71,15 +71,25 @@ export interface TbImported { accounts: number; contacts: number; events: number
 export interface PgpKey { id: number; own: boolean; fingerprint: string; userIds: string[]; email: string; created: number; source: string }
 export interface Snippet { name: string; short: string; html: string }
 export interface AutoReply { on: boolean; from: number | null; to: number | null; subject: string; text: string; days: number; contactsOnly: boolean }
-export interface Security { encrypted: boolean; signature: "" | "good" | "bad" | "unknown"; signer: string; error: string }
+export interface Security { encrypted: boolean; signature: "" | "good" | "bad" | "unknown" | "untrusted" | "expired" | "other"; signer: string; error: string; kind?: "smime"; issuer?: string }
+/** what the person's own mail provider found out about the sender */
+export interface SenderCheck { verdict: "" | "good" | "bad" | "open"; domain: string; by: string; nameSays: string }
+export interface Cert { id: number; own: boolean; email: string; name: string; issuer: string; until: number; fingerprint: string }
+export interface Copies { keep: number; extra: number[]; folderId: number; from: string; subject: string; date: number; size: number }
 
 export const api = {
+  smimeList: () => invoke<Cert[]>("smime_list"),
+  smimeImport: (dataB64: string, password: string) => invoke<Cert>("smime_import", { dataB64, password }),
+  smimeDelete: (id: number) => invoke("smime_delete", { id }),
+  duplicates: () => invoke<Copies[]>("find_duplicates"),
+  exportFolders: (ids: number[], single: boolean) => invoke<[string, number]>("export_folders", { ids, single }),
+  exportStop: () => invoke("export_stop"),
   pgpList: () => invoke<PgpKey[]>("pgp_list"),
   pgpGenerate: (accountId: number) => invoke<PgpKey>("pgp_generate", { accountId }),
   pgpImport: (text: string) => invoke<number>("pgp_import", { text }),
   pgpExport: (id: number) => invoke<string>("pgp_export", { id }),
   pgpDelete: (id: number) => invoke("pgp_delete", { id }),
-  pgpStatus: (from: string, recipients: string[]) => invoke<{ ownKey: boolean; haveKeys: boolean[] }>("pgp_status", { from, recipients }),
+  pgpStatus: (from: string, recipients: string[]) => invoke<{ ownKey: boolean; haveKeys: boolean[]; smime?: boolean }>("pgp_status", { from, recipients }),
   thunderbirdScan: (profile?: string | null) => invoke<TbScan>("thunderbird_scan", { profile: profile ?? null }),
   thunderbirdImport: (profile: string, parts: { accounts: boolean; contacts: boolean; calendar: boolean; localFolders: boolean }) =>
     invoke<TbImported>("thunderbird_import", { profile, ...parts }),

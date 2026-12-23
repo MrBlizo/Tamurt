@@ -379,11 +379,19 @@ pub fn sign_detached(data: &[u8], key: &SignedSecretKey) -> R<String> {
 #[serde(rename_all = "camelCase", default)]
 pub struct Security {
     pub encrypted: bool,
-    /// "", "good", "bad" or "unknown" (signed, but Tamurt has no key for the signer)
+    /// "", "good", "bad" or "unknown" (signed, but Tamurt has no key for the signer). S/MIME also has
+    /// "untrusted" (nobody this device trusts vouches for it), "expired" and "other" (signed by
+    /// somebody else than the address it shows)
     pub signature: String,
     pub signer: String,
     /// why the message could not be opened
     pub error: String,
+    /// "smime", or empty for OpenPGP
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// who vouches for the certificate
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub issuer: String,
 }
 
 impl Security {
@@ -396,7 +404,7 @@ impl Security {
     }
 }
 
-fn header_value(raw: &[u8], name: &str) -> Option<String> {
+pub(crate) fn header_value(raw: &[u8], name: &str) -> Option<String> {
     // unfold the header section and find `name:`
     let end = find(raw, b"\r\n\r\n").or_else(|| find(raw, b"\n\n")).unwrap_or(raw.len());
     let head = String::from_utf8_lossy(&raw[..end]).replace("\r\n", "\n").replace("\n ", " ").replace("\n\t", " ");
@@ -407,11 +415,11 @@ fn header_value(raw: &[u8], name: &str) -> Option<String> {
     })
 }
 
-fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+pub(crate) fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
 
-fn param(ct: &str, name: &str) -> Option<String> {
+pub(crate) fn param(ct: &str, name: &str) -> Option<String> {
     ct.split(';').skip(1).find_map(|p| {
         let (k, v) = p.split_once('=')?;
         (k.trim().eq_ignore_ascii_case(name)).then(|| v.trim().trim_matches('"').to_string())
@@ -420,7 +428,7 @@ fn param(ct: &str, name: &str) -> Option<String> {
 
 /// The parts of a multipart body, exactly as they are in the raw bytes
 /// (each without the line break that comes before the next boundary).
-fn raw_parts<'a>(raw: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
+pub(crate) fn raw_parts<'a>(raw: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
     let delim = format!("--{boundary}");
     let d = delim.as_bytes();
     let mut out = vec![];
@@ -455,7 +463,7 @@ fn raw_parts<'a>(raw: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
     out
 }
 
-fn body_of(part: &[u8]) -> &[u8] {
+pub(crate) fn body_of(part: &[u8]) -> &[u8] {
     match find(part, b"\r\n\r\n") {
         Some(p) => &part[p + 4..],
         None => match find(part, b"\n\n") {
@@ -567,7 +575,7 @@ pub fn open(raw: &[u8], from: &str) -> Option<(Option<Vec<u8>>, Security)> {
     None
 }
 
-fn to_crlf(b: &[u8]) -> Vec<u8> {
+pub(crate) fn to_crlf(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len() + 64);
     for (i, &c) in b.iter().enumerate() {
         if c == b'\n' && (i == 0 || b[i - 1] != b'\r') {
