@@ -15,6 +15,11 @@
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
 
+### Security fix in 1.5
+- **Please update.** In 1.2.0 and earlier, an email made for the purpose could run code inside Tamurt when you replied to it, forwarded it or printed it. Only reading an email was never affected. Quoted and printed emails are now stripped of everything that can run.
+- Replying to or forwarding an email no longer loads its pictures from the internet, so the sender can't tell. People you forward to still get them.
+- A quoted email's own styles no longer change how Tamurt looks while you write.
+
 ### New in 1.5
 - **Search everything:** answers while you type, also inside attached PDF, Word, Excel and PowerPoint files, and older mail is looked up on your mail server. Words such as `from:sara`, `has:attachment`, `before:2026-06` or `larger:5m` narrow it, and searches can be saved. The phone's search bar now looks through all mail.
 - **Pin** emails to the top (I), **mute** a conversation (Shift+M), write a private **note** on an email (E), and **block** a sender (Shift+B).
@@ -28,11 +33,6 @@
 - **Encrypt all mail** on this device, if you want (Settings > Backup & Safety).
 - Fixed on Android: saved files now go to the phone's Downloads, where you can find them.
 - Files saved from an email are marked as coming from the internet, so Windows and Office open them with care, and nothing in Downloads is ever overwritten.
-
-### Fixed in 1.2.1 (security)
-- **Please update.** In 1.2.0 and earlier, an email made for the purpose could run code inside Tamurt when you replied to it, forwarded it or printed it. Only reading an email was never affected. Quoted and printed emails are now stripped of everything that can run.
-- Replying to or forwarding an email no longer loads its pictures from the internet, so the sender can't tell. People you forward to still get them.
-- A quoted email's own styles no longer change how Tamurt looks while you write.
 
 ### New in 1.2
 - **Answer meeting invitations:** an invitation shows what, when, where and who, and warns when you already have something at that time. Accept, Maybe or Decline reaches the organizer's calendar and updates yours. A changed event asks again, and a cancelled one can be removed.
