@@ -192,7 +192,7 @@ function Viewer({ req, onClose }: { req: Req; onClose: () => void }) {
           {st.state === "ready" && how?.show !== "image" && <button className="icon-btn" title="Find (Ctrl+F)" onClick={() => key("f", true)}><Search size={17} /></button>}
           {st.state === "ready" && !phone && how?.frame !== "sheet" && <button className="icon-btn" title="Print (Ctrl+P)" onClick={() => tell({ type: "print" })}><Printer size={17} /></button>}
           <button className="icon-btn" title="Save to Downloads" onClick={save}><Download size={17} /></button>
-          {!phone && <button className="icon-btn" title="Open in another app" onClick={outside}><ExternalLink size={17} /></button>}
+          <button className="icon-btn" title="Open in another app" onClick={outside}><ExternalLink size={17} /></button>
           {!phone && <button className="icon-btn" title="Close (Esc)" onClick={onClose}><X size={18} /></button>}
         </motion.header>
         <AnimatePresence initial={false}>

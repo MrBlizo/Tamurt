@@ -659,6 +659,37 @@ def main():
         check(count("empty_folder") == 1, "holding it until it fills empties the Trash")
         tc.close()
 
+        # attachments on a phone: nothing covers them, and they are big enough to tap
+        ac = browser.new_context(viewport={"width": 360, "height": 732}, has_touch=True, user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+        ap = ac.new_page()
+        ap.on("pageerror", lambda e: errors.append(str(e)))
+        ap.add_init_script(MOCK)
+        ap.add_init_script("window.__files = " + json.dumps([dict(files[0], filename="logo_bernbackpackers_refresh_2026.pdf")] + files[1:4]))
+        ap.goto(url.replace("n=20000", "n=50"))
+        ap.wait_for_selector(".m3-swipe, .card-row", timeout=15000)
+        ap.locator(".card-row").nth(1).tap()
+        ap.wait_for_selector(".m3-replybar", timeout=8000)
+        ap.wait_for_timeout(1200)
+        shot(ap, "att-1-phone")
+        clear = """() => { const hits = [...document.querySelectorAll('.attach-list, .attach-head, .msg-frame, .m3-replybar')].map((e) => [e.className, e.getBoundingClientRect()]);
+          const bar = document.querySelector('.m3-replybar').getBoundingClientRect(), list = document.querySelector('.attach-list').getBoundingClientRect(), body = document.querySelector('.msg-frame').getBoundingClientRect(), nav = document.querySelector('.m3-navbar, .m3-nav')?.getBoundingClientRect();
+          const first = document.querySelector('.attach-item'), r = first.getBoundingClientRect(), at = document.elementFromPoint(r.left + 40, r.bottom - 4);
+          return { list: list.bottom <= bar.top + 1, body: body.bottom <= list.top, nav: !nav || bar.bottom <= nav.top + 1, tap: first.contains(at), tall: r.height >= 48, room: body.height, save: first.querySelector('.icon-btn').getBoundingClientRect().width >= 44 }; }"""
+        got = ap.evaluate(clear)
+        check(got["list"] and got["body"] and got["nav"] and got["tap"], f"on a phone nothing covers the attachments {got}")
+        check(got["tall"] and got["save"] and got["room"] > 200, "attachments are big enough to tap and leave room for the email")
+        ap.evaluate("() => { const l = document.querySelector('.attach-list'); l.scrollLeft = 9999; }")
+        ap.wait_for_timeout(200)
+        last = ap.locator(".attach-item").last
+        check(last.evaluate("(e) => e.getBoundingClientRect().right <= innerWidth + 1"), "the last attachment can be reached by swiping")
+        shot(ap, "att-2-phone-end")
+        ap.locator(".attach-item").first.tap()
+        ap.wait_for_selector(".vw-pill", timeout=20000)
+        check("logo_bernbackpackers" in ap.locator(".vw-name").first.inner_text(), "tapping an attachment opens it on the phone")
+        check(ap.locator(".vw-top button[title='Open in another app'], button[title='Open in another app']:visible").count() >= 1, "an open file offers another app on the phone")
+        shot(ap, "att-3-phone-open")
+        ac.close()
+
         # an email link clicked in a browser (Windows) opens a new email, ready to send
         lp = browser.new_page(viewport={"width": 1440, "height": 860})
         lp.on("pageerror", lambda e: errors.append(str(e)))

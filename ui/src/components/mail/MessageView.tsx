@@ -233,6 +233,8 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   const sender = m.fromName || m.fromAddr;
   const ics = m.attachments.find((a) => a.mime.includes("calendar") || a.filename.endsWith(".ics"));
   const totalSize = m.attachments.reduce((s, a) => s + a.size, 0);
+  // real files first: pictures that the text already shows (logos, signatures) go last
+  const files = [...m.attachments].sort((a, b) => Number(inText.has(a.id)) - Number(inText.has(b.id)));
 
   const addToCalendar = async () => {
     if (!ics) return;
@@ -419,12 +421,12 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
             <button className="btn small" onClick={async () => { for (const a of m.attachments) await api.saveAttachment(a.id, false); app.toast(`Saved ${m.attachments.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save All</button>
           </div>
           <div className="attach-list">
-            {m.attachments.map((a, i) => (
+            {files.map((a, i) => (
               <div key={a.id} className="attach-item" title={`Open ${a.filename}`} role="button" tabIndex={0}
-                onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(m.attachments, i, e.currentTarget); }}
-                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); openFiles(m.attachments, i, e.currentTarget); } }}
+                onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(files, i, e.currentTarget); }}
+                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); openFiles(files, i, e.currentTarget); } }}
                 onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
-                  { label: "Open", onClick: () => openFiles(m.attachments, i) },
+                  { label: "Open", onClick: () => openFiles(files, i) },
                   { label: "Open in another app", onClick: () => api.saveAttachment(a.id, true).catch((err) => app.toast(errText(err), "error")) },
                   { label: "Save to Downloads", onClick: () => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok")) },
                   ...(a.mime.includes("calendar") ? [{ label: "Add to Calendar", onClick: addToCalendar }] : []),
