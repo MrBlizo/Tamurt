@@ -409,6 +409,35 @@ def keyboard_offline(app, ctx):
     app.ok("T.click('button[title=\"Tamurt menu\"]'); await T.sleep(400); const ok = T.all('.menu-item').length > 5; document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); await T.sleep(200); return ok", "the main menu opens")
 
 
+# ---------------------------------------------------------------- 1.5: search, everyday tools, windows, backup
+
+def everyday(app, ctx):
+    sel = go_folder("Inbox") + "T.click('.cat-tab', 'Primary'); await T.wait('.card-row', 'Hello from Fatima'); T.click(" + card("Hello from Fatima") + "); await T.wait('.hdr-subject', 'Hello from Fatima'); await T.sleep(400); "
+    app.ok("const r = await T.invoke('search_messages', {q: {text: 'from:fatima hello'}}); return r.length >= 1 && r[0].subject.includes('Fatima')", "search with from:")
+    app.ok("const r = await T.invoke('search_messages', {q: {text: 'in:nowhere from:nobody'}}); return r.length === 0", "search finds nothing where nothing is")
+    app.ok(sel + "T.key('i', {}, document.body); await T.wait('.ol-group', 'Pinned'); return T.all('.mark-chip').length === 1", "I pins an email")
+    app.ok("T.key('M', {shiftKey: true}, document.body); await T.sleep(900); return T.all('.mark-chip').length === 2", "Shift+M mutes it")
+    app.ok("T.key('e', {}, document.body); const t = await T.wait('.note-card textarea'); T.set(t, 'E2E bring umbrella'); T.key('Enter', {ctrlKey: true}, t); await T.wait('.note-text', 'umbrella'); const r = await T.invoke('search_messages', {q: {text: 'umbrella'}}); return r.length >= 1", "E writes a note, and search finds the email by it")
+    app.ok("await T.invoke('save_record', {rec: {id: 0, kind: 'quickstep', parentId: 0, data: {name: 'E2E star', order: 0, steps: [{do: 'star'}, {do: 'unread'}]}}}); return true", "a quick step is saved")
+    app.ok("const p = await T.invoke('person_card', {address: 'nobody@example.org'}); return p.received === 0", "a person's page for a stranger is empty")
+    app.ok("const s = await T.invoke('space_report', {accountId: null}); return s.count > 3 && s.onDisk > 100000", "the space cleaner adds up the mail")
+    app.ok("const m = await T.invoke('block_sender', {address: 'pest@spam.example'}); await T.invoke('unblock_sender', {address: 'pest@spam.example', back: m}); return true", "block and unblock a sender")
+    # an email in a window of its own
+    app.ok(sel + "T.key('Enter', {shiftKey: true}, document.body); await T.sleep(3500); return true", "Shift+Enter opens a window")
+    app.ok("return !!document.querySelector('.own-window .hdr-subject') && document.querySelector('.hdr-subject').innerText.includes('Hello from Fatima')", "the window shows the email", window="own-1")
+    app.ok("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'r', ctrlKey: true})); await new Promise(r => setTimeout(r, 3500)); return true", "Ctrl+R there answers", window="own-1")
+    app.ok("const e = document.querySelector('.compose-win.own .compose-editor'); return !!e && e.innerText.includes('Fatima')", "the answer opens in its own window", window="own-2")
+    app.ok("return await T.invoke('drafts_open', {})", "Tamurt knows that a draft is open")
+    app.ok("document.querySelector('.compose-win .tb-btn[title^=\"Save as draft\"]').click(); await new Promise(r => setTimeout(r, 2500)); window.dispatchEvent(new Event('x')); return true", "saving the draft there", window="own-2")
+    app.ok("const f = await T.invoke('list_folders', {}); const d = f.filter((x) => x.role === 'drafts').map((x) => x.id); const m = await T.invoke('list_messages', {folderIds: d}); return m.some((x) => x.subject.includes('Hello from Fatima'))", "the main window has the draft")
+    app.ok("setTimeout(() => window.__TAURI_INTERNALS__.invoke('close_own_window'), 300); return true", "closing the draft's window", window="own-2")
+    app.ok("setTimeout(() => window.__TAURI_INTERNALS__.invoke('close_own_window'), 300); return true", "closing the email's window", window="own-1")
+    app.ok("await T.sleep(1500); return !(await T.invoke('drafts_open', {}))", "both are closed")
+    # accounts on their way to a phone: the code holds what is needed, and reading it here adds nothing twice
+    app.ok("const a = (await T.invoke('list_accounts', {})).filter((x) => x.kind === 'imap'); const c = await T.invoke('move_code', {ids: a.map((x) => x.id)}); const r = await T.invoke('move_read', {pieces: c}); return c.length >= 1 && r[0].length === 0 && r[1].length === a.length", "the moving code is complete")
+    app.ok("const v = await T.invoke('vault_state', {}); return v.encrypted === false && v.size > 0", "Backup & Safety knows the mail file")
+
+
 # ---------------------------------------------------------------- 17. restart
 
 def restart(app, ctx):
@@ -438,5 +467,6 @@ SECTIONS = [
     ("account tools", account_tools),
     ("encryption", encryption),
     ("keyboard offline menu", keyboard_offline),
+    ("everyday tools and windows", everyday),
     ("restart", restart),
 ]

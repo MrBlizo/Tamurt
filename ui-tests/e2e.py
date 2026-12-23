@@ -214,6 +214,9 @@ class App:
                 self.sock.settimeout(None)
                 self.f = self.sock.makefile("rw")
                 if self.js("return !!document.querySelector('#root > *')", timeout=5) is True:
+                    # WebKitGTK on a virtual screen ends the app during a view transition (the round
+                    # theme change); Windows and Android draw it with Chromium
+                    self.js("document.startViewTransition = undefined; return true")
                     return
                 self.f.close()
                 self.sock.close()
@@ -235,8 +238,8 @@ class App:
             self.proc.wait(timeout=20)
             self.proc = None
 
-    def js(self, code, timeout=30):
-        self.f.write(json.dumps({"js": HELPERS + code, "timeoutMs": int(timeout * 1000)}) + "\n")
+    def js(self, code, timeout=30, window="main"):
+        self.f.write(json.dumps({"window": window, "js": HELPERS + code, "timeoutMs": int(timeout * 1000)}) + "\n")
         self.f.flush()
         line = self.f.readline()
         if not line:
@@ -246,10 +249,10 @@ class App:
             raise RuntimeError(r["value"].splitlines()[0][:300])
         return json.loads(r["value"])
 
-    def ok(self, code, name, timeout=30):
+    def ok(self, code, name, timeout=30, window="main"):
         """Runs a step; it passes when it returns something truthy without an error."""
         try:
-            v = self.js(code, timeout)
+            v = self.js(code, timeout, window)
             return check(v, name, repr(v)[:200])
         except Exception as e:  # noqa: BLE001
             return check(False, name, str(e)[:300])

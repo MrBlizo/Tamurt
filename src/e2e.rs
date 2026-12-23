@@ -63,8 +63,8 @@ pub fn start(app: tauri::AppHandle) {
                            try {{ const r = await (async () => {{ {js} }})(); report(true, JSON.stringify(r === undefined ? null : r)); }}
                            catch (e) {{ report(false, e && e.message ? e.message + '\\n' + (e.stack || '') : String(e)); }} }})();"
                     );
-                    let reply = match app.get_webview_window("main") {
-                        None => json!({ "ok": false, "value": "no main window yet" }),
+                    let reply = match app.get_webview_window(req["window"].as_str().unwrap_or("main")) {
+                        None => json!({ "ok": false, "value": "no such window yet" }),
                         Some(w) => match w.eval(&wrapped) {
                             Err(e) => json!({ "ok": false, "value": format!("eval failed: {e}") }),
                             Ok(()) => {
