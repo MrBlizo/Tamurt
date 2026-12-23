@@ -41,14 +41,15 @@ Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.ap
 - Ctrl+K command palette, and a lock with a PIN, Windows Hello or your fingerprint
 - OpenPGP encryption and signatures, and import from Thunderbird
 - Junk filter that learns, plus message filters (rules)
-- Light and dark themes, and a Material design Android app with "Share to Tamurt"
+- One action bar you can arrange, three list densities, your own keyboard shortcuts, and one Settings place with search
+- Light and dark themes with six accent colours, and a Material design Android app with "Share to Tamurt"
 - Updates itself from GitHub releases
 
 Passwords and sign-in tokens are encrypted before they are saved: with Windows' per-user encryption (DPAPI), or with a key in the Android Keystore. Remote images in mail are blocked until you allow them.
 
 ## Install
 
-**Windows:** download the latest `Tamurt_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/tamurt/releases/latest). No administrator rights are needed. Tamurt checks for new versions on its own; you can also use **Settings > About Tamurt > Check for updates**.
+**Windows:** download the latest `Tamurt_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/tamurt/releases/latest). No administrator rights are needed. Tamurt checks for new versions on its own; you can also use **Settings > About and updates**.
 
 **Android:** download `Tamurt-x.y.z-android.apk` from the same page on your phone and open it. Android asks once to allow installs from your browser. Tamurt tells you when a new version is out.
 

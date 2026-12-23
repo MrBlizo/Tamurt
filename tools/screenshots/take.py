@@ -37,10 +37,12 @@ def desktop(browser, base, theme):
     pg.goto(f"{base}?theme={theme}")
     pg.wait_for_selector(".card-row", timeout=15000)
     pg.locator(".card-row", has_text="Weekend in Chefchaouen").first.click()
+    pg.mouse.move(1100, 700)
     pg.wait_for_timeout(900)
     pg.screenshot(path=str(OUT / f"desktop-mail-{theme}.png"))
     if theme == "light":
-        pg.locator("button[title='Calendar']").first.click()
+        pg.locator(".space-btn[data-space=calendar]").first.click()
+        pg.mouse.move(1100, 20)
         pg.wait_for_timeout(1200)
         pg.screenshot(path=str(OUT / "desktop-calendar.png"))
     ctx.close()
