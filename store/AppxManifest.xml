@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Microsoft Store package of Tamurt. Identity values come from Partner Center
-     (Product identity of app 9PMQDTLJNLTZ). __VERSION__ is filled in by .github/workflows/store.yml. -->
+<!-- Microsoft Store package of Tamurt. __VERSION__, __IDENTITY_NAME__ and
+     __PUBLISHER_NAME__ are filled in by .github/workflows/store.yml; the last two are the repository secrets
+     STORE_IDENTITY_NAME and STORE_PUBLISHER_NAME (Partner Center > Product identity of app 9PMQDTLJNLTZ). -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -8,10 +9,10 @@
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 desktop rescap">
-  <Identity Name="IbrahimOulkhir.Tamurt" Publisher="CN=51BE7DA8-A7BE-448D-B232-84FA6959CB54" Version="__VERSION__" ProcessorArchitecture="x64" />
+  <Identity Name="__IDENTITY_NAME__" Publisher="CN=51BE7DA8-A7BE-448D-B232-84FA6959CB54" Version="__VERSION__" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Tamurt</DisplayName>
-    <PublisherDisplayName>Ibrahim Oulkhir</PublisherDisplayName>
+    <PublisherDisplayName>__PUBLISHER_NAME__</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>

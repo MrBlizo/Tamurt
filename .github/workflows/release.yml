@@ -8,6 +8,7 @@
 #   TAMURT_GOOGLE_CLIENT_ID       Tamurt's Google sign-in key (optional; without it Gmail uses app passwords)
 #   TAMURT_GOOGLE_CLIENT_SECRET   the secret that goes with it
 #   TAMURT_MS_CLIENT_ID           Tamurt's Microsoft sign-in key (optional)
+#   STORE_IDENTITY_NAME, STORE_PUBLISHER_NAME   for the Microsoft Store package (see store.yml)
 name: Release
 
 on:
@@ -65,6 +66,4 @@ jobs:
   store:
     needs: windows
     uses: ./.github/workflows/store.yml
-    with:
-      release: true
     secrets: inherit

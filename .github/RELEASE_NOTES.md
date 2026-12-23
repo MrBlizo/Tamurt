@@ -2,7 +2,7 @@
 
 ### Download
 - **Windows 10/11:** `Tamurt_1.5.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
-- **Microsoft Store package:** `Tamurt-1.5.0-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
+- **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
 - **Android 7+:** `Tamurt-1.5.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it

@@ -66,6 +66,22 @@ pub fn parse(link: &str) -> Option<Shared> {
     Some(m)
 }
 
+/// Windows' app id of Tamurt from the Microsoft Store: "<publisher>.Tamurt_<publisher hash>!Tamurt".
+#[cfg(any(windows, test))]
+fn is_store_tamurt(app_id: &str) -> bool {
+    app_id.contains(".Tamurt_") && app_id.ends_with("!Tamurt")
+}
+
+/// The package family name Windows gave Tamurt, or None when it came from the setup file.
+#[cfg(windows)]
+fn store_family() -> Option<String> {
+    use windows::{core::PWSTR, Win32::Foundation::ERROR_SUCCESS, Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName};
+    let mut buf = [0u16; 128];
+    let mut n = buf.len() as u32;
+    let r = unsafe { GetCurrentPackageFamilyName(&mut n, Some(PWSTR(buf.as_mut_ptr()))) };
+    (r == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1).min(buf.len())]))
+}
+
 /// "yes", "no", or "" where the question makes no sense (Android, Linux).
 #[tauri::command(async)]
 pub fn default_mail_app() -> String {
@@ -79,7 +95,7 @@ pub fn default_mail_app() -> String {
             let r = unsafe { AssocQueryStringW(ASSOCF_NONE, what, w!("mailto"), PCWSTR::null(), Some(PWSTR(buf.as_mut_ptr())), &mut n) };
             if r.is_ok() { String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1).min(buf.len())]) } else { String::new() }
         };
-        let is = ask(ASSOCSTR_PROGID).eq_ignore_ascii_case("Tamurt.mailto") || ask(ASSOCSTR_APPID).contains("IbrahimOulkhir.Tamurt");
+        let is = ask(ASSOCSTR_PROGID).eq_ignore_ascii_case("Tamurt.mailto") || is_store_tamurt(&ask(ASSOCSTR_APPID));
         return if is { "yes".into() } else { "no".into() };
     }
     #[cfg(not(windows))]
@@ -93,7 +109,10 @@ pub fn open_default_apps() -> Result<(), String> {
     {
         use windows::core::{w, HSTRING, PCWSTR};
         use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-        let page = if crate::STORE_BUILD { "ms-settings:defaultapps?registeredAUMID=IbrahimOulkhir.Tamurt_ynbh5vdf2d29e%21Tamurt" } else { "ms-settings:defaultapps?registeredAppUser=Tamurt" };
+        let page = match store_family() {
+            Some(family) => format!("ms-settings:defaultapps?registeredAUMID={family}%21Tamurt"),
+            None => "ms-settings:defaultapps?registeredAppUser=Tamurt".into(),
+        };
         let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(page), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
         // by its contract, anything above 32 means it worked
         if r.0 as isize <= 32 {
@@ -106,6 +125,14 @@ pub fn open_default_apps() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_the_store_version_by_its_app_id() {
+        assert!(is_store_tamurt("SomePublisher.Tamurt_abc123def456g!Tamurt"));
+        assert!(!is_store_tamurt("Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows"));
+        assert!(!is_store_tamurt("Tamurt.mailto"));
+        assert!(!is_store_tamurt(""));
+    }
 
     #[test]
     fn email_links_are_read() {

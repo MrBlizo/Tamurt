@@ -1,18 +1,18 @@
-# Builds Tamurt's Microsoft Store package (MSIX) for Partner Center. Each release runs it and
-# attaches Tamurt-<version>-store.msix to the release; it can also be run by hand, and the
-# package is then kept as the run's artifact "Tamurt-store-msix"; upload it in Partner Center (app 9PMQDTLJNLTZ > Packages). The Store
-# signs it. This build has TAMURT_STORE set: no GitHub updates (the Store updates it), and
-# Windows' own Startup apps setting instead of Tamurt's startup switch.
+# Builds Tamurt's Microsoft Store package (MSIX) for Partner Center. Each release runs it, and it
+# can also be run by hand. The package names the Store publisher, so it is not published: it goes
+# to the draft release "store-v<version>", which only the repository's owner can see. Upload it in
+# Partner Center (app 9PMQDTLJNLTZ > Packages); the Store signs it. This build has TAMURT_STORE
+# set: no GitHub updates (the Store updates it), and Windows' own Startup apps setting instead of
+# Tamurt's startup switch.
+#
+# Repository secrets, both from Partner Center > Product identity:
+#   STORE_IDENTITY_NAME    Package/Identity/Name
+#   STORE_PUBLISHER_NAME   Package/Properties/PublisherDisplayName
 name: Store package
 
 on:
   workflow_dispatch:
-  # the Release workflow calls this too, and the package is then attached to the release
   workflow_call:
-    inputs:
-      release:
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -38,13 +38,17 @@ jobs:
         run: npx tauri build --config tauri.ci.conf.json --no-bundle
       - name: Pack the MSIX
         shell: pwsh
+        env:
+          IDENTITY_NAME: ${{ secrets.STORE_IDENTITY_NAME }}
+          PUBLISHER_NAME: ${{ secrets.STORE_PUBLISHER_NAME }}
         run: |
+          if (-not $env:IDENTITY_NAME -or -not $env:PUBLISHER_NAME) { throw "STORE_IDENTITY_NAME or STORE_PUBLISHER_NAME is empty, so the Store would refuse the package. Add both under Settings > Secrets and variables > Actions, with the values from Partner Center > Product identity." }
           $v = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
           New-Item -ItemType Directory pkg | Out-Null
           Copy-Item target\release\tamurt.exe pkg\
           Copy-Item store\Assets pkg\Assets -Recurse
           # the Store wants four version numbers, the last one 0
-          (Get-Content store\AppxManifest.xml -Raw).Replace("__VERSION__", "$v.0") | Set-Content pkg\AppxManifest.xml -Encoding utf8
+          (Get-Content store\AppxManifest.xml -Raw).Replace("__VERSION__", "$v.0").Replace("__IDENTITY_NAME__", $env:IDENTITY_NAME).Replace("__PUBLISHER_NAME__", $env:PUBLISHER_NAME) | Set-Content pkg\AppxManifest.xml -Encoding utf8
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $makeappx) { throw "makeappx.exe was not found: the Windows SDK is missing on this runner. Install it (for example with the microsoft/setup-msbuild action) and run again." }
           # resources.pri lets Windows pick the right icon size and the unplated taskbar icons;
@@ -57,16 +61,19 @@ jobs:
           & $makeappx.FullName pack /d pkg /p "Tamurt-$v-store.msix" /o
           if ($LASTEXITCODE -ne 0) { throw "makeappx could not pack the MSIX (exit $LASTEXITCODE). Check store\AppxManifest.xml and the files in store\Assets." }
           Get-Item "Tamurt-$v-store.msix" | Format-List Name, Length
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tamurt-store-msix
-          path: Tamurt-*-store.msix
-          if-no-files-found: error
-      - name: Attach the package to the release
-        if: inputs.release
+      # not an artifact: anyone signed in to GitHub can download those from a public repository
+      - name: Keep the package in a draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $v = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
-          gh release upload "v$v" "Tamurt-$v-store.msix" --clobber -R ${{ github.repository }}
+          $tag = "store-v$v"
+          $drafts = gh release list -R ${{ github.repository }} --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName'
+          if ($LASTEXITCODE -ne 0) { throw "The releases could not be listed (exit $LASTEXITCODE). Check that this job has contents: write, then run it again." }
+          if ($drafts -contains $tag) {
+            gh release upload $tag "Tamurt-$v-store.msix" --clobber -R ${{ github.repository }}
+          } else {
+            gh release create $tag "Tamurt-$v-store.msix" --draft --title "Microsoft Store package $v (private, do not publish)" --notes "Upload this file in Partner Center. Keep this release a draft." -R ${{ github.repository }}
+          }
+          if ($LASTEXITCODE -ne 0) { throw "The package could not be saved to the draft release $tag (exit $LASTEXITCODE). Check that this job has contents: write, then run it again." }
