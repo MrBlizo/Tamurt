@@ -1078,18 +1078,58 @@ pub async fn calendar_sync_on(app: tauri::AppHandle, state: State<'_, AppState>,
     Ok(msg)
 }
 
+/// Adds a CalDAV / CardDAV account (iCloud, Nextcloud, Fastmail...) and syncs it once.
+#[tauri::command]
+pub async fn dav_add(app: tauri::AppHandle, state: State<'_, AppState>, name: String, calendars: String, contacts: String, username: String, password: String) -> R<String> {
+    let path = state.db_path.clone();
+    let (id, msg) = blocking(move || crate::dav::add(&db::open(&path)?, &name, &calendars, &contacts, &username, &password)).await?;
+    let _ = tauri::Emitter::emit(&app, "calendar-changed", id);
+    Ok(msg)
+}
+
+/// A new name or password for a CalDAV account.
+#[tauri::command]
+pub async fn dav_change(state: State<'_, AppState>, id: i64, name: String, password: String) -> R<()> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        if !password.is_empty() {
+            let mut acc = db::account(&c, id)?;
+            acc.password = password.clone();
+            crate::dav::check(&acc)?;
+            c.execute("UPDATE accounts SET password=?2 WHERE id=?1 AND kind='dav'", params![id, crate::secrets::seal(&password)?]).map_err(err)?;
+        }
+        c.execute("UPDATE accounts SET name=?2 WHERE id=?1 AND kind='dav'", params![id, name.trim()]).map_err(err)?;
+        Ok(())
+    })
+    .await
+}
+
+/// Subscribes to a calendar on the web; returns how many events it has.
+#[tauri::command]
+pub async fn web_calendar_add(app: tauri::AppHandle, state: State<'_, AppState>, url: String, name: String) -> R<usize> {
+    let path = state.db_path.clone();
+    let (_, n) = blocking(move || crate::dav::subscribe(&db::open(&path)?, &url, &name)).await?;
+    let _ = tauri::Emitter::emit(&app, "calendar-changed", 0);
+    Ok(n)
+}
+
 /// Stops syncing the account's calendar; its copy in Tamurt is removed (the server keeps it).
 #[tauri::command]
 pub async fn calendar_sync_off(state: State<'_, AppState>, account_id: i64) -> R<()> {
     let path = state.db_path.clone();
-    blocking(move || crate::calsync::turn_off(&db::open(&path)?, account_id)).await
+    blocking(move || {
+        let c = db::open(&path)?;
+        if db::account(&c, account_id)?.kind == "dav" { crate::dav::remove(&c, account_id) } else { crate::calsync::turn_off(&c, account_id) }
+    })
+    .await
 }
 
 /// Syncs every synced calendar now; returns the problems, if any.
 #[tauri::command]
 pub async fn calendar_sync_now(app: tauri::AppHandle, state: State<'_, AppState>) -> R<Vec<String>> {
     let path = state.db_path.clone();
-    let errors = blocking(move || Ok(crate::calsync::sync_all(&db::open(&path)?).1)).await?;
+    let errors = blocking(move || Ok(crate::calsync::sync_all(&db::open(&path)?, 60_000).1)).await?;
     let _ = tauri::Emitter::emit(&app, "calendar-changed", 0);
     Ok(errors)
 }

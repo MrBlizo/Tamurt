@@ -51,20 +51,20 @@ pub struct Answer {
     pub calendar: String,
 }
 
-struct Prop<'a> {
-    name: String,
-    params: Vec<(String, String)>,
-    value: &'a str,
+pub(crate) struct Prop<'a> {
+    pub name: String,
+    pub params: Vec<(String, String)>,
+    pub value: &'a str,
 }
 
 impl Prop<'_> {
-    fn param(&self, k: &str) -> &str {
+    pub fn param(&self, k: &str) -> &str {
         self.params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("")
     }
 }
 
 /// Long lines are folded: a line that starts with a space continues the one before.
-fn unfold(text: &str) -> Vec<String> {
+pub(crate) fn unfold(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for l in text.lines() {
         match (l.strip_prefix(' ').or_else(|| l.strip_prefix('\t')), out.last_mut()) {
@@ -76,7 +76,7 @@ fn unfold(text: &str) -> Vec<String> {
 }
 
 /// NAME;PARAM=value;PARAM="quoted: value":VALUE
-fn prop(line: &str) -> Option<Prop<'_>> {
+pub(crate) fn prop(line: &str) -> Option<Prop<'_>> {
     let (mut quoted, mut cuts, mut colon) = (false, vec![], None);
     for (i, c) in line.char_indices() {
         match c {
@@ -102,7 +102,7 @@ fn prop(line: &str) -> Option<Prop<'_>> {
     Some(Prop { name, params, value: line[colon + 1..].trim_end() })
 }
 
-fn plain(v: &str) -> String {
+pub(crate) fn plain(v: &str) -> String {
     let mut out = String::new();
     let mut it = v.chars();
     while let Some(c) = it.next() {
@@ -137,7 +137,7 @@ fn status_of(partstat: &str) -> String {
 
 /// A zone by its name in the file: "Europe/Zurich", Outlook's "W. Europe Standard Time", or
 /// "/mozilla.org/20050126_1/Europe/Zurich".
-fn zone(id: &str) -> Option<chrono_tz::Tz> {
+pub(crate) fn zone(id: &str) -> Option<chrono_tz::Tz> {
     let id = id.trim().trim_matches('"');
     if let Ok(z) = id.parse() {
         return Some(z);
@@ -169,7 +169,7 @@ fn offset_in_file(lines: &[String], id: &str) -> Option<i64> {
 }
 
 /// (time in ms, whether it is a whole day)
-fn when(p: &Prop, lines: &[String]) -> Option<(i64, bool)> {
+pub(crate) fn when(p: &Prop, lines: &[String]) -> Option<(i64, bool)> {
     let v = p.value.trim();
     if v.len() == 8 {
         return Some((crate::calsync::local_midnight(NaiveDate::parse_from_str(v, "%Y%m%d").ok()?), true));
@@ -196,7 +196,7 @@ fn when(p: &Prop, lines: &[String]) -> Option<(i64, bool)> {
 }
 
 /// "P1DT2H30M" in milliseconds.
-fn duration(v: &str) -> i64 {
+pub(crate) fn duration(v: &str) -> i64 {
     let (mut total, mut n) = (0i64, 0i64);
     for c in v.chars() {
         let unit = match c {
@@ -355,7 +355,7 @@ pub fn read(text: &str, mine: &[String]) -> Option<Invite> {
 }
 
 /// At most 75 bytes on a line; what follows starts with a space.
-fn fold(line: &str, out: &mut String) {
+pub(crate) fn fold(line: &str, out: &mut String) {
     let mut room = 75;
     for c in line.chars() {
         if c.len_utf8() > room {

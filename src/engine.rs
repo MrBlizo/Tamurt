@@ -67,7 +67,7 @@ pub fn start(app: AppHandle, db_path: PathBuf) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(12));
         if let Ok(c) = db::open(&path_c) {
-            let (n, errors) = crate::calsync::sync_all(&c);
+            let (n, errors) = crate::calsync::sync_all(&c, crate::dav::WEB_AGE);
             errors.iter().for_each(|e| eprintln!("calendar sync: {e}"));
             if n > 0 {
                 let _ = app_c.emit("calendar-changed", 0);
@@ -232,7 +232,7 @@ pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
         }
     }
     crate::tray::announce(&fresh, &crate::notify::choice(&c));
-    let _ = crate::calsync::sync_all(&c);
+    let _ = crate::calsync::sync_all(&c, crate::dav::WEB_AGE);
     Ok(fresh.len())
 }
 

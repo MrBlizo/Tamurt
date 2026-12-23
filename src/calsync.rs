@@ -38,6 +38,9 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 /// "google-calendar" or "microsoft-calendar" for accounts that can sync their calendar.
 pub fn provider_for(acc: &Account) -> Option<&'static str> {
+    if acc.kind == "dav" {
+        return Some("dav");
+    }
     match acc.oauth_provider.as_str() {
         "google" => Some("google-calendar"),
         "microsoft" => Some("microsoft-calendar"),
@@ -183,19 +186,14 @@ pub fn google_event(v: &Value) -> Option<Remote> {
 }
 
 fn rrule(d: &Value) -> Option<String> {
-    let until = d["repeatUntil"]
-        .as_i64()
-        .and_then(|u| Utc.timestamp_millis_opt(u).single())
-        .map(|t| format!(";UNTIL={}", t.format("%Y%m%dT235959Z")))
-        .unwrap_or_default();
-    Some(match d["repeat"].as_str()? {
-        "daily" => format!("RRULE:FREQ=DAILY{until}"),
-        "weekdays" => format!("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR{until}"),
-        "weekly" => format!("RRULE:FREQ=WEEKLY{until}"),
-        "monthly" => format!("RRULE:FREQ=MONTHLY{until}"),
-        "yearly" => format!("RRULE:FREQ=YEARLY{until}"),
-        _ => return None,
-    })
+    let rule = crate::ical::rule_of(d)?;
+    // Google counts the last day with the time of the event in it
+    Some(format!("RRULE:{}", match (rule.split_once(";UNTIL="), d["repeatUntil"].as_i64()) {
+        (Some((head, _)), Some(u)) if d["allDay"].as_bool() != Some(true) && Local.timestamp_millis_opt(u).single().is_some_and(|t| t.format("%H%M%S").to_string() == "235959") => {
+            format!("{head};UNTIL={}", Utc.timestamp_millis_opt(u).single()?.format("%Y%m%dT235959Z"))
+        }
+        _ => rule,
+    }))
 }
 
 /// The time zone this device is in, by name (Europe/Zurich); UTC if it can't be told.
@@ -310,21 +308,8 @@ pub fn graph_body_in(d: &Value, zone: &str, clock: impl Fn(i64) -> NaiveDateTime
     });
     // the repeats are counted in the same zone as the times
     let first = if all_day { local_date(start) } else { clock(start).date() };
-    let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-    let pattern = match d["repeat"].as_str().unwrap_or("none") {
-        "daily" => Some(json!({ "type": "daily", "interval": 1 })),
-        "weekdays" => Some(json!({ "type": "weekly", "interval": 1, "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"] })),
-        "weekly" => Some(json!({ "type": "weekly", "interval": 1, "daysOfWeek": [days[first.weekday().num_days_from_sunday() as usize]] })),
-        "monthly" => Some(json!({ "type": "absoluteMonthly", "interval": 1, "dayOfMonth": first.day() })),
-        "yearly" => Some(json!({ "type": "absoluteYearly", "interval": 1, "dayOfMonth": first.day(), "month": first.month() })),
-        _ => None,
-    };
-    if let Some(p) = pattern {
-        let range = match d["repeatUntil"].as_i64() {
-            Some(u) => json!({ "type": "endDate", "startDate": first.format("%Y-%m-%d").to_string(), "endDate": local_date(u).format("%Y-%m-%d").to_string() }),
-            None => json!({ "type": "noEnd", "startDate": first.format("%Y-%m-%d").to_string() }),
-        };
-        b["recurrence"] = json!({ "pattern": p, "range": range });
+    if let Some(r) = crate::series::graph_recurrence(d, first) {
+        b["recurrence"] = r;
     }
     b
 }
@@ -441,7 +426,7 @@ pub struct Outcome {
 pub fn apply_remote(d: &mut Value, r: &Remote) -> bool {
     let new = json!({
         "title": r.title, "location": r.location, "description": r.description,
-        "start": r.start, "end": r.end, "allDay": r.all_day, "reminder": r.reminder,
+        "start": r.start, "end": r.end, "allDay": r.all_day, "reminder": r.reminder, "series": r.series,
     });
     let mut changed = false;
     for (k, v) in new.as_object().unwrap() {
@@ -508,6 +493,11 @@ pub fn merge(conn: &Connection, cal: i64, remote: &[Remote], window: (i64, i64))
     Ok(out)
 }
 
+/// Whether this account's calendar is syncing right now.
+pub fn busy(account_id: i64) -> bool {
+    BUSY.lock().ok().is_some_and(|b| b.as_ref().is_some_and(|b| b.contains(&account_id)))
+}
+
 /// Sends Tamurt's changes, then brings in the server's events.
 pub fn sync_account(conn: &Connection, acc: &Account) -> R<Outcome> {
     {
@@ -516,7 +506,11 @@ pub fn sync_account(conn: &Connection, acc: &Account) -> R<Outcome> {
             return Ok(Outcome::default());
         }
     }
-    let r = sync_inner(conn, acc);
+    let r = if acc.kind == "dav" {
+        crate::dav::sync(conn, acc).map(|(c, notes)| Outcome { sent: 0, added: c.added, changed: c.changed, removed: c.removed, notes })
+    } else {
+        sync_inner(conn, acc)
+    };
     if let Ok(mut b) = BUSY.lock() {
         b.get_or_insert_with(HashSet::new).remove(&acc.id);
     }
@@ -598,34 +592,50 @@ fn owner(conn: &Connection, id: i64) -> Option<(i64, String, Value)> {
 /// An event, task or contact of a synced account was saved in Tamurt: mark it to be sent.
 /// Returns the account to sync, if any.
 pub fn note_saved(conn: &Connection, id: i64) -> Option<i64> {
-    let (account, _, mut d) = owner(conn, id)?;
-    d["dirty"] = json!(true);
-    conn.execute("UPDATE records SET data=?2 WHERE id=?1", params![id, d.to_string()]).ok()?;
+    let (account, _, d) = owner(conn, id)?;
+    // a changed day travels in the file of its repeating event
+    let id = d["partOf"].as_i64().unwrap_or(id);
+    conn.execute("UPDATE records SET data=json_set(data,'$.dirty',json('true')) WHERE id=?1", params![id]).ok()?;
     Some(account)
 }
 
 /// An event, task or contact is about to be deleted in Tamurt: remember to delete it on the server too.
 pub fn note_deleting(conn: &Connection, id: i64) -> Option<i64> {
     let (account, kind, d) = owner(conn, id)?;
+    if let Some(master) = d["partOf"].as_i64() {
+        return note_saved(conn, master);
+    }
     let remote = d["remoteId"].as_str().unwrap_or("");
     if !remote.is_empty() {
-        let data = json!({ "accountId": account, "remoteId": remote, "what": kind, "list": d["remoteList"].as_str().unwrap_or("") });
+        let home: String = conn
+            .query_row("SELECT COALESCE(json_extract(h.data,'$.sync.href'),'') FROM records r JOIN records h ON h.id=r.parent_id WHERE r.id=?1", [id], |r| r.get(0))
+            .unwrap_or_default();
+        let data = json!({ "home": home, "accountId": account, "remoteId": remote, "what": kind, "list": d["remoteList"].as_str().unwrap_or("") });
         db::save_record(conn, &Record { id: 0, kind: "caldel".into(), parent_id: 0, data }).ok()?;
     }
     Some(account)
 }
 
 /// Syncs every account that has calendar sync on; returns how many accounts synced.
-pub fn sync_all(conn: &Connection) -> (usize, Vec<String>) {
+/// Web calendars are fetched again when their copy is older than `web_age` milliseconds.
+pub fn sync_all(conn: &Connection, web_age: i64) -> (usize, Vec<String>) {
     let mut n = 0;
     let mut errors = vec![];
     for acc in db::accounts(conn).unwrap_or_default().into_iter().filter(|a| a.calendar_sync && !crate::notify::paused(conn, a.id)) {
         match sync_account(conn, &acc) {
-            Ok(_) => n += 1,
-            Err(e) => errors.push(format!("{}: {e}", acc.email)),
+            Ok(o) => {
+                n += 1;
+                if acc.kind == "dav" {
+                    errors.extend(o.notes.into_iter().map(|p| format!("{}: {p}", acc.name)));
+                }
+            }
+            Err(e) => errors.push(format!("{}: {e}", if acc.email.is_empty() { &acc.name } else { &acc.email })),
         }
     }
-    (n, errors)
+    // calendars on the web, a few times a day
+    let (m, e) = crate::dav::refresh_due(conn, web_age);
+    errors.extend(e);
+    (n + m, errors)
 }
 
 #[cfg(test)]

@@ -979,7 +979,12 @@ pub async fn search_server(state: State<'_, AppState>, q: crate::search::SearchQ
 
 #[tauri::command]
 pub fn list_records(state: State<AppState>, kind: String) -> R<Vec<Record>> {
-    db::records(&*conn!(state), &kind)
+    let mut l = db::records(&*conn!(state), &kind)?;
+    // the server's own file of an event or contact is for syncing, not for the screen
+    for r in &mut l {
+        r.data.as_object_mut().map(|o| o.remove("file"));
+    }
+    Ok(l)
 }
 
 /// After an event in a synced calendar changes in Tamurt, the account's calendar syncs
@@ -991,6 +996,13 @@ fn sync_calendar_soon(app: &tauri::AppHandle, path: std::path::PathBuf, account_
         let Ok(acc) = db::account(&c, account_id) else { return };
         if !acc.calendar_sync {
             return;
+        }
+        // a sync that is already running may have passed this change by
+        for _ in 0..60 {
+            if !crate::calsync::busy(account_id) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
         if let Err(e) = crate::calsync::sync_account(&c, &acc) {
             eprintln!("calendar sync: {e}");
@@ -1013,8 +1025,14 @@ pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -
                 sync_calendar_soon(&app, state.db_path.clone(), account);
             }
             if let Some(o) = rec.data.as_object_mut() {
-                o.remove("remoteId");
+                for k in ["remoteId", "etag", "file", "uid", "series", "remoteList"] {
+                    o.remove(k);
+                }
             }
+            // the changed days of a repeating event move with it
+            c.execute("UPDATE records SET parent_id=?2 WHERE kind='event' AND json_extract(data,'$.partOf')=?1", params![rec.id, rec.parent_id]).map_err(err)?;
+        } else {
+            keep_server_fields(&c, &mut rec);
         }
     }
     let id = db::save_record(&c, &rec)?;
@@ -1024,6 +1042,114 @@ pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -
         }
     }
     Ok(id)
+}
+
+/// What only syncing sets stays as it is in the database: the window may hold an older copy.
+fn keep_server_fields(c: &Connection, rec: &mut Record) {
+    let old: String = c.query_row("SELECT data FROM records WHERE id=?1", [rec.id], |r| r.get(0)).unwrap_or_default();
+    let old: Value = serde_json::from_str(&old).unwrap_or(Value::Null);
+    if let Some(o) = rec.data.as_object_mut() {
+        for k in ["remoteId", "etag", "file", "uid", "series", "remoteList", "partOf", "origStart", "onlyDay"] {
+            if let Some(v) = old.get(k) {
+                o.insert(k.into(), v.clone());
+            }
+        }
+    }
+}
+
+/// One day, this and later days, or all days of a repeating event (series.rs). `data` null deletes.
+#[tauri::command]
+pub async fn change_series(app: tauri::AppHandle, state: State<'_, AppState>, id: i64, day: i64, scope: String, data: Option<Value>) -> R<()> {
+    let path = state.db_path.clone();
+    let p2 = path.clone();
+    let account = crate::send::blocking(move || crate::series::change(&db::open(&p2)?, id, day, &scope, data.as_ref())).await?;
+    if let Some(a) = account {
+        sync_calendar_soon(&app, path, a);
+    }
+    Ok(())
+}
+
+/// How the repeating event behind one of its days (Google, Outlook) repeats.
+#[tauri::command]
+pub async fn series_master(state: State<'_, AppState>, id: i64) -> R<Value> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || crate::series::master_of(&db::open(&path)?, id)).await
+}
+
+/// Adds the events of an .ics file to a calendar; an event that is already there is updated.
+#[tauri::command]
+pub fn import_calendar(app: tauri::AppHandle, state: State<AppState>, calendar_id: i64, text: String) -> R<usize> {
+    let c = conn!(state);
+    let (n, account) = import_ics(&c, calendar_id, &text)?;
+    if let Some(a) = account {
+        sync_calendar_soon(&app, state.db_path.clone(), a);
+    }
+    Ok(n)
+}
+
+pub(crate) fn import_ics(c: &Connection, calendar_id: i64, text: &str) -> R<(usize, Option<i64>)> {
+    let entries = crate::ical::entries(text);
+    if entries.is_empty() {
+        return Err("There are no events or tasks in this file. Choose an .ics calendar file.".into());
+    }
+    let tx = c.unchecked_transaction().map_err(err)?;
+    let mut here: std::collections::HashMap<(String, i64), i64> = Default::default();
+    for kind in ["event", "task"] {
+        for r in db::records(c, kind)?.into_iter().filter(|r| r.parent_id == calendar_id) {
+            if let Some(u) = r.data["uid"].as_str().filter(|u| !u.is_empty()) {
+                here.insert((u.to_string(), r.data["origStart"].as_i64().unwrap_or(0)), r.id);
+            }
+        }
+    }
+    let mut masters: std::collections::HashMap<String, i64> = Default::default();
+    let (mut n, mut account) = (0, None);
+    for days in [false, true] {
+        for e in entries.iter().filter(|e| e.orig.is_some() == days) {
+            let mut d = e.data.clone();
+            d["uid"] = Value::from(e.uid.clone());
+            if let Some(at) = e.orig {
+                let Some(m) = masters.get(&e.uid) else { continue };
+                d["partOf"] = Value::from(*m);
+                d["origStart"] = Value::from(at);
+            }
+            let mut rec = Record { id: here.get(&(e.uid.clone(), e.orig.unwrap_or(0))).copied().filter(|_| !e.uid.is_empty()).unwrap_or(0), kind: if e.task { "task" } else { "event" }.into(), parent_id: calendar_id, data: d };
+            if rec.id > 0 {
+                keep_server_fields(c, &mut rec);
+            }
+            let id = db::save_record(c, &rec)?;
+            if !days {
+                masters.insert(e.uid.clone(), id);
+            }
+            account = crate::calsync::note_saved(c, id).or(account);
+            n += 1;
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok((n, account))
+}
+
+/// A calendar as one .ics file in Downloads; returns where it is.
+#[tauri::command]
+pub fn export_calendar(state: State<AppState>, calendar_id: i64) -> R<String> {
+    let (name, text) = {
+        let c = conn!(state);
+        let name: String = c.query_row("SELECT json_extract(data,'$.name') FROM records WHERE id=?1", [calendar_id], |r| r.get(0)).map_err(err)?;
+        (name, export_ics(&c, calendar_id)?)
+    };
+    write_text_file(format!("{name}.ics"), text)
+}
+
+pub(crate) fn export_ics(c: &Connection, calendar_id: i64) -> R<String> {
+    let mut list = vec![];
+    for kind in ["event", "task"] {
+        let all: Vec<Record> = db::records(c, kind)?.into_iter().filter(|r| r.parent_id == calendar_id).collect();
+        let uid = |r: &Record| r.data["uid"].as_str().filter(|u| !u.is_empty()).map(String::from).unwrap_or_else(|| format!("{}@tamurt", r.id));
+        for r in &all {
+            let master = r.data["partOf"].as_i64().and_then(|m| all.iter().find(|x| x.id == m));
+            list.push(crate::ical::Entry { uid: master.map(uid).unwrap_or_else(|| uid(r)), orig: master.and(r.data["origStart"].as_i64()), task: kind == "task", data: r.data.clone() });
+        }
+    }
+    Ok(crate::ical::export(&list))
 }
 
 #[tauri::command]
@@ -1040,6 +1166,9 @@ pub fn delete_record(app: tauri::AppHandle, state: State<AppState>, id: i64) -> 
         }
         "calendar" => {
             c.execute("DELETE FROM records WHERE kind IN ('event','task') AND parent_id=?1", [id]).map_err(err)?;
+        }
+        "event" => {
+            c.execute("DELETE FROM records WHERE kind='event' AND json_extract(data,'$.partOf')=?1", [id]).map_err(err)?;
         }
         _ => {}
     }

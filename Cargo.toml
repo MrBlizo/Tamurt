@@ -53,6 +53,8 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 pdf-extract = "0.12"
 flate2 = "1"
 fs2 = "0.4"
+# answers of CalDAV and CardDAV servers
+roxmltree = "0.21"
 calamine = { version = "0.40.0", features = ["dates"] }
 
 # desktop only: updates from GitHub, restart, start with Windows, one window at a time

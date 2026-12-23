@@ -1,3 +1,4 @@
+import { starts } from "./recur";
 import { useEffect, useState } from "react";
 export const DAY = 86_400_000;
 
@@ -212,35 +213,38 @@ export function fromLocalInput(s: string) {
 
 export interface EventData {
   title: string; location: string; start: number; end: number; allDay: boolean;
-  repeat: "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly"; repeatUntil?: number | null;
-  reminder: number | null; description: string; status?: string; category?: string;
+  repeat: "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly" | "custom"; repeatUntil?: number | null;
+  /** how a "custom" event repeats (iCalendar's RRULE without its end date) */
+  rrule?: string;
+  /** days taken out of a repeating event, by their planned start */
+  skip?: number[];
+  /** the time zone whose clocks a repeating event follows */
+  zone?: string;
+  /** a changed day: the repeating event it belongs to, and when it was planned */
+  partOf?: number; origStart?: number;
+  /** one day of a repeating event that Google or Outlook spreads out */
+  series?: string;
+  reminder: number | null; description: string; status?: string; category?: string; uid?: string;
 }
-export interface Occurrence { recId: number; calId: number; data: EventData; start: number; end: number; key: string }
+/** plan: when this day of a repeating event was planned */
+export interface Occurrence { recId: number; calId: number; data: EventData; start: number; end: number; key: string; plan: number; repeats: boolean }
 
 export function expandEvents(events: { id: number; parentId: number; data: EventData }[], from: number, to: number): Occurrence[] {
   const out: Occurrence[] = [];
+  // days that were changed stand as events of their own
+  const moved = new Map<number, Set<number>>();
+  for (const e of events) if (e.data.partOf != null && e.data.origStart != null) { if (!moved.has(e.data.partOf)) moved.set(e.data.partOf, new Set()); moved.get(e.data.partOf)!.add(e.data.origStart); }
   for (const e of events) {
     const d = e.data;
+    if (d.status === "cancelled") continue;
     const len = Math.max(d.end - d.start, 0);
-    const until = d.repeatUntil || Infinity;
     if (!d.repeat || d.repeat === "none") {
-      if (d.start < to && d.start + Math.max(len, 1) > from) out.push({ recId: e.id, calId: e.parentId, data: d, start: d.start, end: d.end, key: `${e.id}` });
+      if (d.start < to && d.start + Math.max(len, 1) > from) out.push({ recId: e.id, calId: e.parentId, data: d, start: d.start, end: d.end, key: `${e.id}`, plan: d.origStart ?? d.start, repeats: d.partOf != null || !!d.series });
       continue;
     }
-    const base = new Date(d.start);
-    let i = 0;
-    // jump close to the window for daily-ish repeats
-    for (let n = 0; n < 2000; n++) {
-      const s = new Date(base);
-      if (d.repeat === "daily" || d.repeat === "weekdays") s.setDate(base.getDate() + i);
-      else if (d.repeat === "weekly") s.setDate(base.getDate() + i * 7);
-      else if (d.repeat === "monthly") s.setMonth(base.getMonth() + i);
-      else if (d.repeat === "yearly") s.setFullYear(base.getFullYear() + i);
-      i++;
-      const st = s.getTime();
-      if (st >= to || st > until) break;
-      if (d.repeat === "weekdays" && (s.getDay() === 0 || s.getDay() === 6)) continue;
-      if (st + Math.max(len, 1) > from) out.push({ recId: e.id, calId: e.parentId, data: d, start: st, end: st + len, key: `${e.id}:${st}` });
+    const gone = moved.get(e.id);
+    for (const st of starts(d, from - Math.max(len, 1) + 1, to)) {
+      if (!gone?.has(st)) out.push({ recId: e.id, calId: e.parentId, data: d, start: st, end: st + len, key: `${e.id}:${st}`, plan: st, repeats: true });
     }
   }
   return out.sort((a, b) => a.start - b.start);
@@ -261,47 +265,6 @@ export function weekNumber(d: Date) {
   t.setUTCDate(t.getUTCDate() + 4 - day);
   const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
   return Math.ceil(((t.getTime() - y.getTime()) / DAY + 1) / 7);
-}
-
-export function parseIcs(text: string): Partial<EventData> | null {
-  const get = (k: string) => {
-    const m = text.match(new RegExp(`^${k}(;[^:]*)?:(.*)$`, "m"));
-    return m ? m[2].trim() : "";
-  };
-  const parseDt = (v: string) => {
-    const m = v.match(/^(\d{4})(\d{2})(\d{2})(T(\d{2})(\d{2})(\d{2})(Z)?)?/);
-    if (!m) return 0;
-    if (!m[4]) return new Date(+m[1], +m[2] - 1, +m[3]).getTime();
-    if (m[8]) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[5], +m[6], +m[7]);
-    return new Date(+m[1], +m[2] - 1, +m[3], +m[5], +m[6], +m[7]).getTime();
-  };
-  if (!/BEGIN:VEVENT/.test(text)) return null;
-  const s = get("DTSTART"), e = get("DTEND");
-  return {
-    title: get("SUMMARY") || "Event",
-    location: get("LOCATION"),
-    description: get("DESCRIPTION").replace(/\\n/g, "\n"),
-    start: parseDt(s),
-    end: parseDt(e) || parseDt(s) + 3600_000,
-    allDay: s.length === 8,
-    repeat: "none",
-    reminder: 15,
-  };
-}
-
-export function toIcs(events: { data: EventData }[]) {
-  const f = (t: number) => new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MrBlizo//Tamurt//EN"];
-  events.forEach((e, i) => {
-    lines.push("BEGIN:VEVENT", `UID:${e.data.start}-${i}@tamurt`, `DTSTART:${f(e.data.start)}`, `DTEND:${f(e.data.end)}`, `SUMMARY:${e.data.title}`);
-    if (e.data.location) lines.push(`LOCATION:${e.data.location}`);
-    if (e.data.description) lines.push(`DESCRIPTION:${e.data.description.replace(/\n/g, "\\n")}`);
-    const rr: Record<string, string> = { daily: "FREQ=DAILY", weekdays: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "FREQ=WEEKLY", monthly: "FREQ=MONTHLY", yearly: "FREQ=YEARLY" };
-    if (rr[e.data.repeat]) lines.push(`RRULE:${rr[e.data.repeat]}`);
-    lines.push("END:VEVENT");
-  });
-  lines.push("END:VCALENDAR");
-  return lines.join("\r\n");
 }
 
 // ---------------------------------------------------------------- vCard

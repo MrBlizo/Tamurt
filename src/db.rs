@@ -275,7 +275,8 @@ pub fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
         junk_mark_read: r.get::<_, i64>(22)? != 0,
         sort_order: r.get(23)?,
         focused: !r.get::<_, String>(24).unwrap_or_default().is_empty(),
-        calendar_sync: !r.get::<_, String>(25).unwrap_or_default().is_empty(),
+        // a CalDAV account has nothing but calendars and contacts
+        calendar_sync: r.get::<_, String>(4)? == "dav" || !r.get::<_, String>(25).unwrap_or_default().is_empty(),
     })
 }
 

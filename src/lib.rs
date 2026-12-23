@@ -31,6 +31,10 @@ mod notify;
 mod mailto;
 mod providers;
 mod invite;
+mod ical;
+mod vcard;
+mod dav;
+mod series;
 mod search;
 mod everyday;
 mod own_windows;
@@ -317,6 +321,13 @@ pub fn run() {
             send::calendar_sync_on,
             commands::take_shared,
             notify::pause_account,
+            commands::change_series,
+            commands::series_master,
+            commands::import_calendar,
+            commands::export_calendar,
+            send::dav_add,
+            send::dav_change,
+            send::web_calendar_add,
             mailto::default_mail_app,
             mailto::open_default_apps,
             send::calendar_sync_off,
