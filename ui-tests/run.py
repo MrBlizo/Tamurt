@@ -15,6 +15,8 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+import parts_19
+
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 MOCK = (ROOT / "ui-tests" / "mock-backend.js").read_text()
@@ -272,8 +274,7 @@ def main():
         check((banner.get_attribute("src") or "").startswith("data:") and banner.get_attribute("alt") == "", "a blocked internet picture is not loaded and shows no broken box")
         box = banner.bounding_box()
         check(box and round(box["width"]) == 300 and round(box["height"]) == 60, f"it keeps its place in the layout ({box})")
-        pbox = fr.locator("#pixel").bounding_box()
-        check(pbox is None or (pbox["width"] < 1 and pbox["height"] < 1), "a tracking pixel takes no space")
+        check(fr.locator("#pixel").count() == 0, "a tracking pixel is taken out")
         check(page.locator(".inline-images figure").count() == 1, "the picture shown in the text is not repeated under it")
         check(page.locator(".remote-bar button", has_text="Show pictures").count() == 1, "the privacy bar has a clear Show pictures button")
         shot(page, "14-pictures-blocked")
@@ -1215,6 +1216,7 @@ def main():
         shot(n6, "31-accent")
         n6.close()
         check(not errors, f"no page errors {errors[:2]}")
+        parts_19.run(browser, url, MOCK, check, shot)
         browser.close()
     httpd.shutdown()
     print(f"\n{len(failures)} failed" if failures else "\nall UI tests passed")

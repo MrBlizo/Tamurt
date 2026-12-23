@@ -56,7 +56,7 @@
   let cb = 1;
   const calls = [];
   const handlers = {
-    bootstrap: () => ({ accounts: allAccounts, folders: handlers.list_folders(), tags: [], identities: [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    bootstrap: () => ({ accounts: allAccounts, folders: handlers.list_folders(), tags: [], identities: window.__identities || [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     // ?trash=1: the first account also has a Trash (some checks count the folders)
     list_folders: () => folders.concat(new URLSearchParams(location.search).get("trash") ? [{ id: 99, accountId: 1, parentId: null, name: "Trash", role: "trash", remotePath: "Trash", favorite: false, sortOrder: 9, unread: 0, total: 0, size: 0 }] : []),
     list_accounts: () => allAccounts,
@@ -215,6 +215,7 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     convertFileSrc: (p) => p,
     invoke: async (cmd, args = {}) => {
       calls.push(cmd);
+      if (["delete_messages", "set_setting"].includes(cmd)) (window.__args = window.__args || []).push([cmd, JSON.parse(JSON.stringify(args || {}))]);
       const h = handlers[cmd];
       if (h) return h(args);
       if (cmd.startsWith("plugin:")) return null;
