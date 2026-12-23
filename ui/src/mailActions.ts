@@ -1,5 +1,6 @@
 import { api, Compose, errText, FullMessage, Identity, MsgHeader, Rec } from "./api";
 import { useApp } from "./store";
+import { buildDoc } from "./mailDoc";
 import { escapeHtml, fmtDate, normSubject, splitAddrs, addrOf, textToHtml, fillTemplate } from "./util";
 
 type App = ReturnType<typeof useApp>;
@@ -122,6 +123,21 @@ export function composeFromStored(app: App, m: FullMessage, asDraft: boolean): C
   };
 }
 
+/** A page for the printer: who, when, what, then the email as it is shown. */
+export async function printDoc(app: App, m: FullMessage): Promise<string> {
+  const from = m.fromAddr.toLowerCase();
+  const remote = app.setting<boolean>("privacy.remoteContent") || (app.setting<string[]>("privacy.remoteAllowed") || []).some((a) => from === a || (a.startsWith("@") && from.endsWith(a)));
+  const cids: Record<string, string> = {};
+  for (const a of m.attachments.filter((x) => x.contentId && x.mime.startsWith("image/") && x.size < 5_000_000)) {
+    const d = await api.attachment(a.id).catch(() => null);
+    if (d) cids[a.contentId!.toLowerCase()] = `data:${d.mime};base64,${d.dataB64}`;
+  }
+  const row = (k: string, v: string) => (v ? `<tr><th>${k}:</th><td>${escapeHtml(v)}</td></tr>` : "");
+  const head = `<title>${escapeHtml(m.subject)}</title><style>.pw-print th{text-align:right;vertical-align:top;padding-right:8px;color:#555;font-weight:500}.pw-print{margin-bottom:10px;font-size:13px}@media print{body{margin:0!important}}</style></head>`;
+  const table = `<table class="pw-print">${row("Subject", m.subject)}${row("From", m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr)}${row("Date", fmtDate(m.date, "full"))}${row("To", m.to)}${row("Cc", m.cc)}</table><hr>`;
+  return buildDoc(m, { remote, bodyAs: "html", dark: false, zoom: 100, cids }).replace("</head>", () => head).replace("<body>", () => `<body>${table}`);
+}
+
 export function useMailActions() {
   const app = useApp();
   const withErr = async (f: () => Promise<any>) => {
@@ -240,15 +256,12 @@ export function useMailActions() {
       await withErr(async () => {
         const m = await open(h.id);
         const w = document.createElement("iframe");
-        w.style.position = "fixed"; w.style.right = "0"; w.style.bottom = "0"; w.style.width = "0"; w.style.height = "0"; w.style.border = "0";
+        // the email is only printed: its scripts can't run, and nothing loads that the open email doesn't show
+        w.setAttribute("sandbox", "allow-same-origin allow-modals");
+        w.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+        w.srcdoc = await printDoc(app, m);
+        w.onload = () => { w.contentWindow?.focus(); w.contentWindow?.print(); setTimeout(() => w.remove(), 60_000); };
         document.body.appendChild(w);
-        const doc = w.contentDocument!;
-        doc.open();
-        doc.write(`<html><head><title>${escapeHtml(m.subject)}</title><style>body{font-family:Segoe UI,sans-serif;font-size:13px}table{margin-bottom:12px}th{text-align:right;padding-right:8px;color:#555}</style></head><body>
-          <table><tr><th>Subject:</th><td><b>${escapeHtml(m.subject)}</b></td></tr><tr><th>From:</th><td>${escapeHtml(m.fromName)} &lt;${escapeHtml(m.fromAddr)}&gt;</td></tr>
-          <tr><th>Date:</th><td>${fmtDate(m.date, "full")}</td></tr><tr><th>To:</th><td>${escapeHtml(m.to)}</td></tr></table><hr>${m.bodyHtml || textToHtml(m.bodyText)}</body></html>`);
-        doc.close();
-        setTimeout(() => { w.contentWindow?.print(); setTimeout(() => w.remove(), 1000); }, 200);
       });
     },
     createFilterFrom(h: MsgHeader) {

@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- a second lock: even if an email's code got into this page, its event handlers would not run -->
+    <meta http-equiv="Content-Security-Policy" content="script-src-attr 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <meta name="application-name" content="Tamurt" />
     <meta name="author" content="MrBlizo" />
     <title>Tamurt</title>

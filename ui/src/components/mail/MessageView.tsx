@@ -10,91 +10,12 @@ import { useMailActions } from "../../mailActions";
 import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, splitAddrs, nameOf, addrOf } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
+import { buildDoc } from "../../mailDoc";
 import { InviteCard, isInvite } from "./InviteCard";
 
 const REMOTE_RE = /(\b(src|background|poster)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:)/i;
 
-function plainToHtml(text: string) {
-  return escapeHtml(text)
-    .split("\n")
-    .map((l) => (/^(&gt;\s?)+/.test(l) ? `<span class="pwq">${l}</span>` : l))
-    .join("\n")
-    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>');
-}
-
-function simpleHtml(html: string) {
-  return html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/\sstyle\s*=\s*"[^"]*"/gi, "").replace(/\sstyle\s*=\s*'[^']*'/gi, "").replace(/<\/?(font|center)[^>]*>/gi, "");
-}
-
-const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-const isRemote = (v: string) => /^\s*(https?:)?\/\//i.test(v);
-
-/** Pictures the email shows inside its text ("cid:...") point to its attached copies. */
-export function fillInlineImages(html: string, cids: Record<string, string>) {
-  if (!Object.keys(cids).length) return html;
-  return html.replace(/cid:([^"'()\s>]+)/gi, (all, id: string) => {
-    let key = id;
-    try { key = decodeURIComponent(id); } catch { /* keep as is */ }
-    return cids[key.replace(/^<|>$/g, "").toLowerCase()] || all;
-  });
-}
-
-/** Blocked remote pictures become quiet empty space of their size, not broken-image boxes. */
-export function blockRemoteImages(html: string) {
-  return html
-    .replace(/<img\b[^>]*>/gi, (tag) => {
-      const src = /\ssrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
-      const v = src ? (src[2] ?? src[3] ?? src[4] ?? "") : "";
-      if (!src || !isRemote(v)) return tag;
-      const num = (n: string) => { const m = new RegExp(`\\s${n}\\s*=\\s*["']?(\\d+)`, "i").exec(tag); return m ? Number(m[1]) : 0; };
-      const w = num("width"), h = num("height");
-      const size = w && h ? `width:${w}px;height:${h}px;` : "width:0;height:0;";
-      let t = tag.replace(src[0], ` src="${BLANK}" data-pw-blocked="1"`).replace(/\ssrcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/\salt\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ' alt=""');
-      t = /\sstyle\s*=\s*"/i.test(t) ? t.replace(/(\sstyle\s*=\s*")/i, `$1${size}`) : t.replace(/^<img/i, `<img style="${size}"`);
-      return t;
-    })
-    .replace(/\sbackground\s*=\s*("\s*(https?:)?\/\/[^"]*"|'\s*(https?:)?\/\/[^']*')/gi, "");
-}
-
 const domainOf = (a: string) => (a.split("@")[1] || "").toLowerCase();
-
-/** colour set by the email itself: a CSS colour or background, or an old-style colour attribute */
-const OWN_COLOURS_RE = /(^|[\s;"'{])(color|background(-color)?)\s*:|\s(bgcolor|color|text)\s*=/i;
-
-export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remote: boolean; bodyAs: string; dark: boolean; zoom: number; cids?: Record<string, string> }) {
-  let inner: string;
-  if (opts.bodyAs === "plain" || !m.bodyHtml) inner = `<pre class="pw-plain">${plainToHtml(m.bodyText || "")}</pre>`;
-  else {
-    inner = opts.bodyAs === "simple" ? simpleHtml(m.bodyHtml) : m.bodyHtml;
-    inner = fillInlineImages(inner, opts.cids || {});
-    if (!opts.remote) inner = blockRemoteImages(inner);
-  }
-  const csp = opts.remote
-    ? "default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src *"
-    : "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:";
-  // an email that sets its own colours (most designed mail, and Outlook's black text) would
-  // be unreadable on a dark page: in dark mode it keeps a light page, as Thunderbird does
-  const ownColours = opts.bodyAs !== "plain" && !!m.bodyHtml && OWN_COLOURS_RE.test(inner);
-  const dark = opts.dark && !ownColours;
-  const fg = dark ? "#e3e6ec" : "#1d2330";
-  const bg = dark ? "#1b1f27" : "#ffffff";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
-<style>
-html{background:${bg}}
-body{font:14px/1.55 "Segoe UI",system-ui,sans-serif;color:${fg};margin:14px 22px 30px;word-wrap:break-word;zoom:${opts.zoom}%}
-blockquote{border-left:3px solid #0e9f9a;margin:8px 0;padding:2px 0 2px 12px;color:${dark ? "#aab2c0" : "#4b5566"}}
-.pw-quote-header{color:${dark ? "#aab2c0" : "#4b5566"};margin-top:12px}
-pre.pw-plain{white-space:pre-wrap;font-family:"Cascadia Mono",Consolas,monospace;font-size:13px}
-.pwq{color:#0e7c86}
-img{max-width:100%;height:auto}
-img[data-pw-blocked]{background:${dark ? "#262b34" : "#f1f3f6"};border-radius:3px}
-a{color:${dark ? "#6cc7f0" : "#1660c6"}}
-table.pw-fwd th{text-align:right;padding-right:6px;color:#667}
-.pw-signature{color:${dark ? "#98a1b0" : "#5d6777"}}
-::selection{background:#bde4e2}
-</style></head><body>${inner}</body></html>`;
-}
-
 
 function AddressList({ label, value }: { label: string; value: string }) {
   const app = useApp();

@@ -4,6 +4,7 @@ import {
   MoreHorizontal, Send, ChevronDown, AlarmClock, Paperclip, Save, BookUser, SpellCheck, Bold, Italic, Underline, List, ListOrdered, Indent, Outdent,
   AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette,
 } from "lucide-react";
+import { cleanHtml, restoreRemote } from "../cleanHtml";
 import { api, Compose as ComposeData, ComposeAttachment, errText, Rec } from "../api";
 import { timeChoices, whenText } from "./Productivity";
 import { PhoneTopBar } from "./Phone";
@@ -161,7 +162,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
 
   useEffect(() => {
     if (editor.current && data.isHtml) {
-      editor.current.innerHTML = init.bodyHtml || "<p><br></p>";
+      editor.current.innerHTML = cleanHtml(init.bodyHtml, { remote: app.setting<boolean>("privacy.remoteContent") }) || "<p><br></p>";
       const f = app.setting<string>("compose.font");
       editor.current.style.fontFamily = f;
       editor.current.style.color = app.setting<string>("compose.color");
@@ -181,7 +182,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     // swap the signature
     if (editor.current && data.isHtml) {
       const sig = editor.current.querySelector(".pw-signature");
-      const html = signatureHtml(x.r.data);
+      const html = cleanHtml(signatureHtml(x.r.data), { remote: true });
       if (sig) { if (html) sig.outerHTML = html; else sig.remove(); }
       else if (html) editor.current.insertAdjacentHTML("beforeend", html);
     }
@@ -201,7 +202,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
 
   const collect = (): ComposeData => {
     const d = dataRef.current;
-    const html = d.isHtml && editor.current ? editor.current.innerHTML : d.bodyHtml;
+    const html = d.isHtml && editor.current ? restoreRemote(editor.current.innerHTML) : d.bodyHtml;
     return { ...d, bodyHtml: html, bodyText: d.isHtml ? "" : d.bodyText };
   };
 
