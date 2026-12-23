@@ -141,11 +141,9 @@ pub fn conversations(c: &Connection, folder_ids: &[i64]) -> R<Vec<MsgHeader>> {
 
 /// Opens a message. If only its headers are stored so far, the full message
 /// is downloaded first (the background download had not reached it yet).
-fn told(id: i64, done: i64, all: i64) {
-    if let Some(app) = crate::app_handle() {
-        use tauri::Emitter;
-        let _ = app.emit("mail-download", serde_json::json!({ "id": id, "done": done, "all": all }));
-    }
+fn told(app: &tauri::AppHandle, id: i64, done: i64, all: i64) {
+    use tauri::Emitter;
+    let _ = app.emit("mail-download", serde_json::json!({ "id": id, "done": done, "all": all }));
 }
 
 /// What Tamurt has of an email right now: at least who, when and about what, while its text
@@ -175,7 +173,7 @@ pub async fn download_emails(state: State<'_, AppState>, ids: Vec<i64>) -> R<()>
 }
 
 #[tauri::command]
-pub async fn get_message(state: State<'_, AppState>, id: i64) -> R<FullMessage> {
+pub async fn get_message(app: tauri::AppHandle, state: State<'_, AppState>, id: i64) -> R<FullMessage> {
     let path = state.db_path.clone();
     crate::send::blocking(move || {
         let c = db::open(&path)?;
@@ -184,7 +182,7 @@ pub async fn get_message(state: State<'_, AppState>, id: i64) -> R<FullMessage> 
         if body_state == 0 {
             if let Ok(acc) = db::account(&c, acc_id) {
                 if acc.kind == "imap" {
-                    if let Err(e) = net::fetch_body_now(&c, &acc, id, &|done, all| told(id, done, all)) {
+                    if let Err(e) = net::fetch_body_now(&c, &acc, id, &|done, all| told(&app, id, done, all)) {
                         let mut m = db::full_message(&c, id)?;
                         if m.body_html.is_empty() && m.body_text.is_empty() {
                             m.body_text = format!("This message hasn't been downloaded yet, and Tamurt couldn't reach the mail server just now.\n\n{e}");
