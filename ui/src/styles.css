@@ -1244,3 +1244,9 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 @keyframes arriving { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .files-away { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; background: var(--surface2); }
 .files-away > svg { flex: none; color: var(--muted); }
+
+/* the same settings on all devices */
+.sync-now { margin: 4px 0 10px; } .sync-now span { display: inline-flex; align-items: center; gap: 7px; } .sync-now svg { color: var(--accent); flex: none; }
+.sync-code-out { display: block; width: 100%; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface2); color: var(--text); font: 600 17px/1.6 "Cascadia Mono", Consolas, "Roboto Mono", monospace; letter-spacing: .04em; cursor: copy; user-select: text; overflow-wrap: anywhere; }
+.sync-code ol { padding-left: 20px; line-height: 1.7; }
+.sync-code-in { font-family: "Cascadia Mono", Consolas, "Roboto Mono", monospace; }

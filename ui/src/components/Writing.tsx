@@ -6,6 +6,7 @@ import { api, Account, AutoReply, Compose, errText, Rec, Snippet } from "../api"
 import { cleanHtml } from "../cleanHtml";
 import { fieldKey, fieldsIn, fillFields, isEmail, MergePerson, parseTable, peopleOf, withNames } from "../fields";
 import { useApp } from "../store";
+import { reloadShared, useShared } from "./Everyday";
 import { addrOf, escapeHtml, fileToB64, htmlToText, nameOf } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { MenuItem } from "./Menu";
@@ -14,20 +15,11 @@ import { RichText } from "./RichText";
 
 // ------------------------------------------------------------------ snippets
 
-const heard = new Set<() => void>();
-const say = () => heard.forEach((f) => f());
-
 export function useSnippets(): Rec<Snippet>[] {
-  const [list, setList] = useState<Rec<Snippet>[]>([]);
-  useEffect(() => {
-    let alive = true;
-    const load = () => { api.records<Snippet>("snippet").then((r) => alive && setList([...r].sort((a, b) => a.data.name.localeCompare(b.data.name)))).catch(() => {}); };
-    load();
-    heard.add(load);
-    return () => { alive = false; heard.delete(load); };
-  }, []);
-  return list;
+  const list = useShared<Snippet>("snippet");
+  return useMemo(() => [...list].sort((a, b) => a.data.name.localeCompare(b.data.name)), [list]);
 }
+const say = () => reloadShared("snippet");
 
 /** The fields every email can use without a table. */
 const COMMON = ["first name", "name", "date", "my name", "my email"];

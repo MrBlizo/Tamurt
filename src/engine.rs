@@ -39,6 +39,7 @@ pub static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn start(app: AppHandle, db_path: PathBuf) {
     RUNNING.store(true, Ordering::SeqCst);
+    crate::setsync::start(app.clone(), db_path.clone());
     // the computer slept when the clock jumps ahead while this thread waited a few
     // seconds: the connections are dead then, so every account checks again at once
     let app_w = app.clone();
@@ -233,6 +234,9 @@ pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
     }
     crate::tray::announce(&fresh, &crate::notify::choice(&c));
     let _ = crate::calsync::sync_all(&c, crate::dav::WEB_AGE);
+    if let Err(e) = crate::setsync::round(&c) {
+        eprintln!("settings: {e}");
+    }
     Ok(fresh.len())
 }
 

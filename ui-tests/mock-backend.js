@@ -172,6 +172,16 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     find_message: ({ messageId }) => { const m = msgs.find((x) => x.messageId === messageId); return m ? [m.folderId, m.id] : null; },
     send_personal: ({ m, people, gap, start }) => { window.__personal = { m, people, gap, start }; return ["g1", start || now + 10000]; },
     cancel_personal: () => (window.__cancelled = window.__personal?.people.length || 0),
+    sync_state: () => ({ on: false, joining: false, accountId: 0, last: 0, ...(window.__sync || {}) }),
+    sync_code: () => "7KQ2-M9XT-4HBD-0W3E-RZ6N-VC5J-8GAY",
+    sync_begin: ({ accountId, code, fresh }) => {
+      if (window.__syncTaken && !code && !fresh) throw "exists";
+      if (code && code !== "7KQ2-M9XT-4HBD-0W3E-RZ6N-VC5J-8GAY") throw "This code isn't right. Check it once more on your other device.";
+      window.__sync = { on: true, accountId, last: Date.now() }; return "7KQ2-M9XT-4HBD-0W3E-RZ6N-VC5J-8GAY";
+    },
+    sync_end: ({ erase }) => { window.__sync = { on: false, erased: erase }; },
+    sync_now: () => null,
+    all_settings: () => ({ "compose.undoSeconds": 20 }),
     autoreply_read: ({ accountId }) => window.__away?.[accountId] || { way: "sieve", reply: { on: false, from: null, to: null, subject: "", text: "", days: 7, contactsOnly: false }, error: "" },
     autoreply_write: ({ accountId, reply }) => { (window.__away = window.__away || {})[accountId] = { way: "sieve", reply, error: "" }; },
     autoreply_running: () => Object.entries(window.__away || {}).filter(([, v]) => v.reply.on).map(([k]) => Number(k)),

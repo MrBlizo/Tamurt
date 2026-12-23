@@ -68,7 +68,7 @@ pub fn bootstrap(state: State<AppState>) -> R<Boot> {
         let mut st = c.prepare("SELECT key,value FROM settings").map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
         for r in rows.flatten() {
-            if r.0.starts_with("oauth.") && r.0.ends_with("Secret") {
+            if (r.0.starts_with("oauth.") && r.0.ends_with("Secret")) || r.0 == "sync.own" || r.0 == "sync.join" {
                 continue;
             }
             settings.insert(r.0, serde_json::from_str(&r.1).unwrap_or(Value::Null));
@@ -1082,6 +1082,7 @@ pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -
         }
     }
     let id = db::save_record(&c, &rec)?;
+    crate::setsync::record_changed(&rec.kind);
     if synced_kind {
         if let Some(account) = crate::calsync::note_saved(&c, id) {
             sync_calendar_soon(&app, state.db_path.clone(), account);
@@ -1206,6 +1207,7 @@ pub fn delete_record(app: tauri::AppHandle, state: State<AppState>, id: i64) -> 
     }
     let kind: String = c.query_row("SELECT kind FROM records WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     c.execute("DELETE FROM records WHERE id=?1", [id]).map_err(err)?;
+    crate::setsync::record_changed(&kind);
     match kind.as_str() {
         "book" => {
             c.execute("DELETE FROM records WHERE kind IN ('contact','list') AND parent_id=?1", [id]).map_err(err)?;
@@ -1223,7 +1225,9 @@ pub fn delete_record(app: tauri::AppHandle, state: State<AppState>, id: i64) -> 
 
 #[tauri::command]
 pub fn set_setting(state: State<AppState>, key: String, value: Value) -> R<()> {
-    db::set_setting(&*conn!(state), &key, &value)
+    db::set_setting(&*conn!(state), &key, &value)?;
+    crate::setsync::setting_changed(&key);
+    Ok(())
 }
 
 // ---------------------------------------------------------------- import / export / links
@@ -1347,7 +1351,7 @@ pub fn snooze(state: State<AppState>, ids: Vec<i64>, until: i64) -> R<()> {
 
 #[tauri::command]
 pub fn list_snoozed(state: State<AppState>) -> R<Vec<db::MsgHeader>> {
-    db::headers_where(&*conn!(state), "snooze_until>0 ORDER BY snooze_until", &[])
+    db::headers_where(&*conn!(state), &format!("snooze_until>0 AND snooze_until<{} ORDER BY snooze_until", crate::setsync::HIDDEN), &[])
 }
 
 #[tauri::command]

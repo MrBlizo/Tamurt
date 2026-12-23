@@ -32,7 +32,7 @@ const NAV: { key: Sec; label: string; icon: React.ReactNode; phone: string; more
   { key: "tags", label: "Tags, rules and quick steps", icon: <TagIcon size={17} />, phone: "Sort mail by itself", more: true, words: "filters labels colors" },
   { key: "shortcuts", label: "Shortcuts", icon: <Keyboard size={17} />, phone: "", more: true, words: "keyboard keys hotkeys" },
   { key: "privacy", label: "Privacy and security", icon: <Lock size={17} />, phone: "Pictures, junk, lock, encryption", more: true, words: "remote content openpgp pgp gpg pin blocked" },
-  { key: "safety", label: "Backup and storage", icon: <DatabaseBackup size={17} />, phone: "Backup, restore, move to a phone", more: true, words: "restore encrypt export database free space" },
+  { key: "safety", label: "Backup and storage", icon: <DatabaseBackup size={17} />, phone: "Sync settings, backup, restore", more: true, words: "restore encrypt export database free space sync same settings devices phone code" },
   { key: "about", label: "About and updates", icon: <Info size={17} />, phone: "Version and updates", more: true, words: "version help" },
 ];
 // names used before 1.6, still sent by links elsewhere

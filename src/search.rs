@@ -457,7 +457,7 @@ fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
             "important" => "m.priority<3",
             "pinned" => "m.pinned=1",
             "muted" => "m.muted=1",
-            _ => "m.snooze_until>0",
+            _ => "m.snooze_until>0 AND m.snooze_until<8000000000000000",
         }
         .into(),
         Atom::In(v) if matches!(v.as_str(), "anywhere" | "all") => "1".into(),
@@ -544,6 +544,8 @@ fn where_of(conn: &Connection, q: &SearchQuery, clauses: &[Clause]) -> (String, 
     if let Some(a) = q.account_id {
         all.push(format!("m.account_id={a}"));
     }
+    // the synced settings are nobody's email
+    all.push(format!("m.snooze_until<{}", crate::setsync::HIDDEN));
     // like other mail apps: Junk and Trash only when asked for
     if q.folder_ids.is_empty() && !clauses.iter().any(|c| c.any.iter().any(|a| matches!(a, Atom::In(_)))) {
         all.push("f.role NOT IN ('junk','trash')".into());

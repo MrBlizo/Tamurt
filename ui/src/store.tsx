@@ -386,6 +386,8 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
           toast(v.text, "info", undo ? { label: "Undo", run: undo } : undefined, v.ms);
         }),
       ]),
+      // another device changed tags, filters, signatures or settings
+      listen("settings-synced", () => { api.allSettings().then((v) => setSettings((s) => ({ ...s, ...v }))).catch(() => {}); refresh().catch(() => {}); soon(); }),
       // the computer woke up: lists reload as the accounts catch up
       listen("system-woke", () => { setStatus("Checking for new messages..."); soon(); }),
       listen<{ accountId: number; state: string; detail: string }>("mail-sync", (e) => {

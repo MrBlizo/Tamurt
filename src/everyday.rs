@@ -129,11 +129,13 @@ pub fn unblock(c: &Connection, address: &str, back: &[(i64, i64)]) -> R<()> {
 
 #[tauri::command]
 pub fn block_sender(state: State<AppState>, address: String) -> R<Vec<(i64, i64)>> {
+    crate::setsync::changed();
     block(&*state.db.lock().map_err(err)?, &address)
 }
 
 #[tauri::command]
 pub fn unblock_sender(state: State<AppState>, address: String, back: Vec<(i64, i64)>) -> R<()> {
+    crate::setsync::changed();
     unblock(&*state.db.lock().map_err(err)?, &address, &back)
 }
 

@@ -36,6 +36,7 @@ mod vcard;
 mod dav;
 mod series;
 mod autoreply;
+mod setsync;
 mod search;
 mod everyday;
 mod own_windows;
@@ -323,6 +324,12 @@ pub fn run() {
             commands::take_shared,
             notify::pause_account,
             commands::find_message,
+            setsync::sync_state,
+            setsync::sync_code,
+            setsync::sync_begin,
+            setsync::sync_end,
+            setsync::sync_now,
+            setsync::all_settings,
             autoreply::autoreply_read,
             autoreply::autoreply_write,
             autoreply::autoreply_running,

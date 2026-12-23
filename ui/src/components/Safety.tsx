@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { listen } from "@tauri-apps/api/event";
 import qrcode from "qrcode-generator";
-import { HardDrive, ArchiveRestore, Check, DatabaseBackup, FolderOpen, KeyRound, Loader2, ScanLine, Smartphone } from "lucide-react";
+import { HardDrive, ArchiveRestore, Check, DatabaseBackup, FolderOpen, KeyRound, Loader2, RefreshCw, ScanLine, Smartphone } from "lucide-react";
 import { api, BackupInfo, errText, VaultState } from "../api";
 import { useApp } from "../store";
 import { SOFT, SPRING } from "../motion";
@@ -57,6 +58,7 @@ export function SafetySettings() {
   return (
     <section>
       <h2>Backup and storage</h2>
+      <DeviceSync />
       <h3>Backup</h3>
       <p className="muted small">One encrypted file with your accounts, settings, contacts, calendar, notes and mail. It opens with your password on any {isAndroid ? "phone or computer" : "computer or phone"} with Tamurt.</p>
       <div className="btn-row">
@@ -69,7 +71,7 @@ export function SafetySettings() {
         <button className="btn" onClick={() => app.openDialog("moveIn")}><ScanLine size={15} /> Scan the code</button>
       </> : <>
         <h3>Move accounts to a phone</h3>
-        <p className="muted small">Shows a moving code for Tamurt on Android. Your accounts and sign-ins go straight from this screen to the phone's camera, never over the internet.</p>
+        <p className="muted small">Shows a moving code for Tamurt on Android. Your accounts and sign-ins go straight from this screen to the phone's camera, never over the internet. If your settings are kept the same, the phone joins by itself.</p>
         <button className="btn" disabled={!mail.length} onClick={() => app.openDialog("moveOut")}><Smartphone size={15} /> Show the code...</button>
       </>}
       {v?.can && <>
@@ -89,6 +91,95 @@ export function SafetySettings() {
         ))}
       </>}
     </section>
+  );
+}
+
+/** Tags, filters, signatures, snippets and settings, the same on every device. */
+function DeviceSync() {
+  const app = useApp();
+  const [s, setS] = useState<{ on: boolean; joining: boolean; accountId: number; last: number } | null>(null);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState(0);
+  const [asking, setAsking] = useState(false);
+  const [code, setCode] = useState("");
+  const load = () => { api.syncState().then(setS).catch(() => {}); };
+  useEffect(() => {
+    load();
+    const off = listen<string>("sync-state", (e) => { setProblem(e.payload || ""); load(); });
+    return () => { off.then((f) => f()).catch(() => {}); };
+  }, []);
+  const mail = app.accounts.filter((a) => a.kind === "imap");
+  const account = picked || mail[0]?.id || 0;
+  if (!s) return null;
+  const begin = async (withCode: string | null, fresh = false) => {
+    setBusy(true); setProblem("");
+    try {
+      await api.syncBegin(account, withCode, fresh);
+      setAsking(false); setCode(""); load();
+      if (withCode) app.toast("This device now has the same settings as the others.", "ok"); else app.openDialog("syncCode");
+    } catch (e) {
+      const why = errText(e);
+      if (why === "exists") { setAsking(true); setProblem("Another device already keeps its settings in this mailbox. Enter its code to join it."); } else setProblem(why);
+    }
+    setBusy(false);
+  };
+  const fresh = () => app.openDialog("confirm", { title: "Start again?", okLabel: "Start again", danger: true, text: "The settings that are kept in this mailbox now are deleted and replaced with the ones of this device. Your other devices stop until you give them the new code.", onOk: () => begin(null, true) });
+  const stop = (erase: boolean) => async () => { try { await api.syncEnd(erase); setProblem(""); load(); } catch (e) { app.toast(errText(e), "error"); } };
+  const ago = s.last ? Math.round((Date.now() - s.last) / 60_000) : -1;
+  return <>
+    <h3>Same on all my devices</h3>
+    <p className="muted small">Tags, filters, signatures, snippets, quick steps, notes, blocked senders and most settings stay the same on your computer and phone. They are kept encrypted in your own mailbox, and only your devices can open them. Passwords are never included.</p>
+    {s.on ? <>
+      <div className="sync-now" role="status">{problem ? <span className="danger-text">{problem}</span> : <span><Check size={14} /> On, kept in {app.accountOf(s.accountId)?.name || "a removed account"}{ago >= 0 && `. Last checked ${ago < 1 ? "just now" : `${count(ago, "minute")} ago`}`}</span>}</div>
+      <div className="btn-row">
+        <button className="btn" onClick={() => app.openDialog("syncCode")}><KeyRound size={15} /> Add another device...</button>
+        <button className="btn" disabled={busy} onClick={async () => { setBusy(true); try { await api.syncNow(); setProblem(""); load(); } catch (e) { setProblem(errText(e)); } setBusy(false); }}><RefreshCw size={15} className={busy ? "spin" : ""} /> Check now</button>
+        <button className="btn" onClick={() => app.openDialog("syncOff", { onStop: stop })}>Turn off...</button>
+      </div>
+    </> : s.joining ? <p className="muted"><Loader2 size={14} className="spin" /> Joining your other devices...{problem && <><br /><span className="danger-text">{problem}</span></>}</p>
+      : !mail.length ? <p className="muted small">Add an email account first.</p> : <>
+        {mail.length > 1 && <Field label="Keep them in"><select value={account} onChange={(e) => setPicked(Number(e.target.value))}>{mail.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>}
+        {problem && <p className="danger-text small" role="alert">{problem}</p>}
+        {asking ? <>
+          <Field label="Code from your other device" hint="There: Settings, Backup and storage, Add another device."><input autoFocus className="sync-code-in" autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === "Enter" && code.trim()) begin(code.trim()); }} /></Field>
+          <div className="btn-row"><button className="btn primary" disabled={busy || !code.trim()} onClick={() => begin(code.trim())}>{busy ? "Joining..." : "Join"}</button><button className="btn" onClick={() => { setAsking(false); setProblem(""); }}>Back</button><button className="link-btn" onClick={fresh}>I lost the code: start again</button></div>
+        </> : <div className="btn-row">
+          <button className="btn primary" disabled={busy} onClick={() => begin(null)}>{busy ? "Turning on..." : "Turn on"}</button>
+          <button className="btn" onClick={() => setAsking(true)}>I have a code from another device</button>
+        </div>}
+      </>}
+  </>;
+}
+
+export function SyncCodeDialog({ onClose }: { onClose: () => void }) {
+  const app = useApp();
+  return (
+    <Dialog title="Add another device" onClose={onClose} width={480} footer={<button className="btn primary" onClick={onClose}>Done</button>}>
+      <PinFirst><SyncCode copy={(c) => navigator.clipboard.writeText(c).then(() => app.toast("Code copied", "ok")).catch(() => {})} /></PinFirst>
+    </Dialog>
+  );
+}
+function SyncCode({ copy }: { copy: (c: string) => void }) {
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => { api.syncCode().then(setCode).catch((e) => setErr(errText(e))); }, []);
+  return <div className="sync-code">
+    <ol><li>Open Tamurt on the other device. It needs the same email account.</li><li>Go to Settings, Backup and storage, and choose <b>I have a code from another device</b>.</li><li>Type this code:</li></ol>
+    <button className="sync-code-out" title="Copy" onClick={() => copy(code)}>{code || "..."}</button>
+    {err && <div className="error-text">{err}</div>}
+    <p className="muted small">Keep it like a password: with this code and access to your mailbox, someone could read these settings. {isAndroid ? "" : "A phone that you set up with \"Move accounts to a phone\" gets it by itself."}</p>
+  </div>;
+}
+export function SyncOffDialog({ onStop, onClose }: { onStop: (erase: boolean) => () => Promise<void>; onClose: () => void }) {
+  const [erase, setErase] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog title="Turn off?" onClose={onClose} width={440}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={async () => { setBusy(true); await onStop(erase)(); onClose(); }}>{busy ? "Turning off..." : "Turn off"}</button></>}>
+      <p>This device keeps the settings it has now, and no longer follows the others.</p>
+      <Toggle checked={erase} onChange={setErase} label="Also delete the copy in my mailbox. It stops for all my devices." />
+    </Dialog>
   );
 }
 

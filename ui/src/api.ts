@@ -179,6 +179,13 @@ export const api = {
   sendPersonal: (m: Compose, people: { to: string; subject: string; bodyHtml: string; bodyText: string }[], gap: number, start: number | null) => invoke<[string, number]>("send_personal", { m, people, gap, start }),
   cancelPersonal: (group: string) => invoke<number>("cancel_personal", { group }),
   tableFile: (dataB64: string) => invoke<{ name: string; rows: any[][] }[]>("table_file", { dataB64 }),
+  syncState: () => invoke<{ on: boolean; joining: boolean; accountId: number; last: number }>("sync_state"),
+  syncCode: () => invoke<string>("sync_code"),
+  /** no code: this is the first device, and the answer is the code for the others */
+  syncBegin: (accountId: number, code: string | null, fresh = false) => invoke<string>("sync_begin", { accountId, code, fresh }),
+  syncEnd: (erase: boolean) => invoke("sync_end", { erase }),
+  syncNow: () => invoke("sync_now"),
+  allSettings: () => invoke<Record<string, any>>("all_settings"),
   autoreplyRead: (accountId: number) => invoke<{ way: "outlook" | "sieve" | "gmail" | ""; reply: AutoReply; error: string }>("autoreply_read", { accountId }),
   autoreplyWrite: (accountId: number, reply: AutoReply) => invoke("autoreply_write", { accountId, reply }),
   autoreplyRunning: () => invoke<number[]>("autoreply_running"),

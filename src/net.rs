@@ -1156,6 +1156,9 @@ fn is_outlook(acc: &Account) -> bool {
 /// Provider folders that only add clutter, hidden in Tamurt and not synced.
 /// They stay on the server: Gmail and Outlook need them.
 pub fn hidden_folder(provider: &str, path: &str) -> bool {
+    if crate::setsync::hides(path) {
+        return true;
+    }
     match provider {
         // [Gmail] only holds the real folders; Important and Starred repeat mail from other folders
         "gmail" => {
@@ -1491,6 +1494,11 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
                 }
                 let unread = !nm.read;
                 let id = db::insert_message(&tx, &nm)?;
+                if crate::setsync::is_ours(&nm.message_id) {
+                    // Gmail lists the synced settings in All Mail too: counted, never shown or downloaded
+                    tx.execute("UPDATE messages SET snooze_until=?2, is_read=1, body_state=1 WHERE id=?1", params![id, crate::setsync::HIDDEN]).map_err(err)?;
+                    continue;
+                }
                 let size = f.size.unwrap_or(0) as i64;
                 let multipart_mixed = String::from_utf8_lossy(header).to_ascii_lowercase().contains("multipart/mixed");
                 tx.execute(
@@ -1769,6 +1777,11 @@ static DOWNLOADS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.
 pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+    imap_idle(conn, acc, "INBOX", max, stop)
+}
+
+/// The same for any folder.
+pub fn imap_idle(conn: &Connection, acc: &Account, path: &str, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let slot = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let generation = wake_generation();
@@ -1776,7 +1789,7 @@ pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &d
     if let (Some(h), Ok(mut w)) = (handle, waiting().lock()) {
         w.insert(slot, h);
     }
-    let r = idle_inbox_on(&mut s, max, &|| stop() || wake_generation() != generation);
+    let r = idle_on(&mut s, path, max, &|| stop() || wake_generation() != generation);
     if let Ok(mut w) = waiting().lock() {
         w.remove(&slot);
     }
@@ -1787,7 +1800,7 @@ pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &d
     r
 }
 
-fn idle_inbox_on(s: &mut ImapSession, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+fn idle_on(s: &mut ImapSession, path: &str, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
     let caps = s.capabilities().map_err(err)?;
     if !caps.has_str("IDLE") {
         drop(caps);
@@ -1800,7 +1813,7 @@ fn idle_inbox_on(s: &mut ImapSession, max: Duration, stop: &dyn Fn() -> bool) ->
         return Ok(false);
     }
     drop(caps);
-    let next = s.select("INBOX").map_err(err)?.uid_next.unwrap_or(0);
+    let next = s.select(path).map_err(err)?.uid_next.unwrap_or(0);
     let started = std::time::Instant::now();
     let mut changed = false;
     // short IDLE turns so a stop request or the time limit is noticed, and a connection

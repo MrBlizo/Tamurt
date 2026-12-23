@@ -202,6 +202,7 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         // 1.8: Outlook's automatic replies (a sign-in for the mailbox's settings only)
         conn.execute_batch("ALTER TABLE accounts ADD COLUMN auto_refresh TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
+    crate::setsync::migrate(conn)?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_msg_date ON messages(date, folder_id);").map_err(err)?;
     crate::search::create(conn)?;
     // Gmail's [Gmail]/All Mail holds every email, so it is shown under Gmail's own name

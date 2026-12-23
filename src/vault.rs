@@ -489,7 +489,7 @@ pub fn accounts_out(c: &Connection, ids: &[i64]) -> R<Value> {
         return Err("Choose at least one account.".into());
     }
     let some = |kind: &str| -> R<Vec<Value>> { Ok(db::records(c, kind)?.into_iter().map(|r| r.data).filter(|d| d.to_string().len() < 600).take(40).collect()) };
-    Ok(json!({"v": 1, "accounts": accounts, "tag": some("tag")?, "search": some("search")?, "blocked": some("blocked")?}))
+    Ok(json!({"v": 1, "accounts": accounts, "tag": some("tag")?, "search": some("search")?, "blocked": some("blocked")?, "sync": crate::setsync::for_move(c, ids)}))
 }
 
 /// Adds accounts that came from another device; one that is already here stays as it is.
@@ -548,6 +548,7 @@ pub fn accounts_in(c: &Connection, v: &Value) -> R<(Vec<String>, Vec<String>)> {
             }
         }
     }
+    crate::setsync::from_move(c, &v["sync"])?;
     tx.commit().map_err(err)?;
     Ok((added, there))
 }

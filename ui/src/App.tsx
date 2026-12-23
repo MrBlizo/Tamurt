@@ -18,7 +18,7 @@ import { DavDialog, WebCalendarDialog } from "./components/AddCalendar";
 import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
-import { BackupDialog, MoveInDialog, MoveOutDialog, RestoreDialog, StartNews } from "./components/Safety";
+import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialog, RestoreDialog, StartNews } from "./components/Safety";
 import { PersonTab } from "./components/Person";
 import { SpaceTab } from "./components/SpaceCleaner";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
@@ -124,6 +124,8 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
     case "backup": return <BackupDialog onClose={close} />;
     case "restore": return <RestoreDialog onClose={close} />;
+    case "syncCode": return <SyncCodeDialog onClose={close} />;
+    case "syncOff": return <SyncOffDialog onStop={p.onStop} onClose={close} />;
     case "moveOut": return <MoveOutDialog onClose={close} />;
     case "moveIn": return <MoveInDialog onClose={close} />;
     case "snippets": return <SnippetsDialog onClose={close} />;
