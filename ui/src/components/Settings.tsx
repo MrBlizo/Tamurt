@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw, UserCog, UserPlus } from "lucide-react";
+import { Check, Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw, UserCog, UserPlus, ShieldCheck } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
@@ -14,6 +14,7 @@ import { Logo } from "./Logo";
 import { checkApkUpdate, installApkUpdate, useApkUpdate } from "./UpdateBanner";
 
 import { BlockedSettings } from "./Everyday";
+import { SafetySettings } from "./Safety";
 export const SHORTCUTS: [string, [string, string][]][] = [
   ["General", [
     ["Ctrl+N", "Write a new message"], ["F5", "Get new messages"], ["Ctrl+K", "Command palette: actions, folders and emails"], ["/", "Search everywhere"], ["Ctrl+Shift+K", "Quick filter"],
@@ -40,12 +41,13 @@ const PHONE_HINT: Record<string, string> = {
   reading: "Opening and marking mail",
   composition: "Writing, replies, signature",
   privacy: "Pictures, junk, lock, encryption",
+  safety: "Backup, restore, accounts from your computer, encryption",
   calendar: "Sync calendar, contacts and tasks; week start, reminders",
   tags: "Names and colours",
   about: "Version and updates",
 };
 
-type Sec = "general" | "reading" | "composition" | "privacy" | "calendar" | "tags" | "shortcuts" | "about";
+type Sec = "general" | "reading" | "composition" | "privacy" | "safety" | "calendar" | "tags" | "shortcuts" | "about";
 
 export function SettingsTab({ params }: { params?: any }) {
   const app = useApp();
@@ -62,6 +64,7 @@ export function SettingsTab({ params }: { params?: any }) {
     ["reading", "Reading & Display", <Mail size={16} />, "mark read open messages tab layout cards table threads"],
     ["composition", "Composition", <PenLine size={16} />, "html font reply quote signature forward attachment reminder spelling autocomplete collect addresses autosave"],
     ["privacy", "Privacy & Security", <Lock size={16} />, "remote content junk scam passwords oauth sign-in keys encryption openpgp pgp gpg sign"],
+    ["safety", "Backup & Safety", <ShieldCheck size={16} />, "backup restore encrypt encryption move phone qr code export database"],
     ["calendar", "Calendar", <CalendarDays size={16} />, "week start day starts ends reminder alarm length week numbers today"],
     ["tags", "Tags", <TagIcon size={16} />, "tags colors labels"],
     ["shortcuts", "Keyboard Shortcuts", <Keyboard size={16} />, "keys keyboard shortcuts"],
@@ -246,6 +249,7 @@ export function SettingsTab({ params }: { params?: any }) {
             ))}
           </section>
         )}
+        {sec === "safety" && <SafetySettings />}
         {sec === "about" && <About />}
     </>
   );

@@ -372,4 +372,54 @@ object Notifier {
     }
     return true
   }
+
+  // ---------------------------------------------------------------- choosing a file, starting again
+
+  /** Opens Android's file chooser; set by MainActivity, which gets the answer. */
+  var chooser: (() -> Unit)? = null
+  private var chosen: Uri? = null
+  private var choosing: CountDownLatch? = null
+
+  fun fileChosen(u: Uri?) {
+    chosen = u
+    choosing?.countDown()
+  }
+
+  /** Waits for the person to choose a file and copies it into Tamurt's cache. Null: cancelled, "!": can't be read. */
+  @JvmStatic
+  fun pickFile(): String? {
+    val c = app ?: return "!"
+    val a = activity?.get() ?: return "!"
+    val open = chooser ?: return "!"
+    val wait = CountDownLatch(1)
+    chosen = null
+    choosing = wait
+    a.runOnUiThread {
+      try {
+        open()
+      } catch (_: Exception) {
+        wait.countDown()
+      }
+    }
+    wait.await(15, TimeUnit.MINUTES)
+    val u = chosen ?: return null
+    return try {
+      val dir = File(c.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
+      val out = File(dir, "backup.tamurt")
+      val i = c.contentResolver.openInputStream(u) ?: return "!"
+      i.use { input -> out.outputStream().use { input.copyTo(it) } }
+      out.absolutePath
+    } catch (_: Exception) {
+      "!"
+    }
+  }
+
+  @JvmStatic
+  fun restart() {
+    val c = app ?: return
+    c.stopService(Intent(c, MailService::class.java))
+    val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    (activity?.get() ?: c).startActivity(i)
+    Runtime.getRuntime().exit(0)
+  }
 }

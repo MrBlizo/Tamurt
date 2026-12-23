@@ -50,6 +50,8 @@ export interface Invite {
   start: number; end: number; allDay: boolean; repeat: string; repeatUntil: number | null; oneDay: boolean;
   organizer: InvitePerson | null; people: InvitePerson[]; me: string; myStatus: string;
 }
+export interface BackupInfo { made: number; version: string; whole: boolean; accounts: string[]; emails: number; contacts: number; events: number }
+export interface VaultState { can: boolean; encrypted: boolean; size: number; kept: [string, number][] }
 export interface PersonFile { id: number; filename: string; mime: string; size: number; messageId: number; subject: string; date: number; mine: boolean }
 export interface Person { address: string; name: string; received: number; sent: number; first: number; last: number; size: number; blocked: boolean; months: number[]; mails: MsgHeader[]; files: PersonFile[] }
 export interface SenderSpace { address: string; name: string; count: number; unread: number; size: number; last: number; list: boolean }
@@ -100,6 +102,19 @@ export const api = {
   showMain: () => invoke("show_main"),
   /** where the PDF is; empty on a phone, where Android's own print page opened */
   savePdf: (name: string, html: string) => invoke<string>("save_pdf", { name, html }),
+  vaultState: () => invoke<VaultState>("vault_state"),
+  vaultNews: () => invoke<{ ok: boolean; text: string } | null>("vault_news"),
+  vaultSet: (on: boolean) => invoke("vault_set", { on }),
+  vaultCancel: () => invoke("vault_cancel"),
+  vaultForget: (name: string) => invoke("vault_forget", { name }),
+  restartApp: () => invoke("restart_app"),
+  draftsOpen: () => invoke<boolean>("drafts_open"),
+  backupMake: (password: string, whole: boolean) => invoke<[string, BackupInfo, number] | null>("backup_make", { password, whole }),
+  backupPick: () => invoke<string | null>("backup_pick"),
+  backupRead: (path: string, password: string) => invoke<BackupInfo>("backup_read", { path, password }),
+  backupRestore: (path: string, password: string) => invoke<BackupInfo>("backup_restore", { path, password }),
+  moveCode: (ids: number[]) => invoke<string[]>("move_code", { ids }),
+  moveRead: (pieces: string[]) => invoke<[string[], string[]]>("move_read", { pieces }),
   personCard: (address: string) => invoke<Person>("person_card", { address }),
   spaceReport: (accountId: number | null) => invoke<Space>("space_report", { accountId }),
   senderEmails: (address: string, keepNewest: number, olderThanDays: number) => invoke<[number, number][]>("sender_emails", { address, keepNewest, olderThanDays }),

@@ -432,6 +432,77 @@ def main():
                 check(on.evaluate("window.__closed") is True, "and then closes")
             on.close()
         check(not owerr, f"no script errors in these pages ({owerr[:2]})")
+        # backup, restore, encryption, and the code that moves accounts to a phone
+        sf = browser.new_page(viewport={"width": 1400, "height": 900})
+        sf.add_init_script(MOCK)
+        sferr = []; sf.on("pageerror", lambda e: sferr.append(str(e)))
+        sf.goto(url.replace("n=20000", "n=50"))
+        sf.wait_for_selector(".card-row", timeout=10000)
+        sf.keyboard.press("Control+5"); sf.wait_for_timeout(400)
+        sf.locator(".nav-item", has_text="Backup & Safety").click(); sf.wait_for_timeout(400)
+        shot(sf, "23-safety")
+        sf.locator(".btn", has_text="Make a backup").click(); sf.wait_for_timeout(300)
+        pw = sf.locator(".dialog input[type=password]")
+        pw.nth(0).fill("correct horse"); pw.nth(1).fill("correct hors")
+        check(sf.locator(".dialog .btn.primary").is_disabled(), "a backup needs the same password twice")
+        pw.nth(1).fill("correct horse"); sf.locator(".dialog .btn.primary").click(); sf.wait_for_timeout(500)
+        check(sf.locator(".safe-done", has_text="21,450 emails").count() == 1 and sf.evaluate("window.__backup.whole") is True, "the backup says what is in it")
+        shot(sf, "24-backup")
+        sf.locator(".dialog .btn.primary", has_text="Done").click(); sf.wait_for_timeout(500)
+        sf.locator(".btn", has_text="Restore...").click(); sf.wait_for_timeout(300)
+        sf.locator(".dialog .btn", has_text="Choose the backup file").click(); sf.wait_for_timeout(300)
+        sf.locator(".dialog input[type=password]").fill("wrong"); sf.locator(".dialog .btn.primary").click(); sf.wait_for_timeout(300)
+        check(sf.locator(".dialog .error-text", has_text="password").count() == 1, "a wrong password is refused")
+        sf.locator(".dialog input[type=password]").fill("correct horse"); sf.locator(".dialog .btn.primary").click(); sf.wait_for_timeout(500)
+        check(sf.locator(".safe-info", has_text="test@gmail.com").count() == 1 and not sf.evaluate("window.__restored"), "it shows what is in the backup before anything changes")
+        sf.locator(".dialog .btn.primary", has_text="Restore and restart").click(); sf.wait_for_timeout(400)
+        check(sf.evaluate("window.__restored && window.__restarted === 1") is True, "then restores and restarts")
+        sf.keyboard.press("Escape"); sf.wait_for_timeout(500)
+        sf.locator("label", has_text="Encrypt all mail").click(); sf.wait_for_timeout(300)
+        sf.locator(".dialog .btn", has_text="Encrypt and restart").click(); sf.wait_for_timeout(400)
+        check(sf.evaluate("window.__vaultSet === true && window.__restarted === 2") is True, "encryption asks first, then restarts")
+        sf.locator(".btn", has_text="Show the code").click(); sf.wait_for_timeout(300)
+        sf.locator(".dialog .btn.primary", has_text="Show the code").click(); sf.wait_for_selector("canvas.move-code"); sf.wait_for_timeout(300)
+        shot(sf, "25-move-out")
+        # film the moving code as a phone would see it: smaller, off-centre, grey and soft
+        frames = sf.evaluate("""async () => {
+          const c = document.querySelector("canvas.move-code"), seen = new Map(), t0 = Date.now();
+          while (seen.size < Number(c.dataset.codes) && Date.now() - t0 < 15000) {
+            const u = c.toDataURL(); if (!seen.has(u)) {
+              const v = document.createElement("canvas"); v.width = 640; v.height = 480; const g = v.getContext("2d");
+              g.fillStyle = "#6b7a78"; g.fillRect(0, 0, 640, 480); g.filter = "blur(0.7px) contrast(0.7)"; g.imageSmoothingQuality = "high"; g.translate(330, 238); g.rotate(0.05); g.drawImage(c, -190, -190, 380, 380);
+              const d = g.getImageData(0, 0, 640, 480).data; let s = ""; for (let i = 0; i < d.length; i += 4) s += String.fromCharCode(d[i]); seen.set(u, btoa(s)); }
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          return [...seen.values()]; }""")
+        check(len(frames) == 9, f"the code shows all of its pictures ({len(frames)} of 9)")
+        check(not sferr, f"no script errors in Backup & Safety ({sferr[:2]})")
+        import base64, tempfile
+        film = Path(tempfile.mkdtemp()) / "code.y4m"
+        with film.open("wb") as f:
+            f.write(b"YUV4MPEG2 W640 H480 F30:1 Ip A1:1 C420jpeg\n")
+            for fr in frames:
+                for _ in range(6):
+                    f.write(b"FRAME\n" + base64.b64decode(fr) + bytes([128]) * (320 * 240 * 2))
+        args = ["--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", f"--use-file-for-fake-video-capture={film}"]
+        cam = p.chromium.launch(executable_path=CHROME, args=args) if CHROME else p.chromium.launch(args=args)
+        mv = cam.new_context(viewport={"width": 390, "height": 844}, user_agent="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36").new_page()
+        mv.add_init_script(MOCK)
+        mv.goto(url.replace("n=20000", "n=30"))
+        mv.wait_for_selector(".mail-tab.phone .card-row", timeout=10000)
+        mv.locator(".m3-nav-item", has_text="Settings").click(); mv.wait_for_timeout(500)
+        mv.locator(".m3-row", has_text="Backup & Safety").click(); mv.wait_for_timeout(500)
+        shot(mv, "26-phone-safety")
+        mv.locator(".btn", has_text="Scan the code").click()
+        try: mv.wait_for_selector(".scan-count", timeout=15000)
+        except Exception: pass
+        shot(mv, "27-phone-scan")
+        try: mv.wait_for_selector(".safe-done", timeout=25000)
+        except Exception: pass
+        check(mv.evaluate("async () => { const w = await window.__TAURI_INTERNALS__.invoke('move_code', {}); return (window.__pieces || []).slice().sort().join() === w.slice().sort().join(); }"), "the phone's camera reads the whole code from the screen")
+        check(mv.locator(".safe-done", has_text="2 accounts added").count() == 1, "and the accounts are there")
+        shot(mv, "28-phone-moved")
+        cam.close()
         # a hostile email: nothing in it may run in Tamurt, whatever you do with it
         EVIL = """<html><head><style>.btn{display:none!important} body{background:red} #app-x{color:rgb(1,2,3)} p.big{font-size:21px;color:rgb(10,20,30)} td{padding:7px}</style></head><body>
           <p class="big">Dear customer</p><table><tr><td bgcolor="#eeeeee">cell</td></tr></table>

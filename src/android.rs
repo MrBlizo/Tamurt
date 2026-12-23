@@ -196,3 +196,28 @@ pub fn print_html(title: &str, html: &str) -> Result<(), String> {
     })?;
     if ok { Ok(()) } else { Err("Android's print page could not open. Open Tamurt and try again.".into()) }
 }
+
+/// Lets the person choose a file (a backup); a copy of it is handed over. None: cancelled.
+pub fn pick_file() -> Result<Option<String>, String> {
+    let r = with_notifier(|env, class| {
+        let o = env.call_static_method(class, "pickFile", "()Ljava/lang/String;", &[])?.l()?;
+        if o.is_null() {
+            return Ok(None);
+        }
+        let js = JString::from(o);
+        let s: String = env.get_string(&js)?.into();
+        Ok(Some(s))
+    })?;
+    match r.as_deref() {
+        Some("!") => Err("The file could not be opened. Choose it again.".into()),
+        _ => Ok(r),
+    }
+}
+
+/// Starts Tamurt again from the beginning.
+pub fn restart() -> Result<(), String> {
+    with_notifier(|env, class| {
+        env.call_static_method(class, "restart", "()V", &[])?;
+        Ok(())
+    })
+}

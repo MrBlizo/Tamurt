@@ -34,6 +34,7 @@ mod search;
 mod everyday;
 mod own_windows;
 mod saves;
+mod vault;
 mod zones;
 mod secrets;
 mod openpgp;
@@ -120,6 +121,7 @@ pub fn run() {
     {
         app_builder = app_builder
             .plugin(tauri_plugin_process::init())
+            .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])));
     }
     #[cfg(windows)]
@@ -154,6 +156,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join("tamurt.sqlite");
             bring_over_postwell_data(&dir, &db_path);
+            vault::prepare(&db_path);
             let conn = db::open(&db_path)?;
             #[cfg(target_os = "android")]
             if let Err(e) = android::remember_db_path(&db_path) {
@@ -340,6 +343,19 @@ pub fn run() {
             own_windows::title_own_window,
             own_windows::show_main,
             own_windows::save_pdf,
+            vault::vault_state,
+            vault::vault_news,
+            vault::vault_set,
+            vault::vault_forget,
+            vault::vault_cancel,
+            own_windows::drafts_open,
+            vault::restart_app,
+            vault::backup_make,
+            vault::backup_pick,
+            vault::backup_read,
+            vault::backup_restore,
+            vault::move_code,
+            vault::move_read,
             everyday::set_pinned,
             everyday::set_muted,
             everyday::block_sender,

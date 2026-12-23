@@ -2,7 +2,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup } from "lucide-react";
 import { api, errText, MsgHeader, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -14,6 +14,7 @@ import { AddressBookTab } from "./components/AddressBook";
 import { CalendarTab, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
+import { BackupDialog, MoveInDialog, MoveOutDialog, RestoreDialog, StartNews } from "./components/Safety";
 import { PersonTab } from "./components/Person";
 import { SpaceTab } from "./components/SpaceCleaner";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
@@ -112,6 +113,10 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "shortcuts": return <ShortcutsDialog onClose={close} />;
     case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
+    case "backup": return <BackupDialog onClose={close} />;
+    case "restore": return <RestoreDialog onClose={close} />;
+    case "moveOut": return <MoveOutDialog onClose={close} />;
+    case "moveIn": return <MoveInDialog onClose={close} />;
     case "quickSteps": return <QuickStepsDialog onClose={close} />;
     case "pickTime": return <PickTimeDialog {...p} onClose={close} />;
     case "about": return <Dialog title="About Tamurt" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
@@ -549,6 +554,7 @@ export default function App() {
       c("account", "Actions", "Add a mail account", () => app.openDialog("accountWizard"), ic(<UserCog size={14} />)),
       c("tb", "Actions", "Import from Thunderbird", () => app.openDialog("thunderbirdImport"), ic(<Upload size={14} />)),
       c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
+      c("backup", "Actions", "Make a backup", () => app.openDialog("backup"), ic(<DatabaseBackup size={14} />)),
       c("quick", "Actions", "Quick steps", () => app.openDialog("quickSteps"), ic(<Zap size={14} />)),
       c("keys", "Help", "Keyboard shortcuts", () => app.openDialog("shortcuts"), ic(<Info size={14} />), "F1"),
     ];
@@ -626,6 +632,7 @@ export default function App() {
         <DialogHost />
         <ReminderWatcher />
         <TimedEvents />
+        <StartNews />
         <ViewerHost />
         <MailAlerts />
         <Toasts />
@@ -712,6 +719,7 @@ export default function App() {
       <DialogHost />
       <ReminderWatcher />
       <TimedEvents />
+        <StartNews />
       {palette && <CommandPalette commands={paletteCommands()} onClose={() => setPalette(false)} />}
       <ViewerHost />
         <MailAlerts />

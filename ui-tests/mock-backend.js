@@ -126,6 +126,20 @@
       bins: [{ folderId: 1, role: "trash", count: 320, size: 9e7 }], copies: [[90, 4000, 3.1e8], [365, 2100, 1.7e8], [1095, 0, 0]] }),
     sender_emails: ({ address, keepNewest }) => msgs.filter((m) => m.fromAddr === address).slice(keepNewest).map((m) => [m.id, m.folderId]),
     free_space: () => [4000, 3.1e8],
+    vault_state: () => ({ can: true, encrypted: !!window.__encrypted, size: 734003200, kept: window.__kept || [["tamurt-before-restore-2026-12-20-101500.sqlite", 512000000]] }),
+    vault_news: () => { const n = window.__news || null; window.__news = null; return n; },
+    vault_set: ({ on }) => { window.__vaultSet = on; return null; },
+    vault_cancel: () => { window.__vaultSet = null; return null; },
+    vault_forget: ({ name }) => { window.__kept = []; return null; },
+    drafts_open: () => false,
+    restart_app: () => { window.__restarted = (window.__restarted || 0) + 1; return null; },
+    backup_make: ({ password, whole }) => { window.__backup = { n: password.length, whole }; return ["C:\\Users\\me\\Downloads\\Tamurt backup 2026-12-23.tamurt", { made: now, version: "1.5.0", whole, accounts: ["test@gmail.com", "me@outlook.com"], emails: 21450, contacts: 212, events: 96 }, 5.1e8]; },
+    backup_pick: () => "C:\\Users\\me\\Downloads\\Tamurt backup 2026-12-23.tamurt",
+    backup_read: ({ password }) => { if (password !== "correct horse") throw "The password doesn't open this file, or it is not a Tamurt backup."; return { made: now, version: "1.5.0", whole: true, accounts: ["test@gmail.com"], emails: 21450, contacts: 212, events: 96 }; },
+    backup_restore: () => { window.__restored = true; return {}; },
+    // pieces as long as real ones, always the same
+    move_code: () => { const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"; let x = 7; const r = () => abc[(x = (x * 1103515245 + 12345) % 2147483648) % 64]; return Array.from({ length: 9 }, (_, i) => `TMRT1:beef:${i + 1}:9:${Array.from({ length: i === 8 ? 130 : 420 }, r).join("")}`); },
+    move_read: ({ pieces }) => { window.__pieces = pieces; return [["test@gmail.com", "me@outlook.com"], []]; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
     list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" || kind === "search" || kind === "note" || kind === "quickstep" || kind === "blocked" ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {

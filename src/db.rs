@@ -17,6 +17,7 @@ pub fn now_ms() -> i64 {
 
 pub fn open(path: &std::path::Path) -> R<Connection> {
     let conn = Connection::open(path).map_err(err)?;
+    crate::vault::unlock(&conn, path)?;
     conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;").map_err(err)?;
     // Switching a file to WAL is refused at once while another connection writes: SQLite's own
     // waiting (busy_timeout) doesn't cover it. Giving up here would lose what the caller came to

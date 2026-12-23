@@ -95,6 +95,12 @@ pub fn ask_before_close(window: &tauri::Window) -> bool {
     draft && tauri::Emitter::emit_to(window, window.label(), "own-close", ()).is_ok()
 }
 
+/// Whether an email is being written in a window of its own.
+#[tauri::command]
+pub fn drafts_open() -> bool {
+    with_shown(|m| m.values().any(|v| v["kind"] == "compose"))
+}
+
 pub fn closed(label: &str) {
     with_shown(|m| m.remove(label));
 }

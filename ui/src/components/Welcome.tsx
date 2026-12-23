@@ -1,6 +1,6 @@
 import { isAndroid } from "../util";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Mail, Monitor, Moon, RefreshCw, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, Mail, Monitor, Moon, RefreshCw, ShieldCheck, Sun, ScanLine } from "lucide-react";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { useApp } from "../store";
 import { api } from "../api";
@@ -87,6 +87,8 @@ export function Welcome() {
               {hasAccount ? "Start using Tamurt" : <><Mail size={16} /> Add an email account</>}
             </button>
             {hasAccount && <button className="link-btn" onClick={() => finish(true)}>Add another account</button>}
+            {isAndroid && !hasAccount && <button className="btn big" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("moveIn"); }}><ScanLine size={16} /> Move from my computer</button>}
+            {!hasAccount && <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("restore"); }}>I have a Tamurt backup</button>}
             {!isAndroid && <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("thunderbirdImport"); }}>Coming from Thunderbird? Import your accounts, contacts and calendar</button>}
             <div className="welcome-tip">
               <b>Gmail, Yahoo or iCloud?</b> Use an <i>app password</i> instead of your normal password. For Gmail: Google Account → Security → 2-Step Verification → App passwords.

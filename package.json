@@ -19,10 +19,12 @@
     "docx-preview": "0.4.1",
     "dompurify": "^3.5.2",
     "fflate": "0.8.4",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.460.0",
     "motion": "^12.43.0",
     "numfmt": "4.2.0",
     "pdfjs-dist": "6.5.438",
+    "qrcode-generator": "^2.0.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

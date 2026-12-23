@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -17,6 +18,9 @@ class MainActivity : TauriActivity() {
     Notifier.init(this)
     Notifier.activity = java.lang.ref.WeakReference(this)
     Notifier.receiveShare(this, intent)
+    // Android wants this set up before the screen is
+    val choose = registerForActivityResult(ActivityResultContracts.OpenDocument()) { Notifier.fileChosen(it) }
+    Notifier.chooser = { choose.launch(arrayOf("*/*")) }
     Native.setKey(KeyVault.dataKey(this))
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)

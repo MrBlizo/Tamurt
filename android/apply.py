@@ -50,8 +50,13 @@ perms = [
     "android.permission.VIBRATE",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    # only for scanning the code that moves accounts from a computer; asked for at that moment
+    "android.permission.CAMERA",
 ]
 lines = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in m)
+if "android.hardware.camera" not in m:
+    # phones and tablets without a camera can still install Tamurt
+    lines += '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n'
 if lines:
     m = re.sub(r"(<manifest[^>]*>\n)", lambda x: x.group(1) + lines, m, count=1)
 # Background mail: scheduled checks (MailWorker.kt, WorkManager) always, and with "Instant
