@@ -1,15 +1,18 @@
 import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
+  Mail, SlidersHorizontal, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
   FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup } from "lucide-react";
-import { api, errText, MsgHeader, SearchHit } from "./api";
+import { api, errText, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
 import { MailTab } from "./components/mail/MailTab";
 import { ComposeHost } from "./components/Compose";
 import { AccountWizard } from "./components/AccountWizard";
-import { AccountSettingsTab, FiltersDialog, FilterEditor } from "./components/AccountTools";
+import { FiltersDialog, FilterEditor } from "./components/AccountTools";
+import { ArrangeBarDialog } from "./components/mail/ActionBar";
+import { comboOf, doKey, hint, hit, keysOf, setKeys } from "./shortcuts";
+import { accentVars } from "./theme";
 import { AddressBookTab } from "./components/AddressBook";
 import { CalendarTab, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
@@ -18,7 +21,7 @@ import { BackupDialog, MoveInDialog, MoveOutDialog, RestoreDialog, StartNews } f
 import { PersonTab } from "./components/Person";
 import { SpaceTab } from "./components/SpaceCleaner";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
-import { FolderPropsDialog, MessageTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
+import { FolderPropsDialog, MessageTab, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
 import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
@@ -27,7 +30,7 @@ import { checkForUpdate } from "./updater";
 import { current, useMailActions } from "./mailActions";
 import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
 import { ViewerHost } from "./components/Viewer";
-import { ArrangeTabs, PhoneTopBar, SPRING, useRipple } from "./components/Phone";
+import { ArrangeTabs, SPRING, useRipple } from "./components/Phone";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { calm, setMotion, SNAP } from "./motion";
 import { listen } from "@tauri-apps/api/event";
@@ -42,6 +45,7 @@ const TAB_ICON: Record<string, React.ReactNode> = {
 function useSpaces() {
   const app = useApp();
   return (kind: string) => {
+    // Settings opens on its first page, not where it was left
     const titles: Record<string, string> = { mail: "Mail", addressbook: "Address Book", calendar: "Calendar", tasks: "Tasks", settings: "Settings" };
     if (kind === "mail") app.selectTab("mail");
     else app.openTab({ id: kind, kind: kind as any, title: titles[kind] });
@@ -67,9 +71,9 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
   return (
     <div className="global-search">
       <Search size={14} />
-      <input ref={inputRef} value={q} placeholder="Search... ( / )" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+      <input ref={inputRef} value={q} placeholder="Search all mail and files" aria-label="Search all mail and files" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => { if (e.key === "Enter") go(q); if (e.key === "Escape") { setQ(""); inputRef.current?.blur(); } }} />
-      {q && <button className="icon-btn tiny" onClick={() => setQ("")}><X size={12} /></button>}
+      {q ? <button className="icon-btn tiny" onClick={() => setQ("")}><X size={14} /></button> : <span className="gs-key">{keysOf("search")[0]}</span>}
       {open && !q.trim() && (saves.saved.length > 0 || saves.recent.length > 0) && (
         <div className="gs-drop">
           {saves.saved.length > 0 && <div className="gs-label">Saved searches</div>}
@@ -110,13 +114,13 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "prompt": return <PromptDialog {...p} onClose={close} />;
     case "confirm": return <ConfirmDialog {...p} onClose={() => { p.onClose?.(); close(); }} />;
     case "folderProps": return <FolderPropsDialog folder={p.folder} onClose={close} />;
-    case "shortcuts": return <ShortcutsDialog onClose={close} />;
     case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
     case "backup": return <BackupDialog onClose={close} />;
     case "restore": return <RestoreDialog onClose={close} />;
     case "moveOut": return <MoveOutDialog onClose={close} />;
     case "moveIn": return <MoveInDialog onClose={close} />;
+    case "arrangeBar": return <ArrangeBarDialog onClose={close} />;
     case "quickSteps": return <QuickStepsDialog onClose={close} />;
     case "pickTime": return <PickTimeDialog {...p} onClose={close} />;
     case "about": return <Dialog title="About Tamurt" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
@@ -177,7 +181,6 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "calendar": return <CalendarTab />;
     case "tasks": return <TasksTab />;
     case "settings": return <SettingsTab params={tab.params} />;
-    case "accountSettings": return <AccountSettingsTab params={tab.params} />;
     case "source": return <SourceTab params={tab.params} />;
     case "snoozed": return <SnoozedTab />;
     case "subscriptions": return <SubscriptionsTab />;
@@ -234,6 +237,7 @@ export default function App() {
     el?.animate([{ opacity: phone ? 0 : 0.35, transform: phone ? "translateY(18px) scale(.99)" : "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: phone ? 360 : 170, easing: "cubic-bezier(.2,0,0,1)" });
   }, [app.active, phone]);
   setAccountColors(app.accounts, app.setting<Record<string, string>>("accounts.colors"));
+  setKeys(app.setting("keys.custom"));
   const searchRef = useRef<HTMLInputElement>(null);
   const [altMenu, setAltMenu] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -257,7 +261,7 @@ export default function App() {
     else if (kind === "reply") { const id = Number(arg); if (id) actions.reply(id, "all"); }
     else if (kind === "wizard") app.openDialog("accountWizard");
     else if (kind === "filters") app.openDialog("filters");
-    else if (kind === "shortcuts") app.openDialog("shortcuts");
+    else if (kind === "shortcuts") openSettings("shortcuts");
     else if (kind === "search") app.openTab({ kind: "search", title: `Search: ${arg || ""}`, params: { text: arg || "" } });
     else if (kind === "today") app.setSetting("view.todayPane", true);
     else if (kind === "message" && arg) app.openTab({ kind: "message", title: "Message", params: { id: Number(arg) } });
@@ -272,6 +276,7 @@ export default function App() {
   }, [app.boot]);
 
   // updates from GitHub releases: shortly after start, then every 6 hours
+  const openSettings = (section: string) => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section, n: Date.now() } });
   const autoUpdate = app.setting<boolean>("app.autoUpdate");
   useEffect(() => {
     if (!app.boot || app.boot.screenshot || !autoUpdate || isAndroid || app.boot.store) return;
@@ -346,13 +351,12 @@ export default function App() {
       { label: "Delete", shortcut: "Del", disabled: !sel().length, onClick: () => actions.del(sel()) },
       { separator: true },
       { label: "Find", submenu: [
-        { label: "Find in This Message...", shortcut: "Ctrl+F", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true })) },
+        { label: "Find in This Message...", shortcut: "Ctrl+F", onClick: () => window.dispatchEvent(new Event("tamurt-find")) },
         { label: "Search Messages...", shortcut: "Ctrl+Shift+F", onClick: () => app.openDialog("advancedSearch") },
-        { label: "Quick Filter", shortcut: "Ctrl+Shift+K", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "K", ctrlKey: true, shiftKey: true })) },
+        { label: "Quick Filter", shortcut: "Ctrl+Shift+K", onClick: () => doKey("quickFilter") },
       ] },
       { separator: true },
       { label: "Settings", onClick: () => openSpace("settings") },
-      { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
     ]],
     ["View", () => [
       { label: "Toolbars", submenu: [
@@ -361,7 +365,7 @@ export default function App() {
         { label: "Status Bar", checked: app.setting("view.statusBar"), onClick: () => app.setSetting("view.statusBar", !app.setting("view.statusBar")) },
       ] },
       { label: "Layout", submenu: [
-        ...[["classic", "Classic View"], ["wide", "Wide View"], ["vertical", "Vertical View"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.layout") === k, onClick: () => app.setSetting("view.layout", k) })),
+        ...[["vertical", "Email on the Right"], ["classic", "Email Below"], ["wide", "Email Below, Full Width"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.layout") === k, onClick: () => app.setSetting("view.layout", k) })),
         { separator: true },
         { label: "Folder Pane", checked: app.setting("view.folderPane"), onClick: () => app.setSetting("view.folderPane", !app.setting("view.folderPane")) },
         { label: "Message Pane", shortcut: "F8", checked: app.setting("view.messagePane"), onClick: () => app.setSetting("view.messagePane", !app.setting("view.messagePane")) },
@@ -395,10 +399,10 @@ export default function App() {
       { label: "Tasks", shortcut: "Ctrl+4", onClick: () => openSpace("tasks") },
       { label: "Settings", shortcut: "Ctrl+5", onClick: () => openSpace("settings") },
       { separator: true },
-      { label: "Next Message", shortcut: "F", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "f" })) },
-      { label: "Next Unread Message", shortcut: "N", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" })) },
-      { label: "Previous Message", shortcut: "B", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "b" })) },
-      { label: "Previous Unread Message", shortcut: "P", onClick: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "p" })) },
+      { label: "Next Message", shortcut: "F", onClick: () => doKey("next") },
+      { label: "Next Unread Message", shortcut: "N", onClick: () => doKey("nextUnread") },
+      { label: "Previous Message", shortcut: "B", onClick: () => doKey("prev") },
+      { label: "Previous Unread Message", shortcut: "P", onClick: () => doKey("prevUnread") },
     ]],
     ["Message", () => [
       { label: "New Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
@@ -449,11 +453,10 @@ export default function App() {
       { label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") },
       { label: "Import Messages (.eml)...", onClick: importEml },
       { separator: true },
-      { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
       { label: "Settings", onClick: () => openSpace("settings") },
     ]],
     ["Help", () => [
-      { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
+      { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => openSettings("shortcuts") },
       { label: "Troubleshooting Information", onClick: () => app.toast(`Tamurt ${app.boot?.version} · data folder: ${app.boot?.dataDir}`) },
       { separator: true },
       { label: "About Tamurt", onClick: () => app.openDialog("about") },
@@ -463,40 +466,33 @@ export default function App() {
   // global shortcuts
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const ctrl = e.ctrlKey || e.metaKey;
-      const key = e.key;
-      if (key === "Alt" && !e.repeat) { e.preventDefault(); setAltMenu((m) => !m); return; }
+      if (e.key === "Alt" && !e.repeat) { e.preventDefault(); setAltMenu((m) => !m); return; }
       if (document.querySelector('.modal-backdrop:not([style*="pointer-events: none"])')) return;
-      const inCompose = !!document.querySelector(".compose-win:not(.minimized)");
       const typing = !!(e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']");
-      const done = () => { e.preventDefault(); e.stopPropagation(); };
-      if (ctrl && !e.shiftKey && key.toLowerCase() === "n") { actions.newMessage(); done(); return; }
-      if (inCompose) return;
-      if (ctrl && key.toLowerCase() === "k" && !e.shiftKey) { setPalette((v) => !v); done(); return; }
-      if (key === "/" && !typing && !ctrl) { searchRef.current?.focus(); done(); return; }
-      if (ctrl && key === "Tab") { const i = app.tabs.findIndex((t) => t.id === app.active); const n = app.tabs[(i + (e.shiftKey ? -1 : 1) + app.tabs.length) % app.tabs.length]; app.selectTab(n.id); done(); return; }
-      if (ctrl && key.toLowerCase() === "w") { app.closeTab(app.active); done(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "o") { app.setSetting("app.offline", !offline); done(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "b") { openSpace("addressbook"); done(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "c") { openSpace("calendar"); done(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "d") { openSpace("tasks"); done(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "f") { app.openDialog("advancedSearch"); done(); return; }
-      if (ctrl && !e.shiftKey && key.toLowerCase() === "i") { app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }); done(); return; }
-      if (ctrl && !e.shiftKey && key.toLowerCase() === "d") { app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }); done(); return; }
-      if (ctrl && /^[1-5]$/.test(key)) { openSpace(["mail", "addressbook", "calendar", "tasks", "settings"][Number(key) - 1]); done(); return; }
-      if (ctrl && (key === "=" || key === "+")) { app.setSetting("view.zoom", Math.min(200, app.setting<number>("view.zoom") + 10)); done(); return; }
-      if (ctrl && key === "-") { app.setSetting("view.zoom", Math.max(60, app.setting<number>("view.zoom") - 10)); done(); return; }
-      if (ctrl && key === "0") { app.setSetting("view.zoom", 100); done(); return; }
-      if (ctrl && key.toLowerCase() === "z" && !typing) { app.undo(); done(); return; }
-      if (key === "F5") { app.getNewMail(null); done(); return; }
-      if (key === "F1") { app.openDialog("shortcuts"); done(); return; }
-      if (key === "F9") { app.setSetting("view.todayPane", !app.setting("view.todayPane")); done(); return; }
+      const act = hit(e, "General");
+      // while typing, a shortcut without Ctrl or a function key is just a letter
+      if (!act || (typing && !/^(Ctrl|Alt|F\d)/.test(comboOf(e))) || (typing && act === "undo")) return;
+      const blank = { id: 0, parentId: 0, data: {} };
+      const zoom = (by: number) => app.setSetting("view.zoom", Math.max(60, Math.min(200, app.setting<number>("view.zoom") + by)));
+      const step = (by: number) => { const i = app.tabs.findIndex((t) => t.id === app.active); app.selectTab(app.tabs[(i + by + app.tabs.length) % app.tabs.length].id); };
+      const does: Record<string, () => void> = {
+        new: () => actions.newMessage(), check: () => app.getNewMail(null), palette: () => setPalette((v) => !v), search: () => searchRef.current?.focus(), advanced: () => app.openDialog("advancedSearch"),
+        nextTab: () => step(1), prevTab: () => step(-1), closeTab: () => app.closeTab(app.active), undo: () => app.undo(),
+        mail: () => openSpace("mail"), contacts: () => openSpace("addressbook"), calendar: () => openSpace("calendar"), tasks: () => openSpace("tasks"), settings: () => openSpace("settings"),
+        event: () => app.openDialog("event", { event: { ...blank, kind: "event" } }), task: () => app.openDialog("task", { task: { ...blank, kind: "task" } }),
+        zoomIn: () => zoom(10), zoomOut: () => zoom(-10), zoomReset: () => app.setSetting("view.zoom", 100),
+        today: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), offline: () => app.setSetting("app.offline", !offline), help: () => openSettings("shortcuts"),
+      };
+      if (act !== "new" && document.querySelector(".compose-win:not(.minimized)")) return;
+      if (!does[act]) return;
+      does[act](); e.preventDefault(); e.stopPropagation();
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   });
 
   const showMenuBar = app.setting<boolean>("view.menuBar") || altMenu;
+  const sideW = Math.max(190, app.setting<number>("view.folderPaneWidth"));
   const fontSize = app.setting<number>("app.fontSize");
   // counts of the folder on screen (adding all folders up counted Gmail's copies in All Mail twice)
   const [counts, setCounts] = useState<{ name: string; unread: number; total: number } | null>(null);
@@ -556,7 +552,7 @@ export default function App() {
       c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
       c("backup", "Actions", "Make a backup", () => app.openDialog("backup"), ic(<DatabaseBackup size={14} />)),
       c("quick", "Actions", "Quick steps", () => app.openDialog("quickSteps"), ic(<Zap size={14} />)),
-      c("keys", "Help", "Keyboard shortcuts", () => app.openDialog("shortcuts"), ic(<Info size={14} />), "F1"),
+      c("keys", "Help", "Keyboard shortcuts", () => openSettings("shortcuts"), ic(<Info size={14} />), "F1"),
     ];
     if (app.setting<boolean>("lock.enabled")) list.push(c("lock", "Actions", "Lock Tamurt", () => window.dispatchEvent(new Event("tamurt-lock")), ic(<Lock size={14} />)));
     return list;
@@ -573,11 +569,10 @@ export default function App() {
     ...menus.map(([l, f]) => ({ label: l, submenu: f })),
     { separator: true },
     { label: "Settings", onClick: () => openSpace("settings") },
-    { label: "Account Settings", onClick: () => app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" }) },
     { label: "Message Filters...", onClick: () => app.openDialog("filters") },
     { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
     { separator: true },
-    { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => app.openDialog("shortcuts") },
+    { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => openSettings("shortcuts") },
     { label: "About Tamurt", onClick: () => app.openDialog("about") },
   ];
 
@@ -593,16 +588,14 @@ export default function App() {
     const pr = press.current;
     const pressStart = () => { pr.held = false; clearTimeout(pr.t); pr.t = setTimeout(() => { pr.held = true; try { navigator.vibrate?.(16); } catch {} setArranging(true); }, 480); };
     const pressEnd = () => clearTimeout(pr.t);
-    const isOn = (k: string) => space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "person" || space === "space" || (["snoozed", "files", "subscriptions", "addressbook", "calendar", "tasks", "settings"].includes(space || "") && !has(space!)) || (space === "accountSettings" && !has("settings")))) || (k === "settings" && space === "accountSettings");
+    // what has no place of its own on the bar belongs to Mail
+    const isOn = (k: string) => space === k || (k === "mail" && !has(space));
     return (
       <MotionConfig reducedMotion={calm() ? "always" : "never"}>
-      <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }}>
+      <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}${app.setting("phone.hideBar") !== false ? " hide-bar" : ""}`} style={{ fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") }}>
         <div className="m3-content" ref={phoneContent}>
           {app.tabs.map((t) => (
             <div key={t.id} data-tab={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
-              {t.kind === "accountSettings" && (
-                <PhoneTopBar title="Email accounts" onBack={() => { app.closeTab(t.id); openSpace("settings"); }} />
-              )}
               <TabContent tab={t} active={t.id === app.active} />
             </div>
           ))}
@@ -645,9 +638,31 @@ export default function App() {
     );
   }
 
+  // Mail, Calendar, Contacts and Tasks sit under the sidebar of these screens; other screens have them on top
+  const sided = ["calendar", "addressbook", "tasks", "settings"].includes(space) || (space === "mail" && app.setting<boolean>("view.folderPane") && app.setting("view.layout") !== "wide");
+  const mailOn = !["calendar", "addressbook", "tasks", "settings"].includes(space);
+  const spaces = app.setting("view.spaces") ? (
+    <nav className={"spaces" + (sided ? "" : " on-top")} aria-label="Parts of Tamurt" style={sided ? { width: sideW - 12 } : undefined}>
+      {([["mail", "Mail", <Mail size={19} />, "mail"], ["calendar", "Calendar", <CalendarDays size={19} />, "calendar"], ["addressbook", "Address Book", <BookUser size={19} />, "contacts"], ["tasks", "Tasks", <ListTodo size={19} />, "tasks"]] as [string, string, React.ReactNode, string][]).map(([k, l, ic, key]) => {
+        const on = k === "mail" ? mailOn : space === k;
+        return (
+          <button key={k} className={"space-btn" + (on ? " on" : "")} title={l + hint(key)} data-space={k} aria-label={l} aria-current={on ? "page" : undefined} onClick={() => openSpace(k)}>
+            {on && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}
+            <span className="space-ic">{ic}</span>
+            {k === "mail" && !on && inboxUnread > 0 && <span className="space-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
+          </button>
+        );
+      })}
+    </nav>
+  ) : null;
+  // an account that could not be reached says so on top, with its reason
+  const trouble = app.accounts.some((a) => a.name && app.status.startsWith(`${a.name}: `));
+  // open emails, searches and tools are tabs; Mail comes first. Calendar, Contacts, Tasks and Settings are not tabs.
+  const strip = app.tabs.filter((t) => !["calendar", "addressbook", "tasks", "settings"].includes(t.kind));
+
   return (
     <MotionConfig reducedMotion={calm() ? "always" : "never"}>
-    <div className={`app theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ fontSize }} onContextMenu={(e) => { if (!(e.target as HTMLElement).closest("input,textarea,[contenteditable]")) e.preventDefault(); }}>
+    <div className={`app theme-${resolvedTheme} density-${app.setting("app.density")}`} style={{ "--side": `${sideW}px`, fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") } as React.CSSProperties} onContextMenu={(e) => { if (!(e.target as HTMLElement).closest("input,textarea,[contenteditable]")) e.preventDefault(); }}>
       {showMenuBar && (
         <div className="menubar" onMouseLeave={() => undefined}>
           {menus.map(([label, items]) => (
@@ -655,11 +670,20 @@ export default function App() {
           ))}
         </div>
       )}
-      <div className="tabbar">
-        <div className="brand" title="Tamurt"><Logo size={22} /></div>
+      <header className="topbar">
+        <div className="brand"><Logo size={30} /><span>Tamurt</span></div>
+        <GlobalSearch inputRef={searchRef} />
+        <span className="grow" />
+        {!sided && spaces}
+        <button className={"icon-btn top-btn" + (app.checking ? " busy" : "")} aria-label="Get new messages" title={(app.checking ? app.status || "Checking for new messages" : "Get new messages") + (app.checking ? "" : hint("check"))} disabled={offline} onClick={() => app.getNewMail(null)}><RefreshCw size={18} className={app.checking ? "spin" : ""} /></button>
+        <button className={"icon-btn top-btn" + (app.setting("view.todayPane") ? " on" : "")} aria-label="Today" title={"Today: events and tasks" + hint("today")} onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={18} /></button>
+        <button className={"icon-btn top-btn" + (space === "settings" ? " on" : "")} aria-label="Settings" title={"Settings" + hint("settings")} onClick={() => openSpace("settings")}><SlidersHorizontal size={18} /></button>
+        <button className="icon-btn top-btn app-menu-btn" title="Tamurt menu" aria-label="Tamurt menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={19} /></button>
+      </header>
+      {strip.length > 1 && (
         <div className="tabs" role="tablist">
           <AnimatePresence initial={false}>
-          {app.tabs.map((t) => (
+          {strip.map((t) => (
             <motion.div key={t.id} role="tab" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8, transition: { duration: 0.1 } }} transition={SNAP} aria-selected={t.id === app.active} className={"tab" + (t.id === app.active ? " active" : "")} onClick={() => app.selectTab(t.id)}
               onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); app.closeTab(t.id); } }}
               onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
@@ -667,31 +691,21 @@ export default function App() {
                 { label: "Close Other Tabs", onClick: () => app.tabs.filter((x) => x.id !== t.id).forEach((x) => app.closeTab(x.id)) },
               ]); }}
               title={t.title}>
-              {t.id === app.active && <motion.span layoutId="tab-line" className="tab-line" transition={SNAP} />}
               {TAB_ICON[t.kind]}
               <span className="tab-title">{t.title}</span>
-              {t.id !== "mail" && <button className="tab-close" onClick={(e) => { e.stopPropagation(); app.closeTab(t.id); }}><X size={12} /></button>}
+              {t.id !== "mail" && <button className="tab-close" aria-label={`Close ${t.title}`} onClick={(e) => { e.stopPropagation(); app.closeTab(t.id); }}><X size={13} /></button>}
             </motion.div>
           ))}
           </AnimatePresence>
         </div>
-        <GlobalSearch inputRef={searchRef} />
-        <button className="icon-btn app-menu-btn" title="Tamurt menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={18} /></button>
-      </div>
+      )}
+      {!app.setting("view.statusBar") && (offline || trouble) && (
+        <div className={"top-note" + (offline ? "" : " bad")} role="status">{offline ? <WifiOff size={14} /> : <AlertCircle size={14} />}<span>{offline ? "You are working offline. Emails you send wait in the Outbox." : app.status}</span>
+          <button className="link-btn" onClick={() => (offline ? app.setSetting("app.offline", false) : app.getNewMail(null))}>{offline ? "Go online" : "Try again"}</button>
+          {!offline && <button className="icon-btn tiny" title="Hide" onClick={() => app.setStatus("")}><X size={13} /></button>}</div>
+      )}
       <div className="main">
-        {app.setting("view.spaces") && (
-          <nav className="spaces">
-            {[["mail", "Mail", <Mail size={20} />], ["addressbook", "Address Book", <BookUser size={20} />], ["calendar", "Calendar", <CalendarDays size={20} />], ["tasks", "Tasks", <ListTodo size={20} />]].map(([k, l, ic]) => (
-              <button key={k as string} className={"space-btn" + (space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "person" || space === "space")) ? " on" : "")} title={l as string} onClick={() => openSpace(k as string)}>
-                {(space === k || (k === "mail" && (space === "message" || space === "search" || space === "source" || space === "person" || space === "space"))) && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}
-                <span className="space-ic">{ic}</span>
-                {k === "mail" && inboxUnread > 0 && <span className="space-badge">{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
-              </button>
-            ))}
-            <div className="grow" />
-            <button className={"space-btn" + (space === "settings" || space === "accountSettings" ? " on" : "")} title="Settings" onClick={() => openSpace("settings")}>{(space === "settings" || space === "accountSettings") && <motion.span layoutId="space-ind" className="space-ind" transition={SNAP} />}<span className="space-ic"><Gear size={20} /></span></button>
-          </nav>
-        )}
+        {sided && spaces}
         <div className="content">
           {app.tabs.map((t) => (
             <div key={t.id} data-tab={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
@@ -733,7 +747,7 @@ export default function App() {
   );
 }
 
-const PHONE_BAR = ["mail", "addressbook", "calendar", "tasks", "settings"];
+const PHONE_BAR = ["mail", "calendar", "addressbook", "tasks"];
 const PHONE_TABS = [
   { key: "mail", label: "Mail", icon: <Mail size={22} /> }, { key: "addressbook", label: "Contacts", icon: <BookUser size={22} /> },
   { key: "calendar", label: "Calendar", icon: <CalendarDays size={22} /> }, { key: "tasks", label: "Tasks", icon: <ListTodo size={22} /> },

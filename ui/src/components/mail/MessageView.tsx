@@ -1,16 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ChevronDown, Download, ExternalLink, FileText, Flame, Forward, Image as ImageIcon, MoreHorizontal, Paperclip, Pencil,
-  Reply, ReplyAll, ShieldAlert, Star, Trash2, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, AlarmClock, MailMinus, Pin, BellOff } from "lucide-react";
-import { api, errText, FullMessage, Rec, Security } from "../../api";
+  ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { api, errText, FullMessage, MsgHeader, Security } from "../../api";
 import { useApp } from "../../store";
-import { useSnooze, useUnsubscribe } from "../Productivity";
+import { useUnsubscribe } from "../Productivity";
 import { useMailActions } from "../../mailActions";
-import { isAndroid, avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, splitAddrs, nameOf, addrOf } from "../../util";
+import { isAndroid, avatarColor, b64ToBlob, fmtDate, fmtSize, fmtTime, initials, sameDay, splitAddrs, nameOf, addrOf, usePhone } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
-import { editNote, NoteCard, useBlock, useQuickSteps } from "../Everyday";
-import { buildDoc } from "../../mailDoc";
+import { NoteCard, useBlock } from "../Everyday";
+import { buildDoc, isDesigned } from "../../mailDoc";
+import { accentVars } from "../../theme";
+import { hit } from "../../shortcuts";
+import { ActionBar } from "./ActionBar";
+import { MailFrame } from "./MailFrame";
 import { InviteCard, isInvite } from "./InviteCard";
 
 const REMOTE_RE = /(\b(src|background|poster)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:)/i;
@@ -48,12 +52,80 @@ function AddressList({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolean; onClose?: () => void }) {
+/** What every email's page needs to know: theme, zoom, and whether plain text is shown letter under letter. */
+function useDocLook() {
+  const app = useApp();
+  const phone = usePhone();
+  const theme = app.setting<string>("app.theme");
+  const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  return {
+    dark, zoom: app.setting<number>("view.zoom"), bodyAs: app.setting<string>("view.bodyAs"), mono: app.setting<boolean>("read.plainMono"),
+    page: phone ? "#111417" : "#1c2028", accent: (accentVars(app.setting("app.accent"), dark) as any)["--accent"] as string | undefined,
+  };
+}
+
+/** "to me and Karim, cc Sofia" */
+function toLine(m: FullMessage, own: Set<string>) {
+  const names = (v: string) => {
+    const l = splitAddrs(v).map((a) => (own.has(addrOf(a).toLowerCase()) ? "me" : nameOf(a)));
+    return l.length > 3 ? `${l.slice(0, 2).join(", ")} and ${l.length - 2} more` : l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0] || "";
+  };
+  const to = names(m.to), cc = names(m.cc);
+  return [to && `to ${to}`, cc && `cc ${cc}`].filter(Boolean).join(", ") || "no recipients shown";
+}
+
+/** One email of the same conversation: a line that opens into its text. */
+function OtherMail({ h, onOpen }: { h: MsgHeader; onOpen?: (id: number) => void }) {
+  const app = useApp();
+  const look = useDocLook();
+  const [m, setM] = useState<FullMessage | null>(null);
+  const [open, setOpen] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    if (m || open) return;
+    api.message(h.id).then(setM).catch((e) => app.toast(errText(e), "error"));
+    if (!h.read && app.setting("read.markRead") !== "never") api.setFlag([h.id], "read", true).then(() => app.invalidate()).catch(() => {});
+  };
+  const who = h.fromName || h.fromAddr;
+  return (
+    <div className={"other-mail" + (open ? " open" : "") + (h.read ? "" : " unread")}>
+      <button className="other-head" aria-expanded={open} onClick={toggle}>
+        <span className="avatar small" style={{ background: avatarColor(who) }}>{initials(who)}</span>
+        <span className="other-text"><b>{who}</b>{!open && <span className="ellipsis muted">{h.snippet}</span>}</span>
+        <span className="other-date">{fmtDate(h.date, "compact")}</span>
+      </button>
+      {open && m && <>
+        <MailFrame doc={buildDoc(m, { remote: false, ...look })} zoom={look.zoom} />
+        {onOpen && <button className="link-btn" onClick={() => onOpen(h.id)}>Open this email{m.attachments.length ? ` and its ${m.attachments.length === 1 ? "attachment" : `${m.attachments.length} attachments`}` : ""}</button>}
+      </>}
+    </div>
+  );
+}
+
+/** The rest of the conversation, folded away until it is asked for. */
+function OtherMails({ list, at, onOpen }: { list: MsgHeader[]; at: number; onOpen?: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const older = list.every((h) => h.date <= at), n = list.length;
+  return (
+    <div className="other-mails">
+      <button className="other-toggle" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronDown size={15} className={open ? "up" : ""} /> {older ? `${n} earlier message${n === 1 ? "" : "s"}` : `${n} more in this conversation`}</button>
+      <AnimatePresence initial={false}>
+        {open && <motion.div key="l" className="other-list" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>{list.map((h) => <OtherMail key={h.id} h={h} onOpen={onOpen} />)}</motion.div>}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
+  id: number; inTab?: boolean; onClose?: () => void;
+  /** what the action bar acts on: a closed conversation counts as a whole */
+  targets?: MsgHeader[];
+  /** the other emails of this conversation */
+  thread?: MsgHeader[]; onOpen?: (id: number) => void;
+}) {
   const app = useApp();
   const actions = useMailActions();
-  const snoozer = useSnooze();
   const unsubscribe = useUnsubscribe();
-  const quick = useQuickSteps();
   const blocker = useBlock();
   const [m, setM] = useState<FullMessage | null>(null);
   const [error, setError] = useState("");
@@ -62,15 +134,19 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState("");
   const [inviteShown, setInviteShown] = useState(0);
+  const [details, setDetails] = useState(false);
+  const [allFiles, setAllFiles] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
-  const bodyAs = app.setting<string>("view.bodyAs");
-  const zoom = app.setting<number>("view.zoom");
-  const dark = app.setting<string>("app.theme") === "dark";
+  const page = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  const look = useDocLook();
+  const { bodyAs, zoom } = look;
   const allowedSenders = app.setting<string[]>("privacy.remoteAllowed");
 
   useEffect(() => {
     let alive = true;
     setAllowOnce(false);
+    if (page.current) page.current.scrollTop = 0;
     api.message(id).then((x) => { if (alive) { setM(x); setError(""); } }).catch((e) => alive && setError(errText(e)));
     return () => { alive = false; };
   }, [id, app.dataVersion]);
@@ -87,12 +163,14 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.ctrlKey && e.key.toLowerCase() === "f") && !(e.target as HTMLElement)?.closest?.("input,textarea,[contenteditable]")) {
+      if (hit(e, "Reading mail") === "find" && !(e.target as HTMLElement)?.closest?.("input,textarea,[contenteditable]")) {
         if (!document.querySelector(".compose-win:not(.minimized)")) { e.preventDefault(); setFindOpen(true); }
       }
     };
+    const open = () => setFindOpen(true);
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
+    window.addEventListener("tamurt-find", open);
+    return () => { window.removeEventListener("keydown", k); window.removeEventListener("tamurt-find", open); };
   }, []);
 
   const hasRemote = !!m?.bodyHtml && REMOTE_RE.test(m.bodyHtml) && bodyAs !== "plain";
@@ -108,7 +186,9 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
     const html = (m?.bodyHtml || "").toLowerCase();
     return new Set((m?.attachments || []).filter((a) => a.contentId && html.includes(`cid:${a.contentId.toLowerCase()}`)).map((a) => a.id));
   }, [m]);
-  const doc = useMemo(() => (m ? buildDoc(m, { remote: remoteOk, bodyAs, dark, zoom, cids }) : ""), [m, remoteOk, bodyAs, dark, zoom, cids]);
+  const doc = useMemo(() => (m ? buildDoc(m, { remote: remoteOk, cids, ...look }) : ""), [m, remoteOk, cids, look.bodyAs, look.dark, look.zoom, look.mono, look.page, look.accent]);
+  const wide = !!m && isDesigned(m, bodyAs);
+  const own = useMemo(() => new Set([...app.accounts.map((a) => a.email.toLowerCase()), ...app.identities.map((i) => i.data.email.toLowerCase())]), [app.accounts, app.identities]);
 
   const scam = useMemo(() => {
     if (!m?.bodyHtml || !app.setting<boolean>("privacy.scamDetect")) return false;
@@ -123,24 +203,6 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
       });
     } catch { return false; }
   }, [m, app]);
-
-  const onFrameLoad = () => {
-    const d = frame.current?.contentDocument;
-    if (!d) return;
-    d.addEventListener("click", (e) => {
-      const a = (e.target as HTMLElement).closest("a");
-      if (a && a.getAttribute("href")) {
-        e.preventDefault();
-        const href = a.getAttribute("href")!;
-        if (href.startsWith("mailto:")) actions.newMessage(undefined, [decodeURIComponent(href.slice(7).split("?")[0])]);
-        else if (/^https?:/.test(href)) api.openExternal(href).catch(() => {});
-      }
-    });
-    d.addEventListener("keydown", (e) => {
-      // let shortcuts work while the message body has focus
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true }));
-    });
-  };
 
   const find = (back = false) => {
     const w = frame.current?.contentWindow as any;
@@ -166,18 +228,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   const moreMenu = (): MenuItem[] => [
     ...(inTab ? [] : [{ label: "Open in New Tab", onClick: () => actions.openInTab(m) }]),
     ...(app.own || isAndroid ? [] : [{ label: "Open in New Window", onClick: () => actions.openInWindow(m), shortcut: "Shift+Enter" }]),
-    { label: m.read ? "Mark as Unread" : "Mark as Read", onClick: () => actions.read([m], !m.read), shortcut: "M" },
-    { label: m.starred ? "Remove Star" : "Add Star", onClick: () => actions.star([m]), shortcut: "S" },
-    { label: m.pinned ? "Unpin" : "Pin to Top", onClick: () => actions.pin([m]), shortcut: "I" },
-    { label: m.muted ? "Unmute Conversation" : "Mute Conversation", onClick: () => actions.mute([m]), shortcut: "Shift+M" },
-    { label: "Note...", onClick: () => editNote(m.id), shortcut: "E" },
-    { label: "Quick Steps", submenu: () => quick.menu([m]) },
-    { label: "Tag", submenu: () => [
-      { label: "Remove All Tags", onClick: () => actions.tag([m], null, "clear"), shortcut: "0" },
-      { separator: true },
-      ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: m.tags.includes(t.key), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag([m], t.key) })),
-    ] },
-    { separator: true },
+    { label: "Reply to Sender Only", onClick: () => actions.reply(m.id, "sender") },
     { label: "Forward as Attachment", onClick: () => actions.forward(m.id, "attachment") },
     { label: "Edit as New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
     { label: "Create Filter From Message...", onClick: () => actions.createFilterFrom(m) },
@@ -199,13 +250,40 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
     { label: "Print...", onClick: () => actions.print(m), shortcut: "Ctrl+P" },
   ];
 
+  const FEW = phone ? 4 : 6;
+  const when = sameDay(m.date, Date.now()) ? fmtTime(m.date) : fmtDate(m.date, "full");
+  const others = thread?.length ? <OtherMails key={m.id} list={thread} at={m.date} onOpen={onOpen} /> : null;
+  const newestFirst = app.setting<boolean>("view.newestFirst") !== false;
+
   return (
-    <div className={"msg-pane" + (inTab ? " in-tab" : "")}>
-      <div className="msg-header">
-        <div className="hdr-top">
-          <div className="avatar" style={{ background: avatarColor(sender) }}>{initials(sender)}</div>
-          <div className="hdr-from">
-            <div className="hdr-from-name" onClick={(e) => menuAt(e.currentTarget, [
+    <div className={"msg-pane" + (inTab ? " in-tab" : "") + (wide ? " wide" : "")}>
+      {!phone && <ActionBar targets={targets?.length ? targets : [m]} single={m} role={role} more={moreMenu} onClose={!app.own && inTab ? onClose : undefined} />}
+      {findOpen && (
+        <div className="find-bar">
+          <Search size={14} />
+          <input autoFocus value={findText} placeholder="Find in this message" onChange={(e) => setFindText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") find(e.shiftKey); if (e.key === "Escape") { e.stopPropagation(); setFindOpen(false); } }} />
+          <button className="icon-btn tiny" onClick={() => find(true)}><ArrowUp size={13} /></button>
+          <button className="icon-btn tiny" onClick={() => find(false)}><ArrowDown size={13} /></button>
+          <button className="icon-btn tiny" onClick={() => setFindOpen(false)}><X size={13} /></button>
+        </div>
+      )}
+      <div className="reader" ref={page}>
+        <div className="reader-col">
+          {!newestFirst && others}
+          <h2 className="hdr-subject">{m.subject || "(no subject)"}</h2>
+          {(m.pinned || m.muted || m.priority <= 2 || m.tags.length > 0) && (
+            <div className="hdr-marks">
+              {m.pinned && <button className="mark-chip" title="Unpin" onClick={() => actions.pin([m], false)}><Pin size={12} fill="currentColor" /> Pinned</button>}
+              {m.muted && <button className="mark-chip" title="Unmute" onClick={() => actions.mute([m], false)}><BellOff size={12} /> Muted</button>}
+              {m.priority <= 2 && <span className="prio-chip">High priority</span>}
+              {m.tags.map((t) => tagMap.get(t) && <span key={t} className="tag-chip" style={{ background: tagMap.get(t)!.color }}>{tagMap.get(t)!.name}</span>)}
+            </div>
+          )}
+          <div className="hdr-top">
+            <div className="avatar" style={{ background: avatarColor(sender) }}>{initials(sender)}</div>
+            <div className="hdr-from">
+              <div className="hdr-from-name" onClick={(e) => menuAt(e.currentTarget, [
               { label: "Write a Message", onClick: () => actions.newMessage(undefined, [`${m.fromName} <${m.fromAddr}>`]) },
               { label: "All Emails and Files", onClick: () => actions.person(m.fromAddr, m.fromName) },
               { label: "Add to Address Book", onClick: async () => {
@@ -218,63 +296,54 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
               { label: "Copy Email Address", onClick: () => navigator.clipboard.writeText(m.fromAddr) },
               { label: "Create Filter From...", onClick: () => actions.createFilterFrom(m) },
             ])}>
-              {m.fromName || m.fromAddr} <span className="hdr-addr">&lt;{m.fromAddr}&gt;</span>
+              {m.fromName || m.fromAddr} <span className="hdr-addr">{m.fromAddr}</span>
             </div>
-            <div className="hdr-date">{fmtDate(m.date, "full")}</div>
+              <button className="hdr-to" aria-expanded={details} title={details ? "Hide the details" : "Show all recipients and the full date"} onClick={() => setDetails(!details)}><span className="ellipsis">{toLine(m, own)}, {when}</span> <ChevronDown size={13} className={details ? "up" : ""} /></button>
+            </div>
+            <button className={"icon-btn star-toggle" + (m.starred ? " on starred" : "")} onClick={() => actions.star([m])} title={m.starred ? "Remove star" : "Star"} aria-label={m.starred ? "Remove star" : "Star"}><Star size={18} fill={m.starred ? "currentColor" : "none"} /></button>
           </div>
-          <div className="hdr-actions">
-            {role === "drafts" || role === "outbox" ? (
-              <button className="btn" onClick={() => actions.openDraft(m.id)}><Pencil size={15} /> Edit</button>
-            ) : role === "templates" ? (
-              <button className="btn" onClick={() => actions.editAsNew(m.id)}><Pencil size={15} /> Use Template</button>
-            ) : (
-              <>
-                <div className="split-btn">
-                  <button className="btn" onClick={() => actions.reply(m.id)} title="Reply (Ctrl+R)"><Reply size={15} /> Reply</button>
-                  <button className="btn split-arrow" onClick={(e) => menuAt(e.currentTarget, [
-                    { label: "Reply to Sender", onClick: () => actions.reply(m.id, "sender") },
-                    { label: "Reply to All", onClick: () => actions.reply(m.id, "all"), shortcut: "Ctrl+Shift+R" },
-                  ])}><ChevronDown size={13} /></button>
+          {(details || app.setting("view.headers") === "all") && (
+            <div className="hdr-details">
+              <AddressList label="From" value={`${m.fromName} <${m.fromAddr}>`} />
+              <AddressList label="To" value={m.to} />
+              <AddressList label="Cc" value={m.cc} />
+              {m.bcc && <AddressList label="Bcc" value={m.bcc} />}
+              {m.replyTo && <AddressList label="Reply-To" value={m.replyTo} />}
+              <div className="hdr-row"><span className="hdr-label">Date</span><span className="hdr-value">{fmtDate(m.date, "full")}</span></div>
+              {app.setting("view.headers") === "all" && <>
+                <div className="hdr-row"><span className="hdr-label">Message-ID</span><span className="hdr-value">{m.messageId}</span></div>
+                {m.inReplyTo && <div className="hdr-row"><span className="hdr-label">In-Reply-To</span><span className="hdr-value">{m.inReplyTo}</span></div>}
+                <div className="hdr-row"><span className="hdr-label">Folder</span><span className="hdr-value">{folder?.name} ({app.accountOf(m.accountId)?.name})</span></div>
+                <div className="hdr-row"><span className="hdr-label">Size</span><span className="hdr-value">{fmtSize(m.size)} · Junk score {m.junkScore}</span></div>
+              </>}
+            </div>
+          )}
+          {files.length > 0 && (
+            <div className="attach-bar">
+              <div className="attach-list">
+            {(allFiles ? files : files.slice(0, FEW)).map((a, i) => (
+              <div key={a.id} className="attach-item" title={`Open ${a.filename}`} role="button" tabIndex={0}
+                onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(files, i, e.currentTarget); }}
+                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); openFiles(files, i, e.currentTarget); } }}
+                onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
+                  { label: "Open", onClick: () => openFiles(files, i) },
+                  { label: "Open in another app", onClick: () => api.saveAttachment(a.id, true).catch((err) => app.toast(errText(err), "error")) },
+                  { label: "Save to Downloads", onClick: () => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok")) },
+                ]); }}>
+                <FileGlyph file={a} />
+                <span className="attach-text"><span className="attach-name">{a.filename}</span><span className="attach-size">{fmtSize(a.size)}</span></span>
+                <button className="icon-btn tiny" title="Save" onClick={() => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok"))}><Download size={13} /></button>
+              </div>
+            ))}
+              </div>
+              {(files.length > 1 || files.length > FEW) && (
+                <div className="attach-foot">
+                  {files.length > FEW && <button className="link-btn" onClick={() => setAllFiles(!allFiles)}>{allFiles ? "Show fewer" : `Show all ${files.length}`}</button>}
+                  <button className="link-btn" onClick={async () => { for (const a of files) await api.saveAttachment(a.id, false); app.toast(`Saved ${files.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save all {files.length} ({fmtSize(totalSize)})</button>
                 </div>
-                <button className="btn" onClick={() => actions.reply(m.id, "all")} title="Reply All (Ctrl+Shift+R)"><ReplyAll size={15} /> Reply All</button>
-                <div className="split-btn">
-                  <button className="btn" onClick={() => actions.forward(m.id)} title="Forward (Ctrl+L)"><Forward size={15} /> Forward</button>
-                  <button className="btn split-arrow" onClick={(e) => menuAt(e.currentTarget, [
-                    { label: "Forward Inline", onClick: () => actions.forward(m.id, "inline") },
-                    { label: "Forward as Attachment", onClick: () => actions.forward(m.id, "attachment") },
-                  ])}><ChevronDown size={13} /></button>
-                </div>
-              </>
-            )}
-            <button className="icon-btn" title="Snooze (Z)" onClick={(e) => menuAt(e.currentTarget, snoozer.menu([m]))}><AlarmClock size={17} /></button>
-            <button className="icon-btn" title="Archive (A)" onClick={() => actions.archive([m])}><Archive size={17} /></button>
-            <button className={"icon-btn" + (m.junk ? " active-junk" : "")} title={m.junk ? "Not Junk (Shift+J)" : "Junk (J)"} onClick={() => actions.junk([m], !m.junk)}><Flame size={17} /></button>
-            <button className="icon-btn" title="Delete (Del)" onClick={() => actions.del([m])}><Trash2 size={17} /></button>
-            <button className="icon-btn" title="More" onClick={(e) => menuAt(e.currentTarget, moreMenu())}><MoreHorizontal size={17} /></button>
-            {!app.own && inTab && onClose && <button className="icon-btn" title="Close" onClick={onClose}><X size={17} /></button>}
-          </div>
-        </div>
-        <div className="hdr-subject">
-          <span className={"star-toggle" + (m.starred ? " on" : "")} onClick={() => actions.star([m])} title="Star"><Star size={16} fill={m.starred ? "currentColor" : "none"} /></span>
-          <span>{m.subject || "(no subject)"}</span>
-          {m.pinned && <button className="mark-chip" title="Unpin" onClick={() => actions.pin([m], false)}><Pin size={12} fill="currentColor" /> Pinned</button>}
-          {m.muted && <button className="mark-chip" title="Unmute" onClick={() => actions.mute([m], false)}><BellOff size={12} /> Muted</button>}
-          {m.priority <= 2 && <span className="prio-chip">High priority</span>}
-          {m.tags.map((t) => tagMap.get(t) && <span key={t} className="tag-chip" style={{ background: tagMap.get(t)!.color }}>{tagMap.get(t)!.name}</span>)}
-        </div>
-        <AddressList label="To" value={m.to} />
-        <AddressList label="Cc" value={m.cc} />
-        {m.bcc && <AddressList label="Bcc" value={m.bcc} />}
-        {m.replyTo && <AddressList label="Reply-To" value={m.replyTo} />}
-        {app.setting("view.headers") === "all" && (
-          <div className="hdr-extra">
-            <div><span className="hdr-label">Message-ID</span> {m.messageId}</div>
-            {m.inReplyTo && <div><span className="hdr-label">In-Reply-To</span> {m.inReplyTo}</div>}
-            <div><span className="hdr-label">Folder</span> {folder?.name} ({app.accountOf(m.accountId)?.name})</div>
-            <div><span className="hdr-label">Size</span> {fmtSize(m.size)} · Junk score {m.junkScore}</div>
-          </div>
-        )}
-      </div>
+              )}
+            </div>
+          )}
       {(() => {
         // OpenPGP: what Tamurt could check about this email
         let sec: Security | null = null;
@@ -287,11 +356,12 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
         else if (sec.encrypted) parts.push(<span key="enc"><b>Encrypted.</b> Only you and the other people on this email can read it.</span>);
         if (sig === "good") parts.push(<span key="g"> Signed by <b>{sec.signer}</b>: the signature checks out.</span>);
         if (sig === "bad") parts.push(<span key="b"> <b>The signature does not match.</b> This email was changed after it was signed, or it did not come from {sec.signer}.</span>);
-        if (sig === "unknown") parts.push(<span key="u"> Signed, but Tamurt doesn't have {sec.signer}'s key to check it. Import their public key in Settings &gt; Privacy &amp; Security.</span>);
+        if (sig === "unknown") parts.push(<span key="u"> Signed, but Tamurt doesn't have {sec.signer}'s key to check it. Import their public key in Settings &gt; Privacy and security.</span>);
         const Icon = cls === "bad" ? ShieldX : sig === "good" ? ShieldCheck : sec.encrypted ? Lock : ShieldQuestion;
         return <div className={"sec-banner " + cls} role="status"><Icon size={15} /><span>{parts}</span></div>;
       })()}
-      <NoteCard key={m.id} m={m} />
+          <NoteCard key={m.id} m={m} />
+          {phone && (role === "drafts" || role === "outbox") && <div className="notice"><Pencil size={16} /> This is a draft. <button className="btn small" onClick={() => actions.openDraft(m.id)}>Edit</button></div>}
       {m.unsub && !m.junk && (
         <div className="notice unsub-bar"><MailMinus size={16} /> <span>This is a mailing list from <b>{m.fromName || m.fromAddr}</b>.</span>
           <button className="btn small" onClick={() => unsubscribe(m.id, m.fromName || m.fromAddr)}>Unsubscribe</button>
@@ -314,74 +384,36 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
               { label: `Always show pictures from ${m.fromAddr}`, onClick: () => app.setSetting("privacy.remoteAllowed", [...allowedSenders, m.fromAddr.toLowerCase()]) },
               ...(domainOf(m.fromAddr) ? [{ label: `Always show pictures from everyone at ${domainOf(m.fromAddr)}`, onClick: () => app.setSetting("privacy.remoteAllowed", [...allowedSenders, "@" + domainOf(m.fromAddr)]) }] : []),
               { separator: true },
-              { label: "Always show pictures in all email...", onClick: () => app.openDialog("confirm", { title: "Show pictures in all email?", text: "Senders will be able to see when and where you open their emails. You can change this in Settings > Privacy & Security.", okLabel: "Show them", onOk: () => app.setSetting("privacy.remoteContent", true) }) },
+              { label: "Always show pictures in all email...", onClick: () => app.openDialog("confirm", { title: "Show pictures in all email?", text: "Senders will be able to see when and where you open their emails. You can change this in Settings > Privacy and security.", okLabel: "Show them", onOk: () => app.setSetting("privacy.remoteContent", true) }) },
             ])}><ChevronDown size={12} /></button>
           </span>
         </div>
       )}
-      {m.attachments.some(isInvite) && <InviteCard key={m.id} m={m} onRead={() => setInviteShown(m.id)} />}
-      {role === "drafts" && <div className="notice"><Pencil size={16} /> This is a draft. <button className="btn small" onClick={() => actions.openDraft(m.id)}>Edit</button></div>}
-      {findOpen && (
-        <div className="find-bar">
-          <Search size={14} />
-          <input autoFocus value={findText} placeholder="Find in this message" onChange={(e) => setFindText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") find(e.shiftKey); if (e.key === "Escape") { e.stopPropagation(); setFindOpen(false); } }} />
-          <button className="icon-btn tiny" onClick={() => find(true)}><ArrowUp size={13} /></button>
-          <button className="icon-btn tiny" onClick={() => find(false)}><ArrowDown size={13} /></button>
-          <button className="icon-btn tiny" onClick={() => setFindOpen(false)}><X size={13} /></button>
+          {m.attachments.some(isInvite) && <InviteCard key={m.id} m={m} onRead={() => setInviteShown(m.id)} />}
         </div>
-      )}
-      <div className="msg-body-wrap">
-        <iframe ref={frame} className="msg-frame" title="Message body" sandbox="allow-same-origin" srcDoc={doc} onLoad={onFrameLoad} />
-        {m.attachments.some((a) => images[a.id] && !inText.has(a.id)) && (
-          <div className="inline-images">
-            {m.attachments.filter((a) => images[a.id] && !inText.has(a.id)).map((a) => (
-              <figure key={a.id}><img src={images[a.id]} alt={a.filename} /><figcaption>{a.filename}</figcaption></figure>
-            ))}
-          </div>
-        )}
+        <div className="reader-body"><MailFrame doc={doc} zoom={zoom} frame={frame} smallest={phone ? 0.5 : 0.75} /></div>
+        <div className="reader-col after">
+          {m.attachments.some((a) => images[a.id] && !inText.has(a.id)) && (
+            <div className="inline-images">
+              {m.attachments.filter((a) => images[a.id] && !inText.has(a.id)).map((a) => (
+                <figure key={a.id}><img src={images[a.id]} alt={a.filename} /><figcaption>{a.filename}</figcaption></figure>
+              ))}
+            </div>
+          )}
+          {newestFirst && others}
+        </div>
       </div>
-      {files.length > 0 && (
-        <div className="attach-bar">
-          <div className="attach-head">
-            <Paperclip size={14} /> {files.length} attachment{files.length > 1 ? "s" : ""} · {fmtSize(totalSize)}
-            <button className="btn small" onClick={async () => { for (const a of files) await api.saveAttachment(a.id, false); app.toast(`Saved ${files.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save All</button>
-          </div>
-          <div className="attach-list">
-            {files.map((a, i) => (
-              <div key={a.id} className="attach-item" title={`Open ${a.filename}`} role="button" tabIndex={0}
-                onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(files, i, e.currentTarget); }}
-                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); e.stopPropagation(); openFiles(files, i, e.currentTarget); } }}
-                onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [
-                  { label: "Open", onClick: () => openFiles(files, i) },
-                  { label: "Open in another app", onClick: () => api.saveAttachment(a.id, true).catch((err) => app.toast(errText(err), "error")) },
-                  { label: "Save to Downloads", onClick: () => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok")) },
-                ]); }}>
-                <FileGlyph file={a} />
-                <span className="attach-name">{a.filename}</span>
-                <span className="attach-size">{fmtSize(a.size)}</span>
-                <button className="icon-btn tiny" title="Save" onClick={() => api.saveAttachment(a.id, false).then((p) => app.toast(`Saved to ${p}`, "ok"))}><Download size={13} /></button>
-                <button className="icon-btn tiny" title="Open in another app" onClick={() => api.saveAttachment(a.id, true).catch((e) => app.toast(errText(e), "error"))}><ExternalLink size={13} /></button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
-export function MultiSummary({ headers, onArchive, onDelete }: { headers: { subject: string; fromName: string; fromAddr: string; date: number; read: boolean }[]; onArchive: () => void; onDelete: () => void }) {
+export function MultiSummary({ headers }: { headers: { subject: string; fromName: string; fromAddr: string; date: number; read: boolean }[] }) {
   const unread = headers.filter((h) => !h.read).length;
   return (
     <div className="msg-pane summary">
       <div className="summary-card">
         <h2>{headers.length} messages selected</h2>
-        <p className="muted">{unread} unread</p>
-        <div className="summary-actions">
-          <button className="btn" onClick={onArchive}><Archive size={15} /> Archive</button>
-          <button className="btn" onClick={onDelete}><Trash2 size={15} /> Delete</button>
-        </div>
+        <p className="muted">{unread} unread. The buttons above work on all of them.</p>
         <ul className="summary-list">
           {headers.slice(0, 12).map((h, i) => (
             <li key={i}><b>{h.fromName || h.fromAddr}</b> - {h.subject} <span className="muted small">{fmtDate(h.date)}</span></li>

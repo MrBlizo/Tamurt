@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
+import { shown } from "../shortcuts";
 
 export interface MenuItem {
   label?: string;
@@ -37,7 +38,8 @@ function MenuList({ items, x, y, onDone, level = 0 }: { items: MenuItem[]; x: nu
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    // its full size: while it opens, it is drawn a little smaller
+    const r = { width: el.offsetWidth, height: el.offsetHeight };
     let nx = x, ny = y;
     if (nx + r.width > window.innerWidth - 4) nx = level > 0 ? x - r.width - 200 : window.innerWidth - r.width - 4;
     if (ny + r.height > window.innerHeight - 4) ny = Math.max(4, window.innerHeight - r.height - 4);
@@ -74,7 +76,7 @@ function MenuList({ items, x, y, onDone, level = 0 }: { items: MenuItem[]; x: nu
               <span className="menu-check">{it.checked ? (it.radio ? <span className="radio-dot" /> : <Check size={14} />) : it.icon ?? null}</span>
               {it.color && <span className="tag-dot" style={{ background: it.color }} />}
               <span className="menu-label">{it.label}</span>
-              {it.shortcut && <span className="menu-shortcut">{it.shortcut}</span>}
+              {it.shortcut && <span className="menu-shortcut">{shown(it.shortcut)}</span>}
               {it.submenu && <ChevronRight size={14} className="menu-arrow" />}
             </div>
           )

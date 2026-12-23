@@ -1,6 +1,6 @@
-import { isAndroid } from "../util";
+import { accountColor, initials, isAndroid } from "../util";
 import React, { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Minus, Trash2, Mail, HardDrive, Server, Filter, ShieldAlert, PenLine, Users, KeyRound, FolderTree } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Plus, Minus, Trash2, HardDrive, Filter } from "lucide-react";
 import { api, Account, errText, Identity, Rec } from "../api";
 import { useApp } from "../store";
 import { Dialog, Field, Toggle } from "./Dialog";
@@ -171,21 +171,40 @@ export function FiltersDialog({ accountId: initialAcc, onClose }: { accountId?: 
 
 type Section = "account" | "server" | "copies" | "composition" | "junk" | "smtp" | "identities";
 
-export function AccountSettingsTab({ params }: { params?: any }) {
+/** All accounts, and the pages of the one that is opened. `list` shows only the list (used while searching). */
+export function AccountsSettings({ accountId, n, list }: { accountId?: number; n?: number; list?: boolean }) {
   const app = useApp();
-  const [accId, setAccId] = useState<number>(params?.accountId ?? app.accounts[0]?.id);
+  const [accId, setAccId] = useState<number>(accountId ?? 0);
   const [section, setSection] = useState<Section>("account");
   const acc = app.accounts.find((a) => a.id === accId);
+  const local = app.accounts.find((a) => a.kind === "local");
   const [form, setForm] = useState<Account | null>(acc || null);
   const [password, setPassword] = useState("");
   const [idents, setIdents] = useState<Rec<Identity>[]>([]);
   const [busy, setBusy] = useState("");
 
-  useEffect(() => { if (params?.accountId) setAccId(params.accountId); }, [params?.accountId]);
+  useEffect(() => { setAccId(accountId ?? 0); setSection("account"); }, [accountId, n]);
   useEffect(() => { setForm(app.accounts.find((a) => a.id === accId) || null); setPassword(""); }, [accId, app.accounts]);
   useEffect(() => { setIdents(app.identitiesFor(accId)); }, [accId, app.identities]);
 
-  if (!form) return <div className="page"><p>No account selected.</p></div>;
+  if (!form || list) return (
+    <section>
+      <h2>Accounts</h2>
+      {app.accounts.filter((a) => a.kind !== "local").map((a) => (
+        <button key={a.id} className="account-card" onClick={() => { setAccId(a.id); setSection("account"); }}>
+          <span className="avatar" style={{ background: accountColor(a.sortOrder, a.id) }}>{initials(a.fullName || a.email)}</span>
+          <span className="grow"><b>{a.name}</b><small>{[a.email !== a.name && a.email, a.oauthProvider === "google" ? "Google" : a.oauthProvider === "microsoft" ? "Microsoft" : a.kind.toUpperCase()].filter(Boolean).join(" · ")}</small></span>
+          <ChevronRight size={17} />
+        </button>
+      ))}
+      {!app.accounts.some((a) => a.kind !== "local") && <p className="muted">No email account yet.</p>}
+      <div className="btn-row">
+        <button className="btn primary" onClick={() => app.openDialog("accountWizard")}><Plus size={15} /> Add an email account</button>
+        <button className="btn" onClick={() => app.openDialog("thunderbirdImport")}>Import from Thunderbird</button>
+        {local && <button className="btn" onClick={() => setAccId(local.id)}><HardDrive size={15} /> {local.name}</button>}
+      </div>
+    </section>
+  );
   const set = (patch: Partial<Account>) => setForm({ ...form, ...patch });
   const save = async () => {
     try {
@@ -199,39 +218,21 @@ export function AccountSettingsTab({ params }: { params?: any }) {
   const setIdent = (id: number, patch: Partial<Identity>) => setIdents(idents.map((i) => (i.id === id ? { ...i, data: { ...i.data, ...patch } } : i)));
   const real = form.kind === "imap" || form.kind === "pop3";
 
-  const nav: [Section, string, React.ReactNode][] = [
-    ["account", "Account", <Mail size={14} />],
-    ["identities", "Identities", <Users size={14} />],
-    ["server", "Server Settings", <Server size={14} />],
-    ["copies", "Copies & Folders", <FolderTree size={14} />],
-    ["composition", "Composition & Addressing", <PenLine size={14} />],
-    ["junk", "Junk Settings", <ShieldAlert size={14} />],
-    ["smtp", "Outgoing Server (SMTP)", <KeyRound size={14} />],
-  ];
+  const nav: [Section, string][] = [["account", "You and signature"], ["identities", "Other addresses"], ["server", "Server and sign-in"], ["smtp", "Sending"], ["copies", "Folders"], ["composition", "Writing"], ["junk", "Junk mail"]];
 
   return (
-    <div className="settings-page account-settings">
-      <aside className="settings-nav">
-        {app.accounts.map((a) => (
-          <div key={a.id}>
-            <div className={"nav-account" + (a.id === accId ? " on" : "")} onClick={() => { setAccId(a.id); setSection("account"); }}>
-              {a.kind === "local" ? <HardDrive size={15} /> : <Mail size={15} />} {a.name}
-            </div>
-            {a.id === accId && a.kind !== "local" && nav.map(([k, l, ic]) => (
-              <div key={k} className={"nav-item sub" + (section === k ? " on" : "")} onClick={() => setSection(k)}>{ic} {l}</div>
-            ))}
-          </div>
-        ))}
-        <div className="nav-actions">
-          <button className="btn" onClick={() => app.openDialog("accountWizard")}>Add Mail Account...</button>
-          <button className="btn" onClick={() => app.openDialog("filters", { accountId: accId })}><Filter size={14} /> Message Filters...</button>
-          {form.kind !== "local" && <button className="btn danger" onClick={() => app.openDialog("confirm", {
-            title: "Remove Account", text: `Remove "${form.name}" and all of its local messages from Tamurt? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
-            onOk: async () => { await api.deleteAccount(form.id); await app.refresh(); app.invalidate(); setAccId(app.accounts.find((a) => a.id !== form.id)?.id || 0); },
-          })}>Remove Account</button>}
-        </div>
-      </aside>
-      <main className="settings-main">
+    <div className="account-page">
+      <div className="account-top">
+        <button className="back-btn" onClick={() => setAccId(0)}><ArrowLeft size={17} /> All accounts</button>
+        <span className="grow" />
+        <button className="btn" onClick={() => app.openDialog("filters", { accountId: accId })}><Filter size={14} /> Rules</button>
+        {form.kind !== "local" && <button className="btn danger" onClick={() => app.openDialog("confirm", {
+          title: "Remove Account", text: `Remove "${form.name}" and all of its local messages from Tamurt? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
+          onOk: async () => { await api.deleteAccount(form.id); setAccId(0); await app.refresh(); app.invalidate(); },
+        })}>Remove account</button>}
+      </div>
+      <h1 className="account-name">{form.kind !== "local" && <i className="acc-mark" style={{ background: accountColor(form.sortOrder, form.id) }} />}{form.name}</h1>
+      {form.kind !== "local" && <div className="account-tabs" role="tablist">{nav.map(([k, l]) => <button key={k} role="tab" aria-selected={section === k} className={section === k ? "on" : ""} onClick={() => setSection(k)}>{l}</button>)}</div>}
         {form.kind === "local" ? (
           <section>
             <h2>On This Computer</h2>
@@ -243,7 +244,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
           <>
             {section === "account" && (
               <section>
-                <h2>Account Settings - {form.name}</h2>
+                <h2>You and signature</h2>
                 <Field label="Account name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
                 <h3>Default identity</h3>
                 <p className="muted small">Each account has an identity, which is the information other people see when they read your messages.</p>
@@ -262,7 +263,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             )}
             {section === "identities" && (
               <section>
-                <h2>Identities</h2>
+                <h2>Other addresses</h2>
                 <p className="muted small">Send from different addresses with this account. The default identity is used unless you pick another in the From field.</p>
                 {idents.map((i) => (
                   <div key={i.id} className="identity-card">
@@ -286,7 +287,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             )}
             {section === "server" && (
               <section>
-                <h2>Server Settings</h2>
+                <h2>Server and sign-in</h2>
                 {!real && <div className="notice">This is a sample account. It has no real server: Get Messages delivers sample mail and sending keeps a copy in Sent.</div>}
                 <Field label="Server type"><input disabled value={form.kind === "imap" ? "IMAP Mail Server" : form.kind === "pop3" ? "POP Mail Server" : "Sample (offline)"} /></Field>
                 <div className="row2">
@@ -349,7 +350,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             )}
             {section === "copies" && (
               <section>
-                <h2>Copies & Folders</h2>
+                <h2>Folders</h2>
                 <p className="muted small">Where Tamurt keeps copies of what you send, your drafts and templates.</p>
                 {["sent", "drafts", "templates", "archive", "junk", "trash"].map((role) => {
                   const f = app.folders.find((x) => x.accountId === accId && x.role === role);
@@ -359,15 +360,15 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             )}
             {section === "composition" && ident && (
               <section>
-                <h2>Composition & Addressing</h2>
+                <h2>Writing</h2>
                 <Toggle checked={ident.data.composeHtml} onChange={(v) => setIdent(ident.id, { composeHtml: v })} label="Compose messages in HTML format" />
-                <p className="muted small">Reply position, quoting and signature placement are shared settings: see Settings &gt; Composition.</p>
+                <p className="muted small">Reply position, quoting and signature placement are shared settings: see Settings &gt; Writing.</p>
                 <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>
               </section>
             )}
             {section === "junk" && (
               <section>
-                <h2>Junk Settings</h2>
+                <h2>Junk mail</h2>
                 <p className="muted small">Tamurt learns from what you mark as Junk or Not Junk, then marks similar new mail by itself.</p>
                 <Toggle checked={form.junkEnabled} onChange={(v) => set({ junkEnabled: v })} label="Enable adaptive junk mail controls for this account" />
                 <Toggle checked={form.junkMove} onChange={(v) => set({ junkMove: v })} label='Move new junk messages to the "Junk" folder' />
@@ -378,7 +379,7 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             )}
             {section === "smtp" && (
               <section>
-                <h2>Outgoing Server (SMTP)</h2>
+                <h2>Sending (SMTP server)</h2>
                 {!real && <div className="notice">Sample accounts don't connect to an outgoing server.</div>}
                 <div className="row2">
                   <Field label="Server name"><input value={form.outHost} disabled={!real} onChange={(e) => set({ outHost: e.target.value })} /></Field>
@@ -391,7 +392,6 @@ export function AccountSettingsTab({ params }: { params?: any }) {
             )}
           </>
         )}
-      </main>
     </div>
   );
 }

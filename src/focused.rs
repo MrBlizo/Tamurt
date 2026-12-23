@@ -123,7 +123,7 @@ pub fn sync(conn: &Connection, acc: &Account, inbox: i64) -> R<usize> {
                 if let Ok(mut m) = ACCESS.lock() {
                     m.get_or_insert_with(HashMap::new).remove(&acc.id);
                 }
-                return Err("Microsoft refused the Focused Inbox sign-in; turn it off and on again in Account Settings.".into());
+                return Err("Microsoft refused the Focused Inbox sign-in; turn it off and on again in Settings > Accounts.".into());
             }
             Err(e) => return Err(err(e)),
         };

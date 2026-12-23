@@ -1,12 +1,12 @@
 import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check, ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock, AlarmClock, BellOff, StickyNote } from "lucide-react";
+  Check, ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Lock, AlarmClock, BellOff, StickyNote } from "lucide-react";
 import { Folder, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { fmtDate, fmtSize, initials, avatarColor, nameOf, accountColor } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { whenText } from "../Productivity";
-import { Chip, EmptyState, SPRING, SwipeRow } from "../Phone";
+import { EmptyState, SPRING, SwipeRow } from "../Phone";
 import { motion } from "motion/react";
 import { calm, folded, origin } from "../../motion";
 
@@ -85,7 +85,7 @@ export function sortValue(m: MsgHeader, key: string, ctx: { sentLike: boolean; f
   }
 }
 
-export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey: string; sortDir: string; collapsed: Set<number>; ctx: Parameters<typeof sortValue>[2]; unreadThreadsOnly?: boolean; collapsedByDefault?: boolean; me?: Set<string> }): Row[] {
+export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey: string; sortDir: string; collapsed: Set<number>; ctx: Parameters<typeof sortValue>[2]; unreadThreadsOnly?: boolean; collapsedByDefault?: boolean; me?: Set<string>; newestFirst?: boolean }): Row[] {
   const dir = opts.sortDir === "asc" ? 1 : -1;
   const cmp = (a: MsgHeader, b: MsgHeader) => {
     const va = sortValue(a, opts.sortKey, opts.ctx), vb = sortValue(b, opts.sortKey, opts.ctx);
@@ -134,10 +134,13 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
     const latest = list.reduce((a, b) => Math.max(a, arrived(b)), 0);
     // a closed conversation shows (and opens) its newest message, like Outlook and Gmail
     const newest = list.reduce((a, b) => (b.date >= a.date ? b : a));
-    rows.push({ m: isCollapsed && opts.collapsedByDefault ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest, pinned,
+    // opened, a conversation reads from the newest reply down (or as a tree of replies, if that is switched off)
+    const down = !!opts.collapsedByDefault && !!opts.newestFirst;
+    rows.push({ m: opts.collapsedByDefault && (isCollapsed || down) ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest, pinned,
       people: list.length > 1 ? peopleOf(list, opts.me) : undefined,
       lead: list.length > 1 ? leadOf(list, opts.me) : undefined });
-    if (!isCollapsed) for (const m of ordered.slice(1)) rows.push({ m, depth: depth.get(m.id) || 1, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest, pinned });
+    const rest = down ? [...list].sort((a, b) => b.date - a.date).filter((m) => m.id !== newest.id) : ordered.slice(1);
+    if (!isCollapsed) for (const m of rest) rows.push({ m, depth: down ? 1 : depth.get(m.id) || 1, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest, pinned });
   }
   return rows;
 }
@@ -210,12 +213,12 @@ export function MessageList(props: {
   onRowClick: (row: Row, e: React.MouseEvent) => void; onRowDouble: (row: Row) => void; onContext: (row: Row, e: React.MouseEvent) => void;
   onToggleThread: (row: Row) => void; onStar: (m: MsgHeader) => void; onRead: (m: MsgHeader) => void; onJunk: (m: MsgHeader) => void;
   dragHeaders: () => MsgHeader[]; emptyText: string;
-  onCheck: (id: number) => void; onSelectAll: (all: boolean) => void; onDelete: (m: MsgHeader) => void;
+  onCheck: (id: number) => void; onDelete: (m: MsgHeader) => void;
   /** changes when another folder or tab is shown: the list starts again at the top */
   listKey: string;
   categories: { key: string; label: string; count: number; unread: number }[]; category: string; onCategory: (c: string) => void;
   /** on a phone: the folder's name, selection mode, and the swipe actions */
-  phone?: { title: string; picking: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
+  phone?: { title: string; unread: number; picking: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
 }) {
   const app = useApp();
   const columns = app.setting<string[]>("view.columns");
@@ -230,7 +233,12 @@ export function MessageList(props: {
   // Only the rows near the screen are drawn, so 50,000 emails scroll as smoothly as 50.
   // Rows have fixed heights (measured from the first drawn row), which places every row exactly.
   const [win, setWin] = useState({ top: 0, h: 900 });
-  const [sizes, setSizes] = useState({ row: 27, card: 74, group: 31 });
+  const [sizes, setSizes] = useState({ row: 32, card: 54, group: 30 });
+  // how tall an email is: one line, two lines, or two lines and a preview
+  const density = app.setting<string>("app.density"), ph0 = !!props.phone;
+  const compact = density === "compact", lines = compact ? 0 : Number(app.setting("view.previewLines")) || 0;
+  const cardH = compact ? (ph0 ? 52 : 32) : (density === "relaxed" ? (ph0 ? 72 : 62) : (ph0 ? 64 : 54)) + lines * (ph0 ? 20 : 18);
+  const showAddr = app.setting<boolean>("view.showAddress");
   const posRef = useRef(new Map<number, [number, number]>());
   useEffect(() => {
     const el = bodyRef.current;
@@ -246,7 +254,7 @@ export function MessageList(props: {
     const el = bodyRef.current;
     if (!el) return;
     const h = (sel: string, d: number) => (el.querySelector(sel) as HTMLElement | null)?.offsetHeight || d;
-    const next = { row: h(".tr", sizes.row), card: h(".card-row", sizes.card), group: h(".ol-group:not(.floating)", sizes.group) };
+    const next = { row: h(".tr", sizes.row), card: cardH, group: h(".ol-group:not(.floating)", sizes.group) };
     if (next.row !== sizes.row || next.card !== sizes.card || next.group !== sizes.group) setSizes(next);
   });
   useEffect(() => {
@@ -376,37 +384,32 @@ export function MessageList(props: {
     e.dataTransfer.effectAllowed = "copyMove";
   };
 
-  const allSelected = props.rows.length > 0 && props.rows.every((r) => props.selected.has(r.m.id));
-  const someSelected = props.selected.size > 1 && !allSelected;
   const checking = props.selected.size > 1;
-  const selectAllBox = (
-    <input type="checkbox" className="sel-box" aria-label="Select all messages" title={allSelected ? "Clear selection" : "Select all"}
-      checked={allSelected} ref={(el) => { if (el) el.indeterminate = someSelected; }}
-      onChange={() => props.onSelectAll(!allSelected)} onClick={(e) => e.stopPropagation()} />
-  );
   const rowBox = (r: Row) => (
     <input type="checkbox" className="sel-box" aria-label="Select message" checked={props.selected.has(r.m.id) && (checking || props.mode !== "cards")}
       onChange={() => props.onCheck(r.m.id)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} />
   );
 
-  const catIcon: Record<string, React.ReactNode> = { primary: <Inbox size={15} />, promotions: <TagIcon size={15} />, social: <Users size={15} />, updates: <Info size={15} />, forums: <MessagesSquare size={15} /> };
-  const catTabs = props.categories.length > 1 ? (
-    <div className="cat-tabs" role="tablist" aria-label="Inbox categories">
-      {props.categories.map((c) => (
+  const filter = app.setting<string>("view.threadsFilter"), unreadOnly = filter === "unread";
+  const catTabs = (
+    <div className="cat-tabs" role="tablist" aria-label={props.categories.length > 1 ? "Inbox categories" : "Which messages"}>
+      {props.categories.length > 1 ? props.categories.map((c) => (
         <button key={c.key} role="tab" aria-selected={props.category === c.key} className={"cat-tab cat-" + c.key + (props.category === c.key ? " on" : "")} onClick={() => props.onCategory(c.key)}>
-          {catIcon[c.key]}<span>{c.label}</span>
-          {c.unread > 0 && c.key !== "primary" && <span className="cat-new">{c.unread} new</span>}
-          {c.unread > 0 && c.key === "primary" && <span className="cat-count">{c.unread}</span>}
+          <span>{c.label}</span>{c.unread > 0 && c.key !== "primary" && <span className="cat-new" title={`${c.unread} unread`}>{c.unread > 999 ? "999+" : c.unread}</span>}
         </button>
-      ))}
+      )) : !props.phone && <>
+        <button role="tab" aria-selected={!unreadOnly} className={"cat-tab" + (unreadOnly ? "" : " on")} onClick={() => app.setSetting("view.threadsFilter", "all")}>All</button>
+        <button role="tab" aria-selected={unreadOnly} className={"cat-tab" + (unreadOnly ? " on" : "")} onClick={() => app.setSetting("view.threadsFilter", "unread")}>Unread</button>
+      </>}
+      {props.categories.length > 1 && !props.phone && <><span className="grow" />
+        <button className={"icon-btn unread-only" + (unreadOnly ? " on" : "")} aria-pressed={unreadOnly} title={unreadOnly ? "Show all messages" : "Show only unread messages"} onClick={() => app.setSetting("view.threadsFilter", unreadOnly ? "all" : "unread")}><MailOpen size={16} /></button></>}
     </div>
-  ) : null;
+  );
 
   // mail from several accounts in one list (All Inboxes): mark each with its account colour
   const multiAccount = new Set(props.rows.slice(0, 200).map((r) => r.m.accountId)).size > 1;
 
   if (props.mode === "cards") {
-    const filter = app.setting<string>("view.threadsFilter");
     const byDate = sortKey === "date" || sortKey === "received";
     const sortLabel = ({ date: "Date", received: "Received", subject: "Subject", from: "From", correspondent: "From", size: "Size", starred: "Star", unread: "Read status", tags: "Tags", priority: "Priority", attachment: "Attachments" } as Record<string, string>)[sortKey] || "Date";
     const sortMenu = (): MenuItem[] => [
@@ -441,34 +444,16 @@ export function MessageList(props: {
     const lead = shown[0]?.kind === "r" ? [...items.slice(0, first)].reverse().find((it) => it.kind === "g") : undefined;
     return (
       <div className="ol-list">
-        {props.phone ? (
+        {props.phone && (
           <div className="ol-head m3-listhead">
-            <motion.span key={props.phone.title} className="m3-folder-label" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={SPRING}>{props.phone.title}</motion.span>
+            <motion.h1 key={props.phone.title} className="m3-folder-label" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={SPRING}>{props.phone.title}</motion.h1>
+            <span className="m3-unread">{props.phone.unread > 0 ? `${props.phone.unread.toLocaleString()} unread` : ""}</span>
             <span className="ol-spacer" />
-            <Chip on={filter === "unread"} icon={<Mail size={15} />} onClick={() => app.setSetting("view.threadsFilter", filter === "unread" ? "all" : "unread")}>Unread</Chip>
-            <button className="m3-chip" title="Sort" onClick={(e) => menuAt(e.currentTarget, sortMenu())}>{sortDir === "asc" ? <ArrowUp size={15} /> : <ArrowDown size={15} />} {sortLabel}</button>
+            <button className={"m3-icon small" + (unreadOnly ? " on" : "")} aria-pressed={unreadOnly} title={unreadOnly ? "Show all messages" : "Show only unread messages"} onClick={() => app.setSetting("view.threadsFilter", unreadOnly ? "all" : "unread")}><MailOpen size={20} /></button>
+            <button className="m3-icon small" title={`Sort: ${sortLabel}`} onClick={(e) => menuAt(e.currentTarget, sortMenu())}>{sortDir === "asc" ? <ArrowUp size={20} /> : <ArrowDown size={20} />}</button>
           </div>
-        ) : (
-        <div className="ol-head">
-          {selectAllBox}
-          {catTabs ? <span className="ol-spacer" /> : (
-            <div className="ol-tabs" role="tablist">
-              <button role="tab" className={filter === "all" ? "on" : ""} onClick={() => app.setSetting("view.threadsFilter", "all")}>All</button>
-              <button role="tab" className={filter === "unread" ? "on" : ""} onClick={() => app.setSetting("view.threadsFilter", "unread")}>Unread</button>
-            </div>
-          )}
-          {!catTabs && <span className="ol-spacer" />}
-          {catTabs && (
-            <button className={"ol-chip" + (filter === "unread" ? " on" : "")} title="Show only unread messages"
-              onClick={() => app.setSetting("view.threadsFilter", filter === "unread" ? "all" : "unread")}><Mail size={13} /> Unread</button>
-          )}
-          {checking && <span className="ol-selcount">{props.selected.size} selected</span>}
-          <button className="ol-sort" title="Sort" onClick={(e) => menuAt(e.currentTarget, sortMenu())}>
-            {sortDir === "asc" ? <ArrowUp size={14} /> : <ArrowDown size={14} />} By {sortLabel}
-          </button>
-        </div>
         )}
-        {catTabs}
+        {(!props.phone || props.categories.length > 1) && catTabs}
         <div className="msg-list cards" ref={bodyRef} tabIndex={0} role="listbox" aria-label="Messages" aria-multiselectable>
           {props.rows.length === 0 && (props.phone
             ? <EmptyState title={props.emptyText.startsWith("No messages match") ? "No matches" : `Nothing in ${props.phone.title}`} text={props.emptyText.startsWith("No messages match") ? "Try other words or clear the filter." : "Pull down to check for new mail."} />
@@ -486,47 +471,52 @@ export function MessageList(props: {
             const picked = !!ph && ph.picking && sel;
             const entering = Date.now() < enterUntil.current;
             const idx = shown.indexOf(it);
+            const acc = multiAccount ? app.accountOf(m.accountId) : undefined;
             const rowEl = (
                 <div data-id={m.id} draggable={!ph} onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
-                  className={"card-row" + (sel && (!ph || ph.picking) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
-                  style={{ paddingLeft: 14 + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
+                  className={"card-row" + (compact && !ph ? " one-line" : "") + (sel && (!ph || ph.picking) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
+                  style={{ height: cardH, paddingLeft: (ph ? 14 : 10) + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
                   onClick={(e) => { origin.rect = ph ? e.currentTarget.getBoundingClientRect() : null; props.onRowClick(r, e); }} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
                   <div className="ol-pick">
                     {picked
                       ? <motion.div className="avatar picked-check" initial={{ rotateY: 90 }} animate={{ rotateY: 0 }} transition={SPRING}><Check size={20} /></motion.div>
+                      : compact && !ph ? <i className="unread-dot" />
                       : <div className="avatar" style={{ background: avatarColor((r.root && r.collapsed && r.lead) || who) }}>{initials((r.root && r.collapsed && r.lead) || who)}</div>}
+                    {ph && acc && !picked && <i className="acc-dot" style={{ background: accountColor(acc.sortOrder, acc.id) }} title={acc.name} />}
                     {rowBox(r)}
                   </div>
                   <div className="card-main">
                     <div className="card-line1">
                       {r.root && <span className="twisty clickable" title={r.collapsed ? "Show conversation" : "Hide conversation"} onClick={(e) => { e.stopPropagation(); props.onToggleThread(r); }}>{r.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</span>}
-                      <span className="card-sender ellipsis">{props.sentLike ? "To: " : ""}{who}</span>
+                      <span className="card-sender ellipsis">{props.sentLike ? "To: " : ""}{who}{showAddr && !props.sentLike && !(r.root && r.collapsed && r.people) && m.fromName && <span className="card-addr">{m.fromAddr}</span>}</span>
                       {r.root && r.count > 1 && <span className="thread-count">{r.count}</span>}
-                      <span className="ol-actions">
-                        <button className="icon-btn tiny" title="Delete" onClick={(e) => { e.stopPropagation(); props.onDelete(m); }}><Trash2 size={14} /></button>
-                        <button className="icon-btn tiny" title={m.read ? "Mark as unread" : "Mark as read"} onClick={(e) => { e.stopPropagation(); props.onRead(m); }}>{m.read ? <Mail size={14} /> : <MailOpen size={14} />}</button>
-                        <button className={"icon-btn tiny" + (m.starred ? " starred" : "")} title={m.starred ? "Remove star" : "Star"} onClick={(e) => { e.stopPropagation(); props.onStar(m); }}><Star size={14} fill={m.starred ? "currentColor" : "none"} /></button>
-                      </span>
-                      {m.starred && <Star size={13} className="cell-icon starred ol-flag" fill="currentColor" />}
                     </div>
                     <div className="card-line2">
                       {m.replied && <Reply size={12} className="status-icon" />}
                       {m.forwarded && <Forward size={12} className="status-icon" />}
                       {marks(m)}
+                      {m.tags.map((t) => tagMap.get(t) && <span key={t} className="tag-chip small" style={{ background: tagMap.get(t)!.color }}>{tagMap.get(t)!.name}</span>)}
                       <span className="subject-text ellipsis">{m.subject || "(no subject)"}</span>
                       {m.hasAttachments && <Paperclip size={13} className="cell-icon" />}
                       {(m.security || "").includes('"encrypted":true') && <Lock size={12} className="cell-icon" aria-label="Encrypted" />}
                       {m.junk && <Flame size={13} className="cell-icon junk" />}
-                      {multiAccount && (() => { const a = app.accountOf(m.accountId); return a ? <i className="acc-dot" style={{ background: accountColor(a.sortOrder, a.id) }} title={a.name} /> : null; })()}
-                      {m.sendAt > 0
-                        ? <span className="card-date sched" title={`Goes out ${new Date(m.sendAt).toLocaleString()}`}><AlarmClock size={12} /> {whenText(m.sendAt)}</span>
-                        : <span className="card-date">{fmtDate(m.date, "compact")}</span>}
                     </div>
-                    <div className="card-snippet ellipsis">
-                      {m.tags.map((t) => tagMap.get(t) && <span key={t} className="tag-chip small" style={{ background: tagMap.get(t)!.color }}>{tagMap.get(t)!.name}</span>)}
-                      {m.snippet || "\u00a0"}
-                    </div>
+                    {lines > 0 && <div className="card-snippet" style={{ WebkitLineClamp: lines }}>{m.snippet || "\u00a0"}</div>}
                   </div>
+                  <div className="card-end">
+                    {m.sendAt > 0
+                      ? <span className="card-date sched" title={`Goes out ${new Date(m.sendAt).toLocaleString()}`}><AlarmClock size={12} /> {whenText(m.sendAt)}</span>
+                      : <span className="card-date">{fmtDate(m.date, "compact")}</span>}
+                    <span className="card-signs">
+                      {m.starred && <Star size={13} className="cell-icon starred ol-flag" fill="currentColor" />}
+                      {!ph && acc && <i className="acc-dot" style={{ background: accountColor(acc.sortOrder, acc.id) }} title={acc.name} />}
+                    </span>
+                  </div>
+                  {!ph && <span className="ol-actions">
+                    <button className="icon-btn tiny" title="Delete" onClick={(e) => { e.stopPropagation(); props.onDelete(m); }}><Trash2 size={15} /></button>
+                    <button className="icon-btn tiny" title={m.read ? "Mark as unread" : "Mark as read"} onClick={(e) => { e.stopPropagation(); props.onRead(m); }}>{m.read ? <Mail size={15} /> : <MailOpen size={15} />}</button>
+                    <button className={"icon-btn tiny" + (m.starred ? " starred" : "")} title={m.starred ? "Remove star" : "Star"} onClick={(e) => { e.stopPropagation(); props.onStar(m); }}><Star size={15} fill={m.starred ? "currentColor" : "none"} /></button>
+                  </span>}
                 </div>
             );
             return (
@@ -545,7 +535,7 @@ export function MessageList(props: {
     <div className="msg-list table" role="grid" aria-label="Messages">
       {catTabs}
       <div className="msg-head">
-        <div className="th icon-col sel-col">{selectAllBox}</div>
+        <div className="th icon-col sel-col" />
         {cols.map((c) => (
           <div key={c.key} className={"th" + (c.flex ? " flex" : "") + (c.icon ? " icon-col" : "") + (sortKey === c.sortKey ? " sorted" : "")}
             style={c.flex ? { minWidth: 120 } : { width: widths[c.key] || c.width }}

@@ -5,7 +5,7 @@ import { useApp } from "../store";
 import { fmtDate, fmtSize, DAY, expandEvents, EventData } from "../util";
 import { MessageView } from "./mail/MessageView";
 import { Dialog, Field } from "./Dialog";
-import { SHORTCUTS, TagEditDialogBody } from "./Settings";
+import { TagEditDialogBody } from "./Settings";
 import { useMailActions } from "../mailActions";
 
 export function SourceTab({ params }: { params?: any }) {
@@ -42,21 +42,6 @@ export function FolderPropsDialog({ folder, onClose }: { folder: Folder; onClose
           <tr><th>Favorite</th><td>{f.favorite ? "Yes" : "No"}</td></tr>
         </tbody>
       </table>
-    </Dialog>
-  );
-}
-
-export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
-  return (
-    <Dialog title="Keyboard Shortcuts" onClose={onClose} width={640} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
-      <div className="shortcut-cols">
-        {SHORTCUTS.map(([group, list]) => (
-          <div key={group}>
-            <h4>{group}</h4>
-            <table className="simple-table keys"><tbody>{list.map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}</tbody></table>
-          </div>
-        ))}
-      </div>
     </Dialog>
   );
 }

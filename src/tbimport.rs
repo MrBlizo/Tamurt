@@ -506,7 +506,7 @@ pub fn import(conn: &Connection, profile: &Path, parts: &Parts) -> R<TbImported>
             res.accounts += 1;
         }
         if res.accounts > 0 {
-            res.notes.push("Accounts were added without passwords: Gmail and Outlook need one click on \"Sign in...\" in Account Settings; for others, enter the password there.".into());
+            res.notes.push("Accounts were added without passwords: Gmail and Outlook need one click on \"Sign in...\" in Settings > Accounts; for others, enter the password there.".into());
         }
     }
     if parts.contacts {

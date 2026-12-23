@@ -279,7 +279,7 @@ pub fn plan(from: &str, recipients: &[String], sign: bool, encrypt: bool) -> R<P
         let mut p = Plan { sign: None, encrypt_to: vec![], autocrypt };
         if sign || encrypt {
             let Some(own) = own else {
-                return Err(format!("You have no OpenPGP key for {from}. Make or import one in Settings > Privacy & Security > Encryption."));
+                return Err(format!("You have no OpenPGP key for {from}. Make or import one in Settings > Privacy and security > Encryption."));
             };
             if sign {
                 p.sign = Some(own.secret.clone());
@@ -482,7 +482,7 @@ fn decrypt_armored(armored: &str, from: &str, sec: &mut Security) -> Option<Vec<
     let keys: Vec<SignedSecretKey> = with_ring(|r| r.own.iter().map(|k| k.secret.clone()).collect());
     sec.encrypted = true;
     if keys.is_empty() {
-        sec.error = "This message is encrypted, and you have no OpenPGP key in Tamurt yet. Import your secret key in Settings > Privacy & Security > Encryption.".into();
+        sec.error = "This message is encrypted, and you have no OpenPGP key in Tamurt yet. Import your secret key in Settings > Privacy and security > Encryption.".into();
         return None;
     }
     for k in &keys {

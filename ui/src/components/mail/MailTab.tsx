@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X, Layers, UserPlus, UserCog, Zap } from "lucide-react";
+import { Archive, ArrowLeft, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, MoreVertical, MoreHorizontal, X, Layers, UserPlus, UserCog, Settings as Gear } from "lucide-react";
 import { isAndroid, accountColor, initials, usePhone } from "../../util";
 import { Drawer, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
 import { AnimatePresence, motion } from "motion/react";
@@ -9,34 +8,26 @@ import { api, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { current, useMailActions } from "../../mailActions";
 import { useSnooze, useUnsubscribe } from "../Productivity";
-import { FolderPane, folderIdsForKey, folderKeyLabel } from "./FolderPane";
+import { FolderPane, folderIdsForKey, folderKeyLabel, NewMessage } from "./FolderPane";
+import { ActionBar, folderMenuItems } from "./ActionBar";
+import { hit } from "../../shortcuts";
 import { buildRows, emptyQF, MessageList, QuickFilter, QuickFilterBar, Row } from "./MessageList";
 import { PhoneSearch } from "../Search";
 import { editNote, useBlock, useQuickSteps } from "../Everyday";
 import { MessageView, MultiSummary } from "./MessageView";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 
-export function folderMenuItems(app: ReturnType<typeof useApp>, pick: (id: number) => void): MenuItem[] {
-  return app.accounts.map((a) => ({
-    label: a.name,
-    submenu: () => {
-      const out: MenuItem[] = [];
-      const walk = (parent: number | null, depth: number) => {
-        app.folders.filter((f) => f.accountId === a.id && (f.parentId ?? null) === parent).forEach((f) => {
-          out.push({ label: `${"   ".repeat(depth)}${f.name}`, onClick: () => pick(f.id) });
-          walk(f.id, depth + 1);
-        });
-      };
-      walk(null, 0);
-      return out;
-    },
-  }));
-}
-
 function isTyping(e: KeyboardEvent) {
   const t = e.target as HTMLElement;
   return !!t?.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']");
 }
+
+/** One line, two lines, or two lines and a preview: how much of each email the list shows. */
+export function useDensity() {
+  const app = useApp();
+  return [app.setting<string>("app.density"), (v: string) => { app.setSetting("app.density", v); app.setSetting("view.previewLines", v === "relaxed" ? 2 : 0); }] as const;
+}
+export const DENSITIES: [string, string][] = [["compact", "Compact"], ["normal", "Normal"], ["relaxed", "Roomy"]];
 
 export function MailTab({ tabId, active, params }: { tabId: string; active: boolean; params?: any }) {
   const app = useApp();
@@ -53,7 +44,6 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [qf, setQf] = useState<QuickFilter>(emptyQF);
   const [contacts, setContacts] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(false);
   const readTimer = useRef<number | null>(null);
 
   const layout = app.setting<string>("view.layout");
@@ -62,6 +52,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const expandAll = () => setCollapsed(collapsedByDefault ? new Set(msgs.map((m) => m.threadId)) : new Set());
   const collapseAll = () => setCollapsed(collapsedByDefault ? new Set() : new Set(msgs.map((m) => m.threadId)));
   const threaded = app.setting<boolean>("view.threaded");
+  const newestFirst = app.setting<boolean>("view.newestFirst") !== false;
+  const [density, setDensity] = useDensity();
   const sortKey = app.setting<string>("view.sortKey");
   const sortDir = app.setting<string>("view.sortDir");
   const showFolderPane = app.setting<boolean>("view.folderPane");
@@ -87,15 +79,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   useEffect(() => {
     let alive = true;
     if (!folderIds.length) { setMsgs([]); return; }
-    setLoading(true);
     // like Gmail, a conversation also shows your own replies (they stay in Sent)
     (withSent ? api.conversations(folderIds) : api.messages(folderIds)).then((list) => {
       if (!alive) return;
       const own = new Set(folderIds);
       setMsgs(list.filter((m) => own.has(m.folderId)));
       setExtras(list.filter((m) => !own.has(m.folderId)));
-      setLoading(false);
-    }).catch(() => setLoading(false));
+    }).catch(() => {});
     return () => { alive = false; };
   }, [folderIdsKey, app.dataVersion, withSent]);
 
@@ -181,10 +171,10 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   }, [filtered, extras, threaded]);
 
   const rows = useMemo(() => buildRows(listed, {
-    threaded, sortKey, sortDir, collapsed, collapsedByDefault, me,
+    threaded, sortKey, sortDir, collapsed, collapsedByDefault, me, newestFirst,
     unreadThreadsOnly: threadsView === "unreadThreads",
     ctx: { sentLike, folderName: app.folderName, accountName: (id) => app.accountOf(id)?.name || "" },
-  }).filter((r) => threadsView !== "unread" || !r.m.read), [listed, me, threaded, sortKey, sortDir, collapsed, collapsedByDefault, sentLike, threadsView, app.folderName, app.accountOf]);
+  }).filter((r) => threadsView !== "unread" || !r.m.read), [listed, me, newestFirst, threaded, sortKey, sortDir, collapsed, collapsedByDefault, sentLike, threadsView, app.folderName, app.accountOf]);
 
   // an email opened from the phone's search; it may be in any folder
   const [found, setFound] = useState<MsgHeader | null>(null);
@@ -202,6 +192,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   }, [selHeaders, rows, msgs]);
 
   const single = selHeaders.length === 1 ? selHeaders[0] : null;
+  // the other emails of the open one's conversation, for the reading page
+  const others = useMemo(() => {
+    if (!single || !threaded) return [];
+    const seen = new Set([single.messageId]);
+    return [...msgs, ...extras].filter((m) => m.threadId === single.threadId && m.id !== single.id && !seen.has(m.messageId) && !!seen.add(m.messageId)).sort((a, b) => (newestFirst ? b.date - a.date : a.date - b.date));
+  }, [single, msgs, extras, threaded, newestFirst]);
+  const openOther = (id: number) => { setSelected(new Set([id])); setFocusId(id); };
   // phones: one screen at a time (folders, the list, one email); the phone's Back goes back
   const phone = usePhone();
   const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
@@ -313,7 +310,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         { separator: true },
         ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: hs.every((h) => h.tags.includes(t.key)), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(hs, t.key) })),
         { separator: true },
-        { label: "Manage Tags...", onClick: () => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section: "general", anchor: "tags" } }) },
+        { label: "Manage Tags...", onClick: () => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section: "tags" } }) },
       ] },
       { label: "Mark", submenu: [
         { label: "As Read", onClick: () => actions.read(hs, true), shortcut: "M" },
@@ -355,69 +352,50 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     selectRow(rows[j].m.id, extend ? { shiftKey: true } : undefined);
   };
 
-  // keyboard shortcuts for the mail view
+  // what each shortcut does; the menus run the same actions by name
+  const does: Record<string, () => void> = (() => {
+    const hs = actHeaders(), one = single;
+    const withOne = (f: (m: MsgHeader) => void) => () => { if (one) f(one); };
+    return {
+      quickFilter: () => setQf((q) => ({ ...q, open: true })),
+      reply: withOne((m) => actions.reply(m.id)), replyAll: withOne((m) => actions.reply(m.id, "all")), forward: withOne((m) => actions.forward(m.id)), editAsNew: withOne((m) => actions.editAsNew(m.id)),
+      source: withOne((m) => actions.viewSource(m)), pdf: withOne((m) => actions.savePdf(m)), print: withOne((m) => actions.print(m)), save: withOne((m) => actions.saveAs(m)),
+      selectAll: () => setSelected(new Set(rows.map((r) => r.m.id))),
+      openWindow: withOne((m) => (isAndroid ? undefined : actions.openInWindow(m))), open: withOne((m) => { const r = rows.find((x) => x.m.id === m.id); if (r) openRow(r); }),
+      delete: () => actions.del(hs), deleteForever: () => actions.del(hs, true), expand: expandAll, collapse: collapseAll, pane: () => app.setSetting("view.messagePane", !showMsgPane),
+      archive: () => actions.archive(hs), junk: () => actions.junk(hs, true), notJunk: () => actions.junk(hs, false), star: () => actions.star(hs), read: () => actions.read(hs), pin: () => actions.pin(hs), mute: () => actions.mute(hs),
+      snooze: () => { if (hs.length) showMenu(Math.round(window.innerWidth / 2) - 100, Math.round(window.innerHeight / 3), snoozer.menu(hs)); },
+      note: withOne(noteOn), block: withOne((m) => blocker.block(m.fromAddr)), untag: () => actions.tag(hs, null, "clear"),
+      readThread: withOne((m) => actions.read(msgs.filter((x) => x.threadId === m.threadId), true)), readFolder: () => { api.markFolderRead(folderIds).then(() => app.invalidate()); },
+      next: () => move(1), prev: () => move(-1), nextUnread: () => move(1, (r) => !r.m.read || (r.collapsed && r.unreadInThread > 0)), prevUnread: () => move(-1, (r) => !r.m.read),
+      nextThread: () => move(1, (r) => r.depth === 0 && r.unreadInThread > 0 && r.m.id !== focusId),
+    };
+  })();
   useEffect(() => {
     if (!active) return;
     const k = (e: KeyboardEvent) => {
       if (isTyping(e) || document.querySelector('.modal-backdrop:not([style*="pointer-events: none"])') || document.querySelector(".compose-win:not(.minimized)")) return;
-      const key = e.key;
-      const ctrl = e.ctrlKey || e.metaKey;
-      const hs = actHeaders();
-      const one = single;
       const handled = () => { e.preventDefault(); e.stopPropagation(); };
-      if (ctrl && e.shiftKey && key.toLowerCase() === "k") { setQf((q) => ({ ...q, open: true })); handled(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "r" && one) { actions.reply(one.id, "all"); handled(); return; }
-      if (ctrl && !e.shiftKey && key.toLowerCase() === "r" && one) { actions.reply(one.id); handled(); return; }
-      if (ctrl && key.toLowerCase() === "l" && one) { actions.forward(one.id); handled(); return; }
-      if (ctrl && key.toLowerCase() === "e" && one) { actions.editAsNew(one.id); handled(); return; }
-      if (ctrl && key.toLowerCase() === "u" && one) { actions.viewSource(one); handled(); return; }
-      if (ctrl && e.shiftKey && key.toLowerCase() === "p" && one) { actions.savePdf(one); handled(); return; }
-      if (ctrl && key.toLowerCase() === "p" && one) { actions.print(one); handled(); return; }
-      if (ctrl && key.toLowerCase() === "s" && one) { actions.saveAs(one); handled(); return; }
-      if (ctrl && key.toLowerCase() === "a") { setSelected(new Set(rows.map((r) => r.m.id))); handled(); return; }
-      if (ctrl && e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const q = quick.list[Number(e.code[5]) - 1]; if (q) { quick.run(q.data, hs); handled(); } return; }
+      const ctrl = e.ctrlKey || e.metaKey, at = rows.find((x) => x.m.id === focusId);
+      if (ctrl && e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const q = quick.list[Number(e.code[5]) - 1]; if (q) { quick.run(q.data, actHeaders()); handled(); } return; }
+      const act = hit(e, "Reading mail") || (hit(e, "General") === "quickFilter" ? "quickFilter" : "");
+      if (act && does[act]) { does[act](); handled(); return; }
       if (ctrl || e.altKey) return;
-      switch (key) {
+      switch (e.key) {
         case "ArrowDown": move(1, undefined, e.shiftKey); break;
         case "ArrowUp": move(-1, undefined, e.shiftKey); break;
         case "Home": if (rows[0]) selectRow(rows[0].m.id); break;
         case "End": if (rows.length) selectRow(rows[rows.length - 1].m.id); break;
-        case "Enter": if (one && e.shiftKey && !isAndroid) actions.openInWindow(one); else if (one) { const r = rows.find((x) => x.m.id === one.id); if (r) openRow(r); } break;
-        case "Delete": actions.del(hs, e.shiftKey); break;
-        case "ArrowRight": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && r.collapsed) toggleThread(r); else return; break; }
-        case "ArrowLeft": { const r = rows.find((x) => x.m.id === focusId); if (r?.root && !r.collapsed) toggleThread(r); else return; break; }
-        case "*": expandAll(); break;
-        case "\\": collapseAll(); break;
-        case "F8": app.setSetting("view.messagePane", !showMsgPane); break;
-        default: {
-          const lk = key.toLowerCase();
-          if (lk === "a" && !e.shiftKey) actions.archive(hs);
-          else if (lk === "j") actions.junk(hs, !e.shiftKey);
-          else if (lk === "s") actions.star(hs);
-          else if (lk === "z" && hs.length) showMenu(Math.round(window.innerWidth / 2) - 100, Math.round(window.innerHeight / 3), snoozer.menu(hs));
-          else if (lk === "m" && e.shiftKey) actions.mute(hs);
-          else if (lk === "m") actions.read(hs);
-          else if (lk === "i") actions.pin(hs);
-          else if (lk === "e" && one) noteOn(one);
-          else if (lk === "b" && e.shiftKey && one) blocker.block(one.fromAddr);
-          else if (lk === "r" && one) actions.read(msgs.filter((x) => x.threadId === one.threadId), true);
-          else if (lk === "c" && e.shiftKey) { api.markFolderRead(folderIds).then(() => app.invalidate()); }
-          else if (lk === "f") move(1);
-          else if (lk === "b") move(-1);
-          else if (lk === "n") move(1, (r) => !r.m.read || (r.collapsed && r.unreadInThread > 0));
-          else if (lk === "p") move(-1, (r) => !r.m.read);
-          else if (lk === "t") move(1, (r) => r.depth === 0 && r.unreadInThread > 0 && r.m.id !== focusId);
-          else if (/^[0-9]$/.test(key)) {
-            const n = Number(key);
-            if (n === 0) actions.tag(hs, null, "clear");
-            else if (app.tags[n - 1]) actions.tag(hs, app.tags[n - 1].key);
-          } else return;
-        }
+        case "ArrowRight": if (!at?.root || !at.collapsed) return; toggleThread(at); break;
+        case "ArrowLeft": if (!at?.root || at.collapsed) return; toggleThread(at); break;
+        default: { const tag = /^[1-9]$/.test(e.key) && app.tags[Number(e.key) - 1]; if (!tag) return; actions.tag(actHeaders(), tag.key); }
       }
       handled();
     };
+    const named = (e: Event) => does[(e as CustomEvent).detail]?.();
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
+    window.addEventListener("tamurt-do", named);
+    return () => { window.removeEventListener("keydown", k); window.removeEventListener("tamurt-do", named); };
   });
 
   // the email opened from the phone's search follows changes too (read, star, pin)
@@ -447,7 +425,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     e.preventDefault();
     const container = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
     const move = (ev: MouseEvent) => {
-      if (kind === "folder") app.setSetting("view.folderPaneWidth", Math.min(480, Math.max(170, ev.clientX - container.left)));
+      if (kind === "folder") app.setSetting("view.folderPaneWidth", Math.min(480, Math.max(190, ev.clientX - container.left)));
       if (kind === "listH") app.setSetting("view.listHeight", Math.min(80, Math.max(18, ((ev.clientY - container.top) / container.height) * 100)));
       if (kind === "listW") app.setSetting("view.listWidth", Math.min(75, Math.max(25, ((ev.clientX - container.left) / container.width) * 100)));
     };
@@ -468,8 +446,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     window.dispatchEvent(new CustomEvent("tamurt-folder-counts", { detail: { name: folderKeyLabel(folderKey, app.folders), unread, total } }));
   }, [active, unread, total, folderKey, app.folders]);
 
+  const setFolder = (on: boolean) => app.setSetting("view.folderPane", on);
   const viewMenu = (): MenuItem[] => [
-    { header: true, label: "Message list" },
+    ...DENSITIES.map(([k, l]) => ({ label: l, checked: density === k, radio: true, onClick: () => setDensity(k) })),
+    { separator: true },
+    { label: "Select All", shortcut: "Ctrl+A", onClick: does.selectAll },
+    { label: "Quick Filter", shortcut: "Ctrl+Shift+K", checked: qf.open, onClick: () => setQf((q) => ({ ...q, open: !q.open })) },
+    { separator: true },
     { label: "Table View", checked: listMode === "table", radio: true, onClick: () => app.setSetting("view.listMode", "table") },
     { label: "Cards View", checked: listMode === "cards", radio: true, onClick: () => app.setSetting("view.listMode", "cards") },
     { separator: true },
@@ -492,22 +475,40 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     { separator: true },
     { label: "Expand All Threads", shortcut: "*", onClick: expandAll },
     { label: "Collapse All Threads", shortcut: "\\", onClick: collapseAll },
+    { separator: true },
+    { label: "Layout", submenu: [
+      { label: "Email on the Right", checked: layout === "vertical", radio: true, onClick: () => app.setSetting("view.layout", "vertical") },
+      { label: "Email Below", checked: layout === "classic", radio: true, onClick: () => app.setSetting("view.layout", "classic") },
+      { label: "Email Below, Full Width", checked: layout === "wide", radio: true, onClick: () => app.setSetting("view.layout", "wide") },
+      { separator: true },
+      { label: "Folder Pane", checked: showFolderPane, onClick: () => setFolder(!showFolderPane) },
+      { label: "Message Pane", checked: showMsgPane, shortcut: "F8", onClick: does.pane },
+    ] },
+    { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: folder?.accountId }) },
+    { label: "Run Filters on Folder", disabled: !folder, onClick: async () => { if (folder) { const n = await api.runFilters(folder.id, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } } },
   ];
 
+  const allPicked = rows.length > 0 && rows.every((r) => selected.has(r.m.id));
+  const roleOf = (m: MsgHeader | null) => (m && app.folders.find((f) => f.id === m.folderId)?.role) || "";
   const list = (
     <div className="thread-pane">
-      <div className="thread-head">
-        <div className="thread-title">
-          <span className="thread-folder">{title}</span>
-          {acc && <span className="muted small">{acc.name}</span>}
-          <span className="thread-count-label">{total} message{total === 1 ? "" : "s"}{unread ? ` · ${unread} unread` : ""}</span>
+      {!phone && (
+        <div className="list-head">
+          {hs.length > 1 ? <>
+            <input type="checkbox" className="sel-box" aria-label="Select all messages" title={allPicked ? "Clear selection" : "Select all"} checked={allPicked} ref={(el) => { if (el) el.indeterminate = !allPicked; }} onChange={() => (allPicked ? setSelected(new Set()) : does.selectAll())} />
+            <span className="ol-selcount">{hs.length.toLocaleString()} selected</span>
+            <button className="icon-btn" title="Clear selection" onClick={() => setSelected(new Set())}><X size={15} /></button>
+          </> : <>
+            <div className="list-title"><h1 className="ellipsis" title={acc ? `${title}, ${acc.name}` : title}>{title}</h1>
+            <span className="list-unread" title={`${total.toLocaleString()} messages`}>{unread ? `${unread.toLocaleString()} unread` : total ? "All read" : ""}</span></div>
+          </>}
+          {hs.length > 1 && <span className="grow" />}
+          {hs.length < 2 && showFolderPane && <div className="seg density-seg" role="group" aria-label="How much of each email to show">{DENSITIES.map(([k, l]) => <button key={k} className={density === k ? "on" : ""} aria-pressed={density === k} onClick={() => setDensity(k)}>{l}</button>)}</div>}
+          <button className="icon-btn" title="Message list options" aria-label="Message list options" onClick={(e) => menuAt(e.currentTarget, viewMenu())}><MoreHorizontal size={18} /></button>
+          {!showFolderPane && <NewMessage accountId={folder?.accountId} onManage={(id) => selectFolder(`f:${id}`)} />}
         </div>
-        <div className="thread-tools">
-          {loading && <RefreshCw size={14} className="spin muted" />}
-          <button className={"btn small" + (qf.open ? " on" : "")} onClick={() => setQf((q) => ({ ...q, open: !q.open }))} title="Quick Filter (Ctrl+Shift+K)"><Filter size={14} /> Quick Filter</button>
-          <button className="icon-btn" title="Message list display options" onClick={(e) => menuAt(e.currentTarget, viewMenu())}><SlidersHorizontal size={16} /></button>
-        </div>
-      </div>
+      )}
+      {!phone && !showMsgPane && hs.length > 0 && <ActionBar targets={actHeaders()} single={single} role={roleOf(single)} />}
       {qf.open && <QuickFilterBar qf={qf} setQf={setQf} count={filtered.length} />}
       {(role === "trash" || role === "junk") && total > 0 && (
         <div className="folder-banner">
@@ -526,13 +527,12 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           if (phone && picking) { selectRow(r.m.id, { ctrlKey: true }); return; }
           selectRow(r.m.id, e); if (phone && !e.ctrlKey && !e.shiftKey && !e.metaKey) setPhonePane("message");
         }} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
-        phone={phone ? { title, picking, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
+        phone={phone ? { title, unread, picking, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
         listKey={`${folderKey}|${activeCat}`}
         categories={categories} category={activeCat} onCategory={(c) => { setCategory(c); setSelected(new Set()); }}
         onCheck={(id) => { selectRow(id, { ctrlKey: true }); }}
-        onSelectAll={(all) => setSelected(all ? new Set(rows.map((r) => r.m.id)) : new Set())}
         onDelete={(m) => actions.del(selected.has(m.id) ? actHeaders() : [m])}
         emptyText={qf.text || qf.unread || qf.starred || qf.tags.length || qf.attachment || qf.contact ? "No messages match your filters." : "This folder is empty."}
       />
@@ -540,9 +540,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   );
 
   const reader = !showMsgPane ? null : single ? (
-    <MessageView id={single.id} />
+    <MessageView id={single.id} targets={actHeaders()} thread={others} onOpen={openOther} />
   ) : hs.length > 1 ? (
-    <MultiSummary headers={hs} onArchive={() => actions.archive(actHeaders())} onDelete={() => actions.del(actHeaders())} />
+    <div className="msg-pane"><ActionBar targets={actHeaders()} single={null} /><MultiSummary headers={hs} /></div>
   ) : (
     <div className="msg-pane empty">
       <div className="empty-reader">
@@ -550,61 +550,6 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         <p>{total ? "Select a message to read it." : "Nothing here yet."}</p>
         {acc && acc.kind !== "local" && <p className="muted small">{acc.email}</p>}
       </div>
-    </div>
-  );
-
-  const toolbar = (
-    <div className="mail-toolbar">
-      <div className="split-btn">
-        <button className="tb-btn" onClick={() => app.getNewMail(null)} disabled={app.checking} title="Get new messages for all accounts (F5)"><Download size={16} className={app.checking ? "pulse" : ""} /> Get Messages</button>
-        <button className="tb-btn split-arrow" onClick={(e) => menuAt(e.currentTarget, [
-          { label: "Get All New Messages", onClick: () => app.getNewMail(null), shortcut: "Shift+F5" },
-          { separator: true },
-          ...app.accounts.filter((a) => a.kind !== "local").map((a) => ({ label: a.name, onClick: () => app.getNewMail(a.id) })),
-        ])}><ChevronDown size={13} /></button>
-      </div>
-      <div className="split-btn">
-        <button className="tb-btn" onClick={() => actions.newMessage(folder?.accountId)} title="Write a new message (Ctrl+N)"><Pencil size={16} /> Write</button>
-        <button className="tb-btn split-arrow" title="Start from a template" onClick={async (e) => {
-          const target = e.currentTarget;
-          const tf = app.folders.filter((f) => f.role === "templates").map((f) => f.id);
-          const list = tf.length ? await api.messages(tf) : [];
-          menuAt(target, list.length
-            ? [{ header: true, label: "New from template" }, ...list.slice(0, 30).map((t) => ({ label: t.subject || "(no subject)", onClick: () => actions.newFromTemplate(t.id) })),
-               { separator: true }, { label: "Manage templates", onClick: () => selectFolder(`f:${tf[0]}`) }]
-            : [{ header: true, label: "No templates yet" }, { label: "To make one, write an email and choose Save as Template.", disabled: true },
-               { label: "Fields you can use: {{name}}, {{first name}}, {{date}}, {{my name}}", disabled: true }]);
-        }}><ChevronDown size={13} /></button>
-      </div>
-      <span className="tb-sep" />
-      <button className="tb-btn" disabled={!single} onClick={() => single && actions.reply(single.id)}><Reply size={16} /> Reply</button>
-      <button className="tb-btn" disabled={!single} onClick={() => single && actions.reply(single.id, "all")}><ReplyAll size={16} /> Reply All</button>
-      <button className="tb-btn" disabled={!single} onClick={() => single && actions.forward(single.id)}><Forward size={16} /> Forward</button>
-      <span className="tb-sep" />
-      <button className="tb-btn" disabled={!hs.length} onClick={() => actions.archive(actHeaders())}><Archive size={16} /> Archive</button>
-      <button className="tb-btn" disabled={!hs.length} onClick={() => actions.junk(actHeaders(), !(hs[0]?.junk))}><Flame size={16} /> {hs[0]?.junk ? "Not Junk" : "Junk"}</button>
-      <button className="tb-btn" disabled={!hs.length} onClick={() => actions.del(actHeaders())}><Trash2 size={16} /> Delete</button>
-      <button className="tb-btn" disabled={!hs.length} onClick={(e) => menuAt(e.currentTarget, [
-        { label: "Remove All Tags", onClick: () => actions.tag(actHeaders(), null, "clear"), shortcut: "0" },
-        { separator: true },
-        ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: hs.length > 0 && hs.every((h) => h.tags.includes(t.key)), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(actHeaders(), t.key) })),
-        { separator: true },
-        { label: "New Tag...", onClick: () => app.openDialog("tagEdit", { applyTo: actHeaders() }) },
-      ])}><TagIcon size={16} /> Tag <ChevronDown size={12} /></button>
-      <button className="tb-btn" title="Several actions in one click (Ctrl+Shift+1 to 9)" onClick={(e) => menuAt(e.currentTarget, quick.menu(actHeaders()))}><Zap size={16} /> Quick Steps <ChevronDown size={12} /></button>
-      <div className="tb-spacer" />
-      <button className="tb-btn" onClick={(e) => menuAt(e.currentTarget, [
-        { header: true, label: "Layout" },
-        { label: "Classic View", checked: layout === "classic", radio: true, onClick: () => app.setSetting("view.layout", "classic") },
-        { label: "Wide View", checked: layout === "wide", radio: true, onClick: () => app.setSetting("view.layout", "wide") },
-        { label: "Vertical View", checked: layout === "vertical", radio: true, onClick: () => app.setSetting("view.layout", "vertical") },
-        { separator: true },
-        { label: "Folder Pane", checked: showFolderPane, onClick: () => app.setSetting("view.folderPane", !showFolderPane) },
-        { label: "Message Pane", checked: showMsgPane, shortcut: "F8", onClick: () => app.setSetting("view.messagePane", !showMsgPane) },
-        { separator: true },
-        { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: folder?.accountId }) },
-        { label: "Run Filters on Folder", disabled: !folder, onClick: async () => { if (folder) { const n = await api.runFilters(folder.id, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } } },
-      ])} title="View options"><MoreHorizontal size={16} /></button>
     </div>
   );
 
@@ -657,19 +602,18 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
               </motion.header>
             ) : (
               <motion.div key="search" className="m3-headrow" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={SPRING}>
+                {!searching && <button className="m3-icon" title="Folders" onClick={() => setPhonePane("folders")}><MenuIcon size={23} /></button>}
                 <div className={"m3-pill-search" + (searching ? " typing" : "")} onClick={startSearch}>
-                  {searching
-                    ? <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); window.history.back(); }}><ArrowLeft size={22} /></button>
-                    : <button className="m3-icon" title="Folders" onClick={(e) => { e.stopPropagation(); setPhonePane("folders"); }}><MenuIcon size={22} /></button>}
+                  {searching && <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); window.history.back(); }}><ArrowLeft size={22} /></button>}
                   {searching
                     ? <input autoFocus enterKeyHint="search" autoCapitalize="none" placeholder="Search all mail and files" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
-                    : <span className="m3-pill-text">Search in mail</span>}
+                    : <span className="m3-pill-text">Search mail</span>}
                   {searching && query && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQuery(""); }}><X size={20} /></button>}
                 </div>
                 <AnimatePresence initial={false}>
                   {!searching && (
                     <motion.button key="me" className="m3-me" title={folderKey.startsWith("u:") ? "All accounts" : me?.email || "Accounts"}
-                      style={{ background: folderKey.startsWith("u:") ? "var(--m3-container-top)" : me ? accountColor(me.sortOrder, me.id) : "var(--accent)" }}
+                      style={{ color: folderKey.startsWith("u:") ? "var(--m3-on-pill)" : undefined, background: folderKey.startsWith("u:") ? "var(--m3-container-top)" : me ? accountColor(me.sortOrder, me.id) : "var(--accent)" }}
                       initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.5, opacity: 0 }} whileTap={{ scale: 0.9 }} transition={SPRING}
                       onClick={() => setAccountsOpen(true)}>
                       {folderKey.startsWith("u:") ? <Layers size={20} /> : initials(me?.fullName || me?.email || "T")}
@@ -684,7 +628,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           {searching && <PhoneSearch text={query} setText={setQuery} onOpen={(m) => { setFound(m); setSelected(new Set([m.id])); setFocusId(m.id); setPhonePane("message"); }} />}
           <PullToRefresh busy={app.checking} result={/new message/.test(app.status) ? app.status.replace(/ received$/, "") : undefined} onRefresh={refreshNow}>{list}</PullToRefresh>
         </div>
-        {!picking && !searching && <Fab icon={<Pencil size={22} />} label="Compose" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
+        {!picking && !searching && <Fab icon={<Pencil size={22} />} label="Write" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
         <AnimatePresence>
           {accountsOpen && (
             <>
@@ -718,6 +662,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                 <button className="m3-acc-row" onClick={() => { setAccountsOpen(false); app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings", params: {} }); }}>
                   <span className="m3-acc-av plain"><UserCog size={20} /></span><span className="m3-acc-text"><b>Manage accounts</b></span>
                 </button>
+                <button className="m3-acc-row" onClick={() => { setAccountsOpen(false); app.openTab({ id: "settings", kind: "settings", title: "Settings", params: {} }); }}>
+                  <span className="m3-acc-av plain"><Gear size={20} /></span><span className="m3-acc-text"><b>Settings</b></span>
+                </button>
               </motion.div>
             </>
           )}
@@ -740,9 +687,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                 actions={<>
                   <button className="m3-icon" title="Archive" onClick={() => { actions.archive([single]); back(); }}><Archive size={21} /></button>
                   <button className="m3-icon" title="Delete" onClick={() => { actions.del([single]); back(); }}><Trash2 size={21} /></button>
-                  <button className="m3-icon" title={single.read ? "Mark as unread" : "Mark as read"} onClick={() => { actions.read([single]); if (single.read) back(); }}><Mail size={21} /></button>
                   <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
-                    { label: single.starred ? "Remove star" : "Star", onClick: () => actions.star([single]) },
+                    { label: single.read ? "Mark as unread" : "Mark as read", onClick: () => { actions.read([single]); if (single.read) back(); } },
                     { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
                     { label: single.pinned ? "Unpin" : "Pin to top", onClick: () => actions.pin([single]) },
                     { label: single.muted ? "Unmute" : "Mute", onClick: () => actions.mute([single]) },
@@ -756,9 +702,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                   ])}><MoreVertical size={21} /></button>
                 </>}
               />
-              <div className="phone-body m3-reader"><MessageView id={single.id} /></div>
+              <div className="phone-body m3-reader"><MessageView id={single.id} thread={others} onOpen={openOther} /></div>
               <motion.div className="m3-replybar" initial={{ y: 80, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...SPRING, delay: 0.12 }}>
-                <button className="m3-reply" onClick={() => actions.reply(single.id)}><Reply size={18} /> Reply</button>
+                <button className="m3-reply main" onClick={() => actions.reply(single.id)}><Reply size={18} /> Reply</button>
                 <button className="m3-reply" onClick={() => actions.reply(single.id, "all")}><ReplyAll size={18} /> Reply all</button>
                 <button className="m3-reply" onClick={() => actions.forward(single.id)}><Forward size={18} /> Forward</button>
               </motion.div>
@@ -771,7 +717,6 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   return (
     <div className="mail-tab">
-      {toolbar}
       {layout === "wide" ? (
         <div className="split-v grow">
           <div className="split-h" style={{ height: showMsgPane ? `${listH}%` : "100%" }}>

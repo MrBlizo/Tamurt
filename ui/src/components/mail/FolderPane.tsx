@@ -8,7 +8,8 @@ import { api, errText, Folder } from "../../api";
 import { useApp } from "../../store";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { useMailActions } from "../../mailActions";
-import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES } from "../../util";
+import { hint } from "../../shortcuts";
+import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, pickColour } from "../../util";
 
 export const ROLE_ICON: Record<string, LucideIcon> = {
   inbox: Inbox, drafts: Pencil, sent: Send, archive: Archive, junk: ShieldAlert, trash: Trash2, outbox: Upload, templates: LayoutTemplate,
@@ -27,6 +28,27 @@ export function folderIdsForKey(key: string, folders: Folder[]): number[] {
 export function folderKeyLabel(key: string, folders: Folder[]) {
   if (key.startsWith("u:")) return UNIFIED.find(([r]) => r === key.slice(2))?.[1] || "Unified";
   return folders.find((f) => f.id === Number(key.slice(2)))?.name || "";
+}
+
+/** The one button that starts an email; its arrow starts from a template. */
+export function NewMessage({ accountId, onManage }: { accountId?: number; onManage: (folderId: number) => void }) {
+  const app = useApp();
+  const actions = useMailActions();
+  const templates = async (target: HTMLElement) => {
+    const tf = app.folders.filter((f) => f.role === "templates").map((f) => f.id);
+    const list = tf.length ? await api.messages(tf) : [];
+    menuAt(target, list.length
+      ? [{ header: true, label: "New from template" }, ...list.slice(0, 30).map((t) => ({ label: t.subject || "(no subject)", onClick: () => actions.newFromTemplate(t.id) })),
+         { separator: true }, { label: "Manage templates", onClick: () => onManage(tf[0]) }]
+      : [{ header: true, label: "No templates yet" }, { label: "To make one, write an email and choose Save as Template.", disabled: true },
+         { label: "Fields you can use: {{name}}, {{first name}}, {{date}}, {{my name}}", disabled: true }]);
+  };
+  return (
+    <div className="split-btn new-msg">
+      <button className="btn primary new-msg-btn" title={"Write a new message" + hint("new")} onClick={() => actions.newMessage(accountId)}><Pencil size={16} /> New message</button>
+      <button className="btn primary split-arrow" title="Start from a template" aria-label="Start from a template" onClick={(e) => templates(e.currentTarget)}><ChevronDown size={14} /></button>
+    </div>
+  );
 }
 
 export function FolderPane({ current, onSelect }: { current: string; onSelect: (key: string) => void }) {
@@ -100,6 +122,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
         return [
           ...ACCOUNT_COLORS.map((c, i) => ({ label: ACCOUNT_COLOR_NAMES[i], color: c, checked: now === c, radio: true,
             onClick: () => app.setSetting("accounts.colors", { ...picked, [acc.id]: c }) })),
+          { label: "Another colour...", checked: !!picked[acc.id] && !ACCOUNT_COLORS.includes(now), radio: true, onClick: () => pickColour(now, (c) => app.setSetting("accounts.colors", { ...picked, [acc.id]: c })) },
           { separator: true },
           { label: "Automatic", checked: !picked[acc.id], radio: true, onClick: () => { const { [acc.id]: _, ...rest } = picked; app.setSetting("accounts.colors", rest); } },
         ];
@@ -202,16 +225,12 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
         </div>
       </div>
     ) : null;
-    const views = mailAccounts.length ? (
-      <div key="views" className="account-block views-block">
-        {([["snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />], ["subscriptions", "Subscriptions", <MailMinus size={16} className="folder-icon" />], ["files", "Files", <Paperclip size={16} className="folder-icon" />], ["space", "Free up space", <HardDrive size={16} className="folder-icon" />]] as const).map(([k, l, ic]) => (
-          <div key={k} className="folder-row view-row" style={{ paddingLeft: 10 }} onClick={() => app.openTab({ id: k, kind: k, title: l })}>
-            <span className="twisty" />{ic}<span className="folder-name">{l}</span>
-          </div>
-        ))}
-      </div>
-    ) : null;
-    body = [unifiedTop, ...accounts.map((a) => {
+    const view = (k: "snoozed" | "subscriptions" | "files" | "space", l: string, ic: React.ReactNode) => (
+      <div key={k} className="folder-row view-row" style={{ paddingLeft: 10 }} onClick={() => app.openTab({ id: k, kind: k, title: l })}><span className="twisty" />{ic}<span className="folder-name">{l}</span></div>
+    );
+    const tops = mailAccounts.length ? <div key="tops" className="account-block">{view("snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />)}{view("files", "Files", <Paperclip size={16} className="folder-icon" />)}</div> : null;
+    const views = mailAccounts.length ? <div key="views" className="account-block views-block">{view("subscriptions", "Subscriptions", <MailMinus size={16} className="folder-icon" />)}{view("space", "Free up space", <HardDrive size={16} className="folder-icon" />)}</div> : null;
+    body = [unifiedTop, tops, ...accounts.map((a) => {
       const k = `a:${a.id}`;
       const roots = byParent.get(`${a.id}:0`) || [];
       const unread = app.folders.filter((f) => f.accountId === a.id).reduce((s, f) => s + f.unread, 0);
@@ -221,7 +240,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
             onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, accountMenu(a.id)); }}
             title={a.email || a.name}>
             <span className="twisty">{collapsed[k] ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</span>
-            {a.kind === "local" ? <HardDrive size={16} /> : <Mail size={16} style={accounts.filter((x) => x.kind !== "local").length > 1 ? { color: accountColor(a.sortOrder, a.id) } : undefined} />}
+            {a.kind === "local" ? <HardDrive size={15} className="folder-icon" /> : <i className="acc-mark" style={{ background: accountColor(a.sortOrder, a.id) }} />}
             <span className="folder-name">{a.name}</span>
             {collapsed[k] && unread > 0 && <span className="badge">{unread}</span>}
           </div>
@@ -252,9 +271,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
   return (
     <div className="folder-pane">
       <div className="folder-pane-header">
-        <button className="btn primary new-msg-btn" onClick={() => actions.newMessage(current.startsWith("f:") ? app.folders.find((f) => f.id === Number(current.slice(2)))?.accountId : undefined)}>
-          <Pencil size={15} /> New Message
-        </button>
+        <NewMessage accountId={current.startsWith("f:") ? app.folders.find((f) => f.id === Number(current.slice(2)))?.accountId : undefined} onManage={(id) => onSelect(`f:${id}`)} />
         <button className="icon-btn" title="Folder pane options" onClick={(e) => menuAt(e.currentTarget, [
           { header: true, label: "Folder modes" },
           ...modes.map(([m, l]) => ({ label: l, checked: mode === m, radio: true, onClick: () => app.setSetting("view.folderMode", m) })),
@@ -269,9 +286,9 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       </div>
       <div className="folder-tree" role="tree">
         {body}
-        <div className="folder-tree-foot">
-          <button className="link-btn" onClick={() => app.openDialog("accountWizard")}><Layers size={13} /> Add another email account</button>
-        </div>
+        {!accounts.some((a) => a.kind !== "local") && <div className="folder-tree-foot">
+          <button className="link-btn" onClick={() => app.openDialog("accountWizard")}><Layers size={13} /> Add an email account</button>
+        </div>}
       </div>
     </div>
   );

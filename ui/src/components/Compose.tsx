@@ -1,3 +1,4 @@
+import { hint, hit, keysOf } from "../shortcuts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Lock, LockOpen, PenLine } from "lucide-react";
 import {
@@ -325,13 +326,12 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.key === "Enter") { e.preventDefault(); e.stopPropagation(); send(e.shiftKey); }
-    else if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); e.stopPropagation(); saveDraft(); }
-    else if (ctrl && e.shiftKey && e.key.toLowerCase() === "a") { e.preventDefault(); attach(); }
-    else if (ctrl && e.key.toLowerCase() === "k" && data.isHtml) { e.preventDefault(); const u = prompt("Link address", "https://"); if (u) exec("createLink", u); }
-    else if (ctrl && e.key.toLowerCase() === "w") { e.preventDefault(); e.stopPropagation(); tryClose(); }
-    else if (e.key === "F9") { e.preventDefault(); setSidebar((s) => !s); }
+    const does: Record<string, () => void> = {
+      send: () => send(false), sendLater: () => send(true), saveDraft: () => saveDraft(), attach: () => attach(), closeDraft: () => tryClose(), sidebar: () => setSidebar((s) => !s),
+      ...(data.isHtml ? { link: () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); } } : {}),
+    };
+    const run = does[hit(e.nativeEvent, "Writing")];
+    if (run) { e.preventDefault(); run(); }
     e.stopPropagation();
   };
 
@@ -395,10 +395,10 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       </div>}
       <div className="compose-toolbar">
         <div className="split-btn">
-          <button className="btn primary" disabled={busy} onClick={() => send(false)} title="Send (Ctrl+Enter)"><Send size={15} /> {busy ? "Sending..." : "Send"}</button>
+          <button className="btn primary" disabled={busy} onClick={() => send(false)} title={"Send" + hint("send")}><Send size={15} /> {busy ? "Sending..." : "Send"}</button>
           <button className="btn primary split-arrow" disabled={busy} onClick={(e) => menuAt(e.currentTarget, [
-            { label: "Send Now", shortcut: "Ctrl+Enter", onClick: () => send(false) },
-            { label: "Send Later (to Outbox)", shortcut: "Ctrl+Shift+Enter", onClick: () => send(true) },
+            { label: "Send Now", shortcut: keysOf("send")[0], onClick: () => send(false) },
+            { label: "Send Later (to Outbox)", shortcut: keysOf("sendLater")[0], onClick: () => send(true) },
             { separator: true },
             ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, shortcut: new Date(t.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => send(false, t.at) })),
             { label: "Schedule: pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Send at", okLabel: "Schedule", onPick: (t: number) => send(false, t) }) },
@@ -421,11 +421,11 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
             </button>
           </>
         )}
-        <button className="tb-btn" onClick={attach} title="Attach files (Ctrl+Shift+A)"><Paperclip size={16} /> Attach</button>
+        <button className="tb-btn" onClick={attach} title={"Attach files" + hint("attach")}><Paperclip size={16} /> Attach</button>
         <div className="split-btn">
-          <button className="tb-btn" onClick={() => saveDraft()} title="Save as draft (Ctrl+S)"><Save size={16} /> Save</button>
+          <button className="tb-btn" onClick={() => saveDraft()} title={"Save as draft" + hint("saveDraft")}><Save size={16} /> Save</button>
           <button className="tb-btn split-arrow" onClick={(e) => menuAt(e.currentTarget, [
-            { label: "Save as Draft", shortcut: "Ctrl+S", onClick: () => saveDraft() },
+            { label: "Save as Draft", shortcut: keysOf("saveDraft")[0], onClick: () => saveDraft() },
             { label: "Save as Template", onClick: async () => { await api.saveTemplate(collect()); app.toast("Template saved", "ok"); app.invalidate(); } },
           ])}><ChevronDown size={13} /></button>
         </div>
@@ -508,7 +508,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
               {tbtn(<AlignCenter size={15} />, "Center", () => exec("justifyCenter"))}
               {tbtn(<AlignRight size={15} />, "Align right", () => exec("justifyRight"))}
               <span className="fmt-sep" />
-              {tbtn(<Link size={15} />, "Insert link (Ctrl+K)", () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); })}
+              {tbtn(<Link size={15} />, "Insert link" + hint("link"), () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); })}
               {tbtn(<ImageIcon size={15} />, "Insert image", insertImage)}
               {tbtn(<Minus size={15} />, "Horizontal line", () => exec("insertHorizontalRule"))}
               {tbtn(<RemoveFormatting size={15} />, "Remove formatting", () => exec("removeFormat"))}

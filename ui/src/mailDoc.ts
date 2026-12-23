@@ -47,12 +47,22 @@ export function blockRemoteImages(html: string) {
 /** colour set by the email itself: a CSS colour or background, or an old-style colour attribute */
 const OWN_COLOURS_RE = /(^|[\s;"'{])(color|background(-color)?)\s*:|\s(bgcolor|color|text)\s*=/i;
 
-export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remote: boolean; bodyAs: string; dark: boolean; zoom: number; cids?: Record<string, string> }) {
+/** "As high as the window" has no meaning on a page that is as tall as its text: such heights count as a usual window. */
+function steadyHeights(html: string) {
+  const px = (css: string) => css.replace(/(\d*\.?\d+)[dsl]?vh\b/gi, (_, n) => `${Math.round(Number(n) * 7)}px`);
+  return html.replace(/<style[\s\S]*?<\/style>|\sstyle\s*=\s*("[^"]*"|'[^']*')/gi, px);
+}
+
+/** Newsletters and other designed mail keep their own width; plain letters get lines that are easy to read. */
+const DESIGNED_RE = /<table\b|<center\b|\bwidth\s*[:=]\s*["']?\s*[4-9]\d\d/i;
+export const isDesigned = (m: { bodyHtml: string }, bodyAs: string) => bodyAs !== "plain" && !!m.bodyHtml && DESIGNED_RE.test(m.bodyHtml.replace(/<blockquote[\s\S]*$/i, ""));
+
+export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remote: boolean; bodyAs: string; dark: boolean; zoom: number; cids?: Record<string, string>; page?: string; mono?: boolean; accent?: string }) {
   let inner: string;
-  if (opts.bodyAs === "plain" || !m.bodyHtml) inner = `<pre class="pw-plain">${plainToHtml(m.bodyText || "")}</pre>`;
+  if (opts.bodyAs === "plain" || !m.bodyHtml) inner = `<div class="pw-plain">${plainToHtml(m.bodyText || "")}</div>`;
   else {
     inner = opts.bodyAs === "simple" ? simpleHtml(m.bodyHtml) : m.bodyHtml;
-    inner = fillInlineImages(inner, opts.cids || {});
+    inner = fillInlineImages(steadyHeights(inner), opts.cids || {});
     if (!opts.remote) inner = blockRemoteImages(inner);
   }
   const csp = opts.remote
@@ -62,16 +72,19 @@ export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remo
   // be unreadable on a dark page: in dark mode it keeps a light page, as Thunderbird does
   const ownColours = opts.bodyAs !== "plain" && !!m.bodyHtml && OWN_COLOURS_RE.test(inner);
   const dark = opts.dark && !ownColours;
-  const fg = dark ? "#e3e6ec" : "#1d2330";
-  const bg = dark ? "#1b1f27" : "#ffffff";
+  const fg = dark ? "#e3e6ec" : "#263041";
+  const bg = dark ? opts.page || "#1c2028" : "#ffffff";
+  // a light page inside the dark theme needs an edge of its own
+  const edge = opts.dark && ownColours ? "16px 18px" : "2px 1px";
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>
 html{background:${bg}}
-body{font:14px/1.55 "Segoe UI",system-ui,sans-serif;color:${fg};margin:14px 22px 30px;word-wrap:break-word;zoom:${opts.zoom}%}
-blockquote{border-left:3px solid #0e9f9a;margin:8px 0;padding:2px 0 2px 12px;color:${dark ? "#aab2c0" : "#4b5566"}}
+body{font:16px/1.6 "Segoe UI",Roboto,system-ui,sans-serif;color:${fg};margin:0;padding:${edge};overflow-wrap:break-word;zoom:${opts.zoom}%}
+body>p:first-child{margin-top:0}
+blockquote{border-left:3px solid ${opts.accent || "#0e9f9a"};margin:8px 0;padding:2px 0 2px 12px;color:${dark ? "#aab2c0" : "#4b5566"}}
 .pw-quote-header{color:${dark ? "#aab2c0" : "#4b5566"};margin-top:12px}
-pre.pw-plain{white-space:pre-wrap;font-family:"Cascadia Mono",Consolas,monospace;font-size:13px}
-.pwq{color:#0e7c86}
+.pw-plain{white-space:pre-wrap;${opts.mono ? 'font-family:"Cascadia Mono",Consolas,monospace;font-size:13.5px' : ""}}
+.pwq{color:${dark ? "#7fc4c0" : "#0e7c86"}}
 img{max-width:100%;height:auto}
 img[data-pw-blocked]{background:${dark ? "#262b34" : "#f1f3f6"};border-radius:3px}
 a{color:${dark ? "#6cc7f0" : "#1660c6"}}

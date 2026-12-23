@@ -475,7 +475,7 @@ fn client_keys(conn: &Connection, provider: &str) -> R<(String, String)> {
     }
     if id.trim().is_empty() {
         return Err(format!(
-            "Sign-in with {} needs an app key. Add your own OAuth client ID in Settings > Privacy & Security > Sign-in app keys, or use a password / app password instead.",
+            "Sign-in with {} needs an app key. Add your own OAuth client ID in Settings > Privacy and security > Sign-in app keys, or use a password / app password instead.",
             if provider == "google" { "Google" } else { "Microsoft" }
         ));
     }
@@ -649,7 +649,7 @@ pub fn access_token(conn: &Connection, acc: &Account) -> R<String> {
         return Ok(access);
     }
     if refresh.is_empty() {
-        return Err("This account needs you to sign in again (Account Settings > Sign in).".into());
+        return Err("This account needs you to sign in again (Settings > Accounts > Sign in).".into());
     }
     let p = oauth_provider(&acc.oauth_provider).ok_or("Unknown sign-in provider")?;
     let (client_id, secret) = client_keys(conn, &acc.oauth_provider)?;
@@ -891,7 +891,7 @@ fn secure(conn: &Connection, host: &str, port: i64, stream: TcpStream) -> R<nati
         Some(known) if known == print => {}
         Some(_) => {
             return Err(format!(
-                "The mail server on this computer ({host}:{port}) has a new certificate, so Tamurt did not send your password. This is normal after Proton Mail Bridge was installed again: open Account Settings for this account and click Test Connection to accept it."
+                "The mail server on this computer ({host}:{port}) has a new certificate, so Tamurt did not send your password. This is normal after Proton Mail Bridge was installed again: open Settings > Accounts for this account and click Test Connection to accept it."
             ))
         }
         None => db::set_setting(conn, &key, &serde_json::json!(print))?,
@@ -1074,7 +1074,7 @@ pub fn imap_connect_kept(conn: &Connection, acc: &Account) -> R<(ImapSession, Op
     if acc.auth == "oauth2" {
         let token = access_token(conn, acc)?;
         client.authenticate("XOAUTH2", &XOAuth2 { user, token }).map_err(|(e, _)| {
-            format!("The server refused the sign-in ({e}). Open Account Settings for this account and click \"Sign in...\" to sign in again.")
+            format!("The server refused the sign-in ({e}). Open Settings > Accounts for this account and click \"Sign in...\" to sign in again.")
         })
     } else {
         client.login(user, &acc.password).map_err(|(e, _)| format!("Login failed: {e}"))

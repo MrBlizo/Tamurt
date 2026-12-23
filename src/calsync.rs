@@ -338,7 +338,7 @@ fn explain(provider: &str, code: u16, body: &str) -> String {
         return "Google Calendar isn't switched on for Tamurt yet. It will work once the developer enables the Google Calendar API.".into();
     }
     match code {
-        401 => "The calendar sign-in has expired. Turn calendar sync off and on again in Account Settings.".into(),
+        401 => "The calendar sign-in has expired. Turn calendar sync off and on again in Settings > Accounts.".into(),
         403 => format!("The calendar refused Tamurt: {msg}"),
         _ => format!("The calendar server answered {code}: {msg}"),
     }

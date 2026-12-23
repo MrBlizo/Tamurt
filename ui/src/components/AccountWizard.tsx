@@ -265,7 +265,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
           )}
           {incoming.auth !== "oauth2" && detect.oauthProvider === "microsoft" && (
             <div className="wizard-tip">
-              <b>Outlook.com and Hotmail only allow browser sign-in.</b> Add a Microsoft app key in Settings &gt; Privacy &amp; Security &gt; Sign-in app keys first; a password will be refused.
+              <b>Outlook.com and Hotmail only allow browser sign-in.</b> Add a Microsoft app key in Settings &gt; Privacy and security &gt; Sign-in app keys first; a password will be refused.
             </div>
           )}
           {incoming.auth === "oauth2" && (

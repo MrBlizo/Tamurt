@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import qrcode from "qrcode-generator";
-import { ArchiveRestore, Check, DatabaseBackup, FolderOpen, KeyRound, Loader2, ScanLine, Smartphone } from "lucide-react";
+import { HardDrive, ArchiveRestore, Check, DatabaseBackup, FolderOpen, KeyRound, Loader2, ScanLine, Smartphone } from "lucide-react";
 import { api, BackupInfo, errText, VaultState } from "../api";
 import { useApp } from "../store";
 import { SOFT, SPRING } from "../motion";
@@ -56,7 +56,7 @@ export function SafetySettings() {
   });
   return (
     <section>
-      <h2>Backup & Safety</h2>
+      <h2>Backup and storage</h2>
       <h3>Backup</h3>
       <p className="muted small">One encrypted file with your accounts, settings, contacts, calendar, notes and mail. It opens with your password on any {isAndroid ? "phone or computer" : "computer or phone"} with Tamurt.</p>
       <div className="btn-row">
@@ -65,7 +65,7 @@ export function SafetySettings() {
       </div>
       {isAndroid ? <>
         <h3>Accounts from your computer</h3>
-        <p className="muted small">On the computer open Settings &gt; Backup & Safety &gt; Move accounts to a phone, then scan the code there.</p>
+        <p className="muted small">On the computer open Settings &gt; Backup and storage &gt; Move accounts to a phone, then scan the code there.</p>
         <button className="btn" onClick={() => app.openDialog("moveIn")}><ScanLine size={15} /> Scan the code</button>
       </> : <>
         <h3>Move accounts to a phone</h3>
@@ -77,6 +77,9 @@ export function SafetySettings() {
         <Toggle checked={v.encrypted} onChange={(on) => !busy && change(on)} label={`Encrypt all mail on this ${DEVICE}`} />
         <p className="muted small">{v.encrypted ? "On. Your mail can only be read here, by you." : `Off. Passwords are always encrypted; this protects the emails too, for example if the ${DEVICE} is stolen.`}</p>
       </>}
+      <h3>Storage</h3>
+      <p className="muted small">See what takes the most space and clear old or large emails.</p>
+      <button className="btn" onClick={() => app.openTab({ id: "space", kind: "space", title: "Free up space" })}><HardDrive size={15} /> Free up space</button>
       {!!v?.kept.length && <>
         <h3>Kept copies</h3>
         <p className="muted small">Your mail as it was before a restore. Delete a copy once you are sure that nothing is missing.</p>
@@ -223,7 +226,7 @@ export function MoveOutDialog({ onClose }: { onClose: () => void }) {
           <p className="muted small">The code holds the sign-ins of these accounts. Show it only to your own phone: whoever films it could read your mail.</p>
           {err && <div className="error-text" role="alert">{err}</div>}
         </> : <div className="move-out">
-          <ol><li>Open Tamurt on your phone.</li><li>Tap <b>Move from my computer</b> on the first screen, or Settings &gt; Backup & Safety &gt; Scan the code.</li><li>Hold the phone still in front of this picture until the ring on the phone is full.</li></ol>
+          <ol><li>Open Tamurt on your phone.</li><li>Tap <b>Move from my computer</b> on the first screen, or Settings &gt; Backup and storage &gt; Scan the code.</li><li>Hold the phone still in front of this picture until the ring on the phone is full.</li></ol>
           <MovingCode codes={codes} />
           <p className="muted small">It closes by itself after 3 minutes. The accounts stay on this computer too.</p>
         </div>}
@@ -291,7 +294,7 @@ export function MoveInDialog({ onClose }: { onClose: () => void }) {
           <div><b>{done[0].length ? `${count(done[0].length, "account")} added` : "Nothing new to add"}</b>{done[0].map((e) => <p key={e}>{e}</p>)}
             {done[1].length > 0 && <p className="muted small">Already here: {done[1].join(", ")}</p>}{done[0].length > 0 && <p className="muted small">Your mail is on its way from the mail servers.</p>}</div></motion.div>
       ) : err ? <div className="error-text" role="alert">{err}</div> : <>
-        <p className="muted small">On the computer: Settings &gt; Backup & Safety &gt; Show the code. Then hold the phone still in front of it.</p>
+        <p className="muted small">On the computer: Settings &gt; Backup and storage &gt; Show the code. Then hold the phone still in front of it.</p>
         <div className="scan-box">
           <video ref={video} muted playsInline />
           <svg viewBox="0 0 100 100" aria-hidden><rect x="6" y="6" width="88" height="88" rx="9" pathLength={1} className="scan-track" /><motion.rect x="6" y="6" width="88" height="88" rx="9" className="scan-got" initial={{ pathLength: 0 }} animate={{ pathLength: part }} transition={SPRING} /></svg>

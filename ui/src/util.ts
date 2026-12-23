@@ -131,6 +131,16 @@ export function accountColor(_sortOrder: number, id: number) {
   return i === undefined ? ACCOUNT_COLORS[Math.abs(id) % ACCOUNT_COLORS.length] : freeColors[i % freeColors.length];
 }
 
+/** The system's own colour picker, for any colour at all. */
+export function pickColour(now: string, done: (c: string) => void) {
+  const i = document.createElement("input");
+  i.type = "color"; i.value = now;
+  i.style.cssText = "position:fixed;left:50%;top:40%;width:1px;height:1px;opacity:0";
+  i.onchange = () => { done(i.value); i.remove(); };
+  document.body.appendChild(i);
+  i.click();
+}
+
 export function avatarColor(s: string) {
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;

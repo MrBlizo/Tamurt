@@ -112,14 +112,14 @@ def reading(app, ctx):
            "clicking an email shows it in the reading pane")
     app.ok("return T.text().includes('Fatima Zahra')", "the reading pane shows the sender")
     app.ok("T.dbl('.card-row', 'Hello from Fatima'); await T.wait('.tab', 'Hello from Fatima'); return true", "double-clicking opens the email in its own tab")
-    app.ok("T.key('w', {ctrlKey: true}, document.body); await T.sleep(400); T.click('.tab', 'Mail'); await T.sleep(300); return !T.all('.tab', 'Hello from Fatima').length", "Ctrl+W closes that tab")
+    app.ok("T.key('w', {ctrlKey: true}, document.body); await T.sleep(400); T.key('1', {ctrlKey: true}, document.body); await T.sleep(300); return !T.all('.tab', 'Hello from Fatima').length", "Ctrl+W closes that tab")
     app.ok("T.click('.cat-tab', 'Promotions'); await T.sleep(500); T.click(" + card("Big winter sale") + "); await T.wait('.remote-bar'); await T.sleep(800); const d = document.querySelector('.msg-frame').contentDocument; return d.querySelector('#logo').src.startsWith('blob:') && d.querySelector('#remote').src.startsWith('data:')",
            "an email's own pictures show; pictures from the internet are held back")
     app.ok("T.click('.remote-bar button', 'Show pictures'); await T.sleep(600); return document.querySelector('.msg-frame').contentDocument.querySelector('#remote').src.includes('cdn.shop.example')", "Show pictures loads them")
     app.ok("T.click('.cat-tab', 'Primary'); await T.sleep(500); T.click(" + card("Your rental contract") + "); await T.sleep(1000); return T.text().includes('contract.pdf')", "attachments are listed under the email")
     app.ok("T.click(" + card("Invitation: Group meeting") + "); await T.sleep(1000); return !!T.all('button', 'Add to Calendar').length", "an invitation offers Add to Calendar")
     app.ok("T.click('button', 'Add to Calendar'); await T.sleep(1500); const ev = await T.invoke('list_records', {kind: 'event'}); return ev.some((e) => (e.data.title || '').includes('Group meeting'))", "Add to Calendar creates the event")
-    app.ok("T.rclick('.card-row', 'Hello from Fatima'); await T.menu('View Source'); await T.sleep(1000); const ok = /message-id/i.test(T.text()); T.key('w', {ctrlKey: true}, document.body); await T.sleep(300); T.click('.tab', 'Mail'); return ok", "View Source shows the raw email")
+    app.ok("T.rclick('.card-row', 'Hello from Fatima'); await T.menu('View Source'); await T.sleep(1000); const ok = /message-id/i.test(T.text()); T.key('w', {ctrlKey: true}, document.body); await T.sleep(300); T.key('1', {ctrlKey: true}, document.body); return ok", "View Source shows the raw email")
 
 
 # ---------------------------------------------------------------- 4. conversations
@@ -136,25 +136,25 @@ def conversations(app, ctx):
 
 def mail_actions(app, ctx):
     check = ctx["check"]
-    app.ok(go_folder("Inbox") + "T.click(" + card("Lab notes 1") + "); await T.sleep(400); T.click(T.all('[title=Star]')[0]); await T.sleep(600); return true", "Star")
+    app.ok(go_folder("Inbox") + "T.click(" + card("Lab notes 1") + "); await T.sleep(400); T.click(T.all('.star-toggle[title=Star]')[0]); await T.sleep(600); return true", "Star")
     check(on_server(ctx, "INBOX", "Lab notes 1", "\\Flagged"), "the star reaches the server")
     app.ok("T.rclick('.card-row', 'Lab notes 1'); await T.menu('Mark'); await T.menu('As Unread'); await T.sleep(600); return true", "Mark As Unread")
     check(on_server(ctx, "INBOX", "Lab notes 1", "\\Seen", want=False), "unread reaches the server")
-    app.ok("T.click(" + card("Lab notes 2") + "); await T.sleep(300); T.click('.tb-btn', 'Archive'); await T.sleep(1000); return !T.all('.card-row', 'Lab notes 2').length", "Archive takes the email out of the Inbox")
+    app.ok("T.click(" + card("Lab notes 2") + "); await T.sleep(300); T.click('.act[data-act=archive]'); await T.sleep(1000); return !T.all('.card-row .subject-text').some((e) => e.innerText.trim() === 'Lab notes 2')", "Archive takes the email out of the Inbox")
     check(on_server(ctx, "Archive", "Lab notes 2"), "it is in Archive on the server")
-    app.ok("T.click(" + card("Lab notes 3") + "); await T.sleep(300); T.click('.tb-btn', 'Delete'); await T.sleep(1000); return !T.all('.card-row', 'Lab notes 3').length", "Delete takes the email out of the Inbox")
+    app.ok("T.click(" + card("Lab notes 3") + "); await T.sleep(300); T.click('.act[data-act=delete]'); await T.sleep(1000); return !T.all('.card-row', 'Lab notes 3').length", "Delete takes the email out of the Inbox")
     check(on_server(ctx, "Trash", "Lab notes 3"), "it is in Trash on the server")
     app.ok("T.key('z', {ctrlKey: true}, document.body); await T.sleep(1500); return !!T.all('.card-row', 'Lab notes 3').length", "Ctrl+Z brings it back")
     check(on_server(ctx, "INBOX", "Lab notes 3"), "and it is back in the Inbox on the server")
-    app.ok("T.click(" + card("URGENT you won") + "); await T.sleep(300); T.click('.tb-btn', 'Junk'); await T.sleep(1000); return !T.all('.card-row', 'URGENT you won').length", "Junk moves spam out of the Inbox")
+    app.ok("T.click(" + card("URGENT you won") + "); await T.sleep(300); T.click('.action-bar .act[title=More]'); await T.menu('Junk'); await T.sleep(1000); return !T.all('.card-row', 'URGENT you won').length", "Junk moves spam out of the Inbox")
     check(on_server(ctx, "Junk", "URGENT you won"), "it is in Junk on the server")
-    app.ok(go_folder("Junk") + "await T.wait('.card-row', 'URGENT you won'); T.click(" + card("URGENT you won") + "); await T.sleep(500); T.click('button', 'Not Junk'); await T.sleep(1000); return true", "Not Junk")
+    app.ok(go_folder("Junk") + "await T.wait('.card-row', 'URGENT you won'); T.click(" + card("URGENT you won") + "); await T.sleep(500); T.click('.notice.junk button', 'Not Junk'); await T.sleep(1000); return true", "Not Junk")
     check(on_server(ctx, "INBOX", "URGENT you won"), "Not Junk puts it back in the Inbox on the server")
     app.ok(go_folder("Inbox") + "T.rclick('.card-row', 'Lab notes 4'); await T.menu('Move To'); await T.menu('@test.example'); await T.menu('Projects'); await T.sleep(1000); return !T.all('.card-row', 'Lab notes 4').length", "Move To another folder")
     check(on_server(ctx, "Projects", "Lab notes 4"), "it is in Projects on the server")
     app.ok("T.rclick('.card-row', 'Lab notes 5'); await T.menu('Copy To'); await T.menu('@test.example'); await T.menu('Projects'); await T.sleep(1000); return !!T.all('.card-row', 'Lab notes 5').length", "Copy To keeps the original")
     check(on_server(ctx, "Projects", "Lab notes 5"), "the copy is in Projects on the server")
-    app.ok("T.click(" + card("Lab notes 6") + "); await T.sleep(300); T.click('.tb-btn', 'Tag'); await T.menu('Important'); await T.sleep(600); return !!" + card("Lab notes 6") + ".querySelector('.tag, .tag-dot, .msg-tag') || T.all('.card-row', 'Lab notes 6')[0].innerHTML.includes('Important')", "Tag an email")
+    app.ok("T.click(" + card("Lab notes 6") + "); await T.sleep(300); T.click('.act[data-act=tag]'); await T.menu('Important'); await T.sleep(600); return !!" + card("Lab notes 6") + ".querySelector('.tag, .tag-dot, .msg-tag') || T.all('.card-row', 'Lab notes 6')[0].innerHTML.includes('Important')", "Tag an email")
     app.ok("T.click(" + card("Lab notes 7") + "); await T.sleep(200); T.key('a', {ctrlKey: true}, T.one('.msg-list')); await T.sleep(400); return T.all('.card-row.selected, .card-row.sel, .card-row[aria-selected=true]').length > 5", "Ctrl+A selects all")
     app.ok("T.click(" + card("Lab notes 7") + "); await T.sleep(200); return true", "click selects one again")
 
@@ -189,13 +189,13 @@ def folders(app, ctx):
 # ---------------------------------------------------------------- 7. finding mail
 
 def finding(app, ctx):
-    app.ok(go_folder("Inbox") + "T.click('button', 'Quick Filter'); await T.sleep(300); const i = T.one('.quick-filter input'); T.set(i, 'Fatima'); await T.sleep(600); const rows = T.all('.card-row'); return rows.length >= 1 && rows.every((r) => r.innerText.includes('Fatima'))",
+    app.ok(go_folder("Inbox") + "T.key('K', {ctrlKey: true, shiftKey: true}, document.body); await T.sleep(300); const i = T.one('.quick-filter input'); T.set(i, 'Fatima'); await T.sleep(600); const rows = T.all('.card-row'); return rows.length >= 1 && rows.every((r) => r.innerText.includes('Fatima'))",
            "Quick Filter narrows the list")
-    app.ok("T.set(T.one('.quick-filter input'), ''); T.click('button', 'Quick Filter'); await T.sleep(300); return T.all('.card-row').length > 3", "Quick Filter clears")
-    app.ok("T.click('button', 'Unread'); await T.sleep(400); const n = T.all('.card-row').length; T.click('button', 'Unread'); await T.sleep(300); return n >= 1", "the Unread chip")
+    app.ok("T.set(T.one('.quick-filter input'), ''); T.key('Escape', {}, T.one('.quick-filter input')); await T.sleep(300); return T.all('.card-row').length > 3", "Quick Filter clears")
+    app.ok("T.click('.unread-only'); await T.sleep(400); const n = T.all('.card-row').length; T.click('.unread-only'); await T.sleep(300); return n >= 1", "the Unread chip")
     app.ok("""const s = T.one('input[placeholder^="Search"]'); T.set(s, 'Lab notes 9'); T.key('Enter', {}, s); await T.wait('.tab', 'Lab notes 9');
               await T.sleep(1000); return T.text().includes('Lab notes 9')""", "searching from the search box opens results")
-    app.ok("T.key('w', {ctrlKey: true}, document.body); await T.sleep(300); T.click('.tab', 'Mail'); return true", "close the results")
+    app.ok("T.key('w', {ctrlKey: true}, document.body); await T.sleep(300); T.key('1', {ctrlKey: true}, document.body); return true", "close the results")
     app.ok("""T.key('F', {ctrlKey: true, shiftKey: true}, document.body); await T.wait('.dialog'); const ok = T.text().includes('Search'); T.key('Escape', {}, T.one('.dialog')); await T.sleep(200); return ok""", "Advanced Search opens (Ctrl+Shift+F)")
     app.ok("""T.key('k', {ctrlKey: true}, document.body); await T.wait('.command-palette'); T.set('.cp-input input', 'Fatima'); await T.wait('.cp-item', 'Hello from Fatima');
               T.key('Escape', {}, T.one('.cp-input input')); await T.sleep(200); return true""", "the Ctrl+K palette finds emails")
@@ -236,13 +236,13 @@ def sending(app, ctx):
     time.sleep(14)
     check(smtp_got(ctx, lambda m, to: m["Subject"] == "E2E taken back", wait=1) is None, "the email taken back never reached the server")
 
-    app.ok(go_folder("Inbox") + "T.click(" + card("Hello from Fatima") + "); await T.sleep(600); T.click('.tb-btn', 'Reply'); await T.wait('.compose-win'); await T.sleep(400); return T.one('.compose-win .subject-input').value.startsWith('Re:')", "Reply fills in Re: and the sender")
+    app.ok(go_folder("Inbox") + "T.click(" + card("Hello from Fatima") + "); await T.sleep(600); T.click('.act[data-act=reply]'); await T.wait('.compose-win'); await T.sleep(400); return T.one('.compose-win .subject-input').value.startsWith('Re:')", "Reply fills in Re: and the sender")
     app.ok("const ed = T.one('.compose-win .compose-editor'); T.set(ed, '<p>Bern is cold but nice.</p>' + ed.innerHTML); T.click('.compose-win .btn.primary', 'Send'); await T.wait('.toast', 'Sending'); return true", "send the reply")
     m = smtp_got(ctx, lambda m, to: (m["Subject"] or "").startswith("Re: Hello from Fatima"))
     check(m is not None and "fatima@family.example" in str(m["To"]), "the reply goes to Fatima", str(m and m["To"]))
     check(m is not None and bool(m["In-Reply-To"]), "the reply is linked to her email (In-Reply-To)")
 
-    app.ok("T.click(" + card("Your rental contract") + "); await T.sleep(600); T.click('.tb-btn', 'Forward'); await T.wait('.compose-win'); await T.sleep(600); return T.one('.compose-win .subject-input').value.toLowerCase().startsWith('fw') && T.text().includes('contract.pdf')", "Forward keeps the attachment")
+    app.ok("T.click(" + card("Your rental contract") + "); await T.sleep(600); T.click('.act[data-act=forward]'); await T.wait('.compose-win'); await T.sleep(600); return T.one('.compose-win .subject-input').value.toLowerCase().startsWith('fw') && T.text().includes('contract.pdf')", "Forward keeps the attachment")
     app.ok("const a = T.one('.compose-win .addr-field input'); T.set(a, 'ahmad@unibe.example'); T.key('Enter', {}, a); await T.sleep(150); T.click('.compose-win .btn.primary', 'Send'); await T.wait('.toast', 'Sending'); return true", "send the forward")
     m = smtp_got(ctx, lambda m, to: "rental contract" in (m["Subject"] or "").lower() and (m["Subject"] or "").lower().startswith("fw"))
     check(m is not None and any(p.get_filename() == "contract.pdf" for p in m.walk()), "the forward carries contract.pdf")
@@ -346,15 +346,15 @@ def tasks(app, ctx):
 
 def settings(app, ctx):
     app.ok("T.key('5', {ctrlKey: true}, document.body); await T.wait('.settings-nav'); return true", "Ctrl+5 opens Settings")
-    for sec in ["General", "Reading & Display", "Composition", "Privacy & Security", "Calendar", "Tags", "Keyboard Shortcuts", "About Tamurt"]:
-        head = "Tamurt" if sec == "About Tamurt" else sec.split(" ")[0]
+    for sec in ["Look and layout", "Accounts", "Notifications", "Reading", "Writing", "Calendar and tasks", "Tags, rules and quick steps", "Shortcuts", "Privacy and security", "Backup and storage", "About and updates"]:
+        head = "Tamurt" if sec == "About and updates" else sec.split(" ")[0]
         app.ok(f"T.click({NAV(sec)}); await T.sleep(400); return T.all('h1, h2', {head!r}).length > 0", f"Settings: {sec}")
-    app.ok("T.click(" + NAV('General') + "); await T.sleep(300); T.click('button', 'Compact'); await T.sleep(400); return document.documentElement.outerHTML.includes('compact')", "density Compact applies")
-    app.ok("T.click('button', 'Normal'); return true", "density back to Normal")
-    app.ok("T.click(" + NAV('About Tamurt') + "); await T.sleep(300); return /Version \\d+\\.\\d+\\.\\d+/.test(T.text())", "About shows the version")
-    app.ok("T.click(" + NAV('Keyboard Shortcuts') + "); await T.sleep(300); return T.text().includes('Command palette')", "the shortcuts list is up to date")
-    app.ok("T.click(" + NAV('Tags') + "); await T.sleep(300); return T.text().includes('Important')", "Tags list")
-    app.ok("T.click(" + NAV('Privacy & Security') + "); await T.sleep(400);" + """
+    app.ok("T.click(" + NAV('Look and layout') + "); await T.sleep(300); T.click('.density-card', 'Compact'); await T.sleep(400); return document.documentElement.outerHTML.includes('compact')", "density Compact applies")
+    app.ok("T.click('.density-card', 'Normal'); return true", "density back to Normal")
+    app.ok("T.click(" + NAV('About and updates') + "); await T.sleep(300); return /Version \\d+\\.\\d+\\.\\d+/.test(T.text())", "About shows the version")
+    app.ok("T.click(" + NAV('Shortcuts') + "); await T.sleep(300); return T.text().includes('Command palette')", "the shortcuts list is up to date")
+    app.ok("T.click(" + NAV('Tags, rules and quick steps') + "); await T.sleep(300); return T.text().includes('Important')", "Tags list")
+    app.ok("T.click(" + NAV('Privacy and security') + "); await T.sleep(400);" + """
               const b = [...T.all('button', 'Make a key'), ...T.all('button', 'Generate')][0]; if (!b) return 'no key button'; T.click(b); await T.sleep(5000);
               const keys = await T.invoke('pgp_list'); return keys.some((k) => k.own)""", "OpenPGP: make my own key", timeout=60)
     app.ok("""const inputs = T.all('.settings-group input[type=password]'); T.set(inputs[0], '1234'); T.set(inputs[1], '1234'); await T.sleep(200);
@@ -381,7 +381,7 @@ def account_tools(app, ctx):
               T.click(dlg.querySelector('.dialog-footer .btn.primary')); await T.sleep(800); return T.text().includes('Ahmad to Projects')""", "creating a filter")
     app.ok("T.click(T.all('.dialog-footer button', 'Close')[0]); await T.sleep(400); T.rclick('.folder-row', 'Inbox'); await T.menu('Run Filters on Folder'); await T.sleep(5000); return !T.all('.card-row', 'Lab notes 20').length", "Run Filters on Folder moves Ahmad's emails")
     check(on_server(ctx, "Projects", "Lab notes 20"), "the filter's moves reach the server")
-    app.ok("T.rclick('.folder-row.account-row', '@test.example'); await T.menu('Account Settings'); await T.sleep(800); T.click(" + NAV("Server Settings") + "); await T.sleep(600); return T.all('input').some((i) => i.value === '127.0.0.1')", "Account Settings show the server")
+    app.ok("T.rclick('.folder-row.account-row', '@test.example'); await T.menu('Account Settings'); await T.sleep(800); T.click(" + "T.all('.account-tabs button', 'Server and sign-in')[0]" + "); await T.sleep(600); return T.all('input').some((i) => i.value === '127.0.0.1')", "Account Settings show the server")
     app.ok("T.key('1', {ctrlKey: true}, document.body); await T.sleep(300); T.key('k', {ctrlKey: true}, document.body); await T.wait('.command-palette'); T.set('.cp-input input', 'Thunderbird'); await T.wait('.cp-item', 'Import from Thunderbird'); T.key('Enter', {}, T.one('.cp-input input')); await T.wait('.dialog'); await T.sleep(1500); return /thunderbird/i.test(T.all('.dialog')[0].innerText)", "Import from Thunderbird opens")
 
 
@@ -399,11 +399,11 @@ def encryption(app, ctx):
 # ---------------------------------------------------------------- 16. keyboard, offline, menu
 
 def keyboard_offline(app, ctx):
-    app.ok("T.key('F1', {}, document.body); await T.wait('.dialog'); const ok = T.text().includes('Ctrl'); T.key('Escape', {}, T.one('.dialog')); await T.sleep(300); return ok", "F1 shows the keyboard shortcuts")
-    app.ok("T.click('button[title^=\"Online\"]'); await T.sleep(500); return !!T.all('button[title^=\"Working offline\"]').length", "working offline")
+    app.ok("T.key('F1', {}, document.body); await T.wait('.key-row'); const ok = T.text().includes('Ctrl'); T.key('1', {ctrlKey: true}, document.body); await T.sleep(300); return ok", "F1 shows the keyboard shortcuts")
+    app.ok("T.key('O', {ctrlKey: true, shiftKey: true}, document.body); await T.sleep(500); return !!T.all('.top-note', 'working offline').length", "working offline")
     app.ok("T.key('n', {ctrlKey: true}, document.body); " + write_compose(ctx["me"], "E2E written offline", "Queued while offline.") +
            "T.click('.compose-win .btn.primary', 'Send'); await T.sleep(2000); return !T.all('.compose-win').length", "sending while offline")
-    app.ok("T.click('button[title^=\"Working offline\"]'); await T.sleep(500); return !!T.all('button[title^=\"Online\"]').length", "going online again")
+    app.ok("T.click('.top-note button', 'Go online'); await T.sleep(500); return !T.all('.top-note').length", "going online again")
     app.ok(go_folder("Outbox") + "await T.sleep(600); if (T.all('.card-row', 'E2E written offline').length) { T.click('button', 'Send Unsent Messages'); await T.sleep(2000); } return true", "the offline email can be sent now")
     ctx["check"](smtp_got(ctx, lambda m, to: m["Subject"] == "E2E written offline", wait=60) is not None, "the email written offline goes out once online")
     app.ok("T.click('button[title=\"Tamurt menu\"]'); await T.sleep(400); const ok = T.all('.menu-item').length > 5; document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); await T.sleep(200); return ok", "the main menu opens")

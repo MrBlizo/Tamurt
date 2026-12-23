@@ -8,11 +8,20 @@ import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Re
 export const DEFAULTS: Record<string, any> = {
   "app.theme": "light",
   "app.density": "normal",
-  "app.fontSize": 13,
+  "app.fontSize": 14,
+  "app.accent": "green",
+  "keys.custom": {},
   "app.offline": false,
   "view.menuBar": false,
   "view.spaces": true,
-  "view.statusBar": true,
+  "view.statusBar": false,
+  "view.previewLines": 0,
+  "view.showAddress": false,
+  "view.newestFirst": true,
+  "view.actions": ["reply", "replyAll", "forward", "archive", "delete", "snooze", "tag"],
+  "view.actionWords": false,
+  "read.plainMono": false,
+  "phone.hideBar": true,
   "view.todayPane": false,
   "view.folderPane": true,
   "view.messagePane": true,
@@ -27,9 +36,9 @@ export const DEFAULTS: Record<string, any> = {
   "view.bodyAs": "html",
   "view.headers": "normal",
   "view.zoom": 100,
-  "view.folderPaneWidth": 260,
+  "view.folderPaneWidth": 244,
   "view.listHeight": 42,
-  "view.listWidth": 46,
+  "view.listWidth": 37,
   "read.markRead": "immediately",
   "read.markReadDelay": 3,
   "read.openIn": "tab",
@@ -74,7 +83,7 @@ export const DEFAULTS: Record<string, any> = {
   "lock.minutes": 10,
   "app.closeToTray": true,
   "app.motion": "full",
-  "phone.tabs": ["mail", "addressbook", "calendar", "tasks", "settings"],
+  "phone.tabs": ["mail", "calendar", "addressbook", "tasks"],
 };
 
 export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files" | "person" | "space";
@@ -236,6 +245,8 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   const openTab = useCallback((t: Omit<Tab, "id"> & { id?: string }, focus = true) => {
     // tabs live in the main window
     if (own) { tell("open-tab", t); api.showMain().catch(() => {}); return; }
+    // accounts have their place in Settings
+    if (t.kind === "accountSettings") t = { id: "settings", kind: "settings", title: "Settings", params: { ...t.params, section: "accounts", n: Date.now() } };
     const id = t.id || `${t.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setTabs((tabs) => {
       if (tabs.some((x) => x.id === id)) return tabs.map((x) => (x.id === id ? { ...x, ...t, id } : x));
