@@ -12,6 +12,7 @@ import { current, useMailActions } from "../../mailActions";
 import { useSnooze, useUnsubscribe } from "../Productivity";
 import { FolderPane, folderIdsForKey, folderKeyLabel } from "./FolderPane";
 import { buildRows, emptyQF, MessageList, QuickFilter, QuickFilterBar, Row } from "./MessageList";
+import { PhoneSearch } from "../Search";
 import { MessageView, MultiSummary } from "./MessageView";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 
@@ -185,7 +186,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     ctx: { sentLike, folderName: app.folderName, accountName: (id) => app.accountOf(id)?.name || "" },
   }).filter((r) => threadsView !== "unread" || !r.m.read), [listed, me, threaded, sortKey, sortDir, collapsed, collapsedByDefault, sentLike, threadsView, app.folderName, app.accountOf]);
 
-  const byId = useMemo(() => new Map([...msgs, ...extras].map((m) => [m.id, m])), [msgs, extras]);
+  // an email opened from the phone's search; it may be in any folder
+  const [found, setFound] = useState<MsgHeader | null>(null);
+  const byId = useMemo(() => new Map([...(found ? [found] : []), ...msgs, ...extras].map((m) => [m.id, m])), [msgs, extras, found]);
   const selHeaders = useMemo(() => [...selected].map((id) => byId.get(id)).filter(Boolean) as MsgHeader[], [selected, byId]);
   // a collapsed thread root acts for its whole thread
   const actHeaders = useCallback(() => {
@@ -203,6 +206,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const phone = usePhone();
   const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
   const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const startSearch = () => { if (searching) return; window.history.pushState({ tamurtPane: "search" }, ""); setSearching(true); };
   // long-press a row to pick several (Gmail's selection mode)
   const [picking, setPicking] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
@@ -215,9 +220,15 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     setPicking(true);
     setSelected(new Set([id]));
   };
+  // one step at a time: an opened email first, then the search
+  const phoneAt = useRef("");
+  phoneAt.current = phonePane !== "list" || picking ? "open" : searching ? "search" : "";
   useEffect(() => {
     if (!phone) return;
-    const back = () => { setPhonePaneState("list"); setPicking(false); };
+    const back = () => {
+      if (phoneAt.current !== "search") { setPhonePaneState("list"); setPicking(false); setFound(null); return; }
+      setSearching(false); setQuery("");
+    };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, [phone]);
@@ -621,14 +632,14 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
               </motion.header>
             ) : (
               <motion.div key="search" className="m3-headrow" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={SPRING}>
-                <div className={"m3-pill-search" + (searching ? " typing" : "")} onClick={() => { if (!searching) setSearching(true); }}>
+                <div className={"m3-pill-search" + (searching ? " typing" : "")} onClick={startSearch}>
                   {searching
-                    ? <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); setSearching(false); setQf((q) => ({ ...q, text: "" })); }}><ArrowLeft size={22} /></button>
+                    ? <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); window.history.back(); }}><ArrowLeft size={22} /></button>
                     : <button className="m3-icon" title="Folders" onClick={(e) => { e.stopPropagation(); setPhonePane("folders"); }}><MenuIcon size={22} /></button>}
                   {searching
-                    ? <input autoFocus placeholder={`Search in ${title}`} value={qf.text} onChange={(e) => setQf((q) => ({ ...q, text: e.target.value }))} />
+                    ? <input autoFocus enterKeyHint="search" autoCapitalize="none" placeholder="Search all mail and files" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
                     : <span className="m3-pill-text">Search in mail</span>}
-                  {searching && qf.text && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQf((q) => ({ ...q, text: "" })); }}><X size={20} /></button>}
+                  {searching && query && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQuery(""); }}><X size={20} /></button>}
                 </div>
                 <AnimatePresence initial={false}>
                   {!searching && (
@@ -645,9 +656,10 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           </AnimatePresence>
         </motion.div>
         <div className="phone-body">
+          {searching && <PhoneSearch text={query} setText={setQuery} onOpen={(m) => { setFound(m); setSelected(new Set([m.id])); setFocusId(m.id); setPhonePane("message"); }} />}
           <PullToRefresh busy={app.checking} result={/new message/.test(app.status) ? app.status.replace(/ received$/, "") : undefined} onRefresh={refreshNow}>{list}</PullToRefresh>
         </div>
-        {!picking && <Fab icon={<Pencil size={22} />} label="Compose" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
+        {!picking && !searching && <Fab icon={<Pencil size={22} />} label="Compose" small={barAway} title="Write a new message" onClick={() => actions.newMessage(folder?.accountId)} />}
         <AnimatePresence>
           {accountsOpen && (
             <>

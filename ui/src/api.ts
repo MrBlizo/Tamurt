@@ -16,7 +16,10 @@ export interface MsgHeader {
   read: boolean; starred: boolean; replied: boolean; forwarded: boolean; junk: boolean; junkScore: number;
   hasAttachments: boolean; size: number; priority: number; tags: string[]; category: string; downloaded: boolean; security: string;
   snoozeUntil: number; resurfaced: number; unsub: string; sendAt: number;
+  pinned: boolean; muted: boolean;
 }
+/** foundIn: attached files that hold the words; onServer: only the mail server knew */
+export interface SearchHit extends MsgHeader { foundIn?: string[]; onServer?: boolean }
 export interface AttachmentInfo { id: number; filename: string; mime: string; size: number; contentId?: string }
 export interface FullMessage extends MsgHeader {
   bcc: string; replyTo: string; refs: string; bodyHtml: string; bodyText: string; attachments: AttachmentInfo[]; composeMeta: string;
@@ -101,7 +104,9 @@ export const api = {
   deleteFolder: (id: number) => invoke("delete_folder", { id }),
   favoriteFolder: (id: number, favorite: boolean) => invoke("set_folder_favorite", { id, favorite }),
   runFilters: (folderId: number, filterId: number | null) => invoke<number>("run_filters", { folderId, filterId }),
-  search: (q: { text: string; fields?: string[]; folderIds?: number[]; limit?: number }) => invoke<MsgHeader[]>("search_messages", { q }),
+  search: (q: { text: string; fields?: string[]; folderIds?: number[]; limit?: number }) => invoke<SearchHit[]>("search_messages", { q }),
+  searchServer: (q: { text: string; fields?: string[] }, accountId: number) => invoke<SearchHit[]>("search_server", { q, accountId }),
+  searchWaiting: () => invoke<[number, number]>("search_waiting"),
   records: <T = any>(kind: string) => invoke<Rec<T>[]>("list_records", { kind }),
   saveRecord: (rec: Rec) => invoke<number>("save_record", { rec }),
   deleteRecord: (id: number) => invoke("delete_record", { id }),

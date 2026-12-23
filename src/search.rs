@@ -576,18 +576,18 @@ pub fn run(conn: &Connection, q: &SearchQuery) -> R<Vec<Hit>> {
 // The server can look into the text of older mail; it answers with numbers of emails that
 // Tamurt already lists.
 
+/// The word this clause makes the server look for, if it does.
+fn server_word(c: &Clause) -> Option<&str> {
+    match c.any.as_slice() {
+        [Atom::Text(col, v)] if !c.not && (col.is_empty() || col.contains("body")) => Some(v),
+        _ => None,
+    }
+}
+
 /// What the server is asked for, as an IMAP SEARCH; None when only plain words would help.
 fn for_server(clauses: &[Clause], gmail: bool) -> Option<String> {
     let clean = |v: &str| v.chars().filter(|c| !c.is_control() && !matches!(c, '"' | '\\')).collect::<String>();
-    let words: Vec<String> = clauses
-        .iter()
-        .filter(|c| !c.not && c.any.len() == 1)
-        .filter_map(|c| match &c.any[0] {
-            Atom::Text(col, v) if col.is_empty() || col.contains("body") => Some(clean(v)),
-            _ => None,
-        })
-        .filter(|w| !w.trim().is_empty())
-        .collect();
+    let words: Vec<String> = clauses.iter().filter_map(server_word).map(clean).filter(|w| !w.trim().is_empty()).collect();
     if words.is_empty() {
         return None;
     }
@@ -604,6 +604,10 @@ pub fn on_server(conn: &Connection, acc: &db::Account, q: &SearchQuery) -> R<Vec
     let clauses = parse(&q.text, plain(&q.fields), Local::now().date_naive());
     let gmail = crate::net::is_gmail(acc);
     let Some(ask) = for_server(&clauses, gmail) else { return Ok(vec![]) };
+    // every email is here in full: the server knows nothing more
+    if conn.query_row("SELECT 1 FROM messages WHERE account_id=?1 AND body_state=0 LIMIT 1", [acc.id], |_| Ok(())).is_err() {
+        return Ok(vec![]);
+    }
     let folders: Vec<(i64, String)> = {
         // Gmail keeps every email in All Mail; elsewhere each folder is asked
         let pick = if gmail { "role='archive'" } else { "role NOT IN ('junk','trash','drafts')" };
@@ -629,8 +633,8 @@ pub fn on_server(conn: &Connection, acc: &db::Account, q: &SearchQuery) -> R<Vec
         ids.extend(st.query_map([fid], |r| r.get::<_, i64>(0)).map_err(err)?.flatten());
     }
     let _ = s.logout();
-    // everything but the words is checked here
-    let rest: Vec<Clause> = clauses.into_iter().filter(|c| c.not || !c.any.iter().any(|a| matches!(a, Atom::Text(..)))).collect();
+    // everything the server was not asked is checked here
+    let rest: Vec<Clause> = clauses.into_iter().filter(|c| server_word(c).is_none()).collect();
     let (cond, p) = where_of(conn, q, &rest);
     let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
     hits(conn, &format!("{cond} AND m.id IN ({list})"), p, 500, &rest)

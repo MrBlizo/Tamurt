@@ -2,9 +2,8 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon,
-} from "lucide-react";
-import { api, errText, MsgHeader } from "./api";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History } from "lucide-react";
+import { api, errText, MsgHeader, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
 import { MailTab } from "./components/mail/MailTab";
@@ -14,7 +13,8 @@ import { AccountSettingsTab, FiltersDialog, FilterEditor } from "./components/Ac
 import { AddressBookTab } from "./components/AddressBook";
 import { CalendarTab, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
-import { AdvancedSearchDialog, FolderPropsDialog, MessageTab, SearchTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
+import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
+import { FolderPropsDialog, MessageTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
 import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
@@ -49,29 +49,38 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [people, setPeople] = useState<{ name: string; email: string }[]>([]);
-  const [msgs, setMsgs] = useState<MsgHeader[]>([]);
+  const [msgs, setMsgs] = useState<SearchHit[]>([]);
+  const saves = useSavedSearches();
   useEffect(() => {
     if (!q.trim()) { setPeople([]); setMsgs([]); return; }
     const t = setTimeout(() => {
       api.records("contact").then((c) => setPeople(c.filter((x) => `${x.data.displayName} ${x.data.email}`.toLowerCase().includes(q.toLowerCase())).slice(0, 4).map((x) => ({ name: x.data.displayName, email: x.data.email }))));
-      api.search({ text: q, fields: ["subject", "from"], limit: 5 }).then(setMsgs);
+      api.search({ text: q, limit: 12 }).then((r) => setMsgs(r.filter((m, i) => r.findIndex((x) => x.messageId && x.messageId === m.messageId) === i || !m.messageId).slice(0, 5)));
     }, 150);
     return () => clearTimeout(t);
   }, [q]);
-  const go = (text: string) => { if (!text.trim()) return; app.openTab({ kind: "search", title: `Search: ${text}`, params: { text } }); setOpen(false); setQ(""); inputRef.current?.blur(); };
+  const go = (text: string) => { if (!text.trim()) return; saves.remember(text); app.openTab({ kind: "search", title: `Search: ${text}`, params: { text } }); setOpen(false); setQ(""); inputRef.current?.blur(); };
   return (
     <div className="global-search">
       <Search size={14} />
       <input ref={inputRef} value={q} placeholder="Search... ( / )" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => { if (e.key === "Enter") go(q); if (e.key === "Escape") { setQ(""); inputRef.current?.blur(); } }} />
       {q && <button className="icon-btn tiny" onClick={() => setQ("")}><X size={12} /></button>}
+      {open && !q.trim() && (saves.saved.length > 0 || saves.recent.length > 0) && (
+        <div className="gs-drop">
+          {saves.saved.length > 0 && <div className="gs-label">Saved searches</div>}
+          {saves.saved.slice(0, 6).map((r) => <div key={r.id} className="gs-item" onMouseDown={() => go(r.data.text)}><Bookmark size={13} /> <span className="ellipsis">{r.data.name}</span></div>)}
+          {saves.recent.length > 0 && <div className="gs-label">Recent</div>}
+          {saves.recent.slice(0, 5).map((r) => <div key={r} className="gs-item" onMouseDown={() => go(r)}><History size={13} /> <span className="ellipsis">{r}</span></div>)}
+        </div>
+      )}
       {open && q.trim() && (
         <div className="gs-drop">
           <div className="gs-item strong" onMouseDown={() => go(q)}><Search size={13} /> Search messages for "{q}"</div>
           {people.length > 0 && <div className="gs-label">People</div>}
           {people.map((p) => <div key={p.email} className="gs-item" onMouseDown={() => go(p.email)}><BookUser size={13} /> {p.name} <span className="muted small">{p.email}</span></div>)}
           {msgs.length > 0 && <div className="gs-label">Messages</div>}
-          {msgs.map((m) => <div key={m.id} className="gs-item" onMouseDown={() => { app.openTab({ kind: "message", title: m.subject, params: { id: m.id } }); setQ(""); }}><Mail size={13} /> <span className="ellipsis">{m.subject}</span> <span className="muted small">{m.fromName}</span></div>)}
+          {msgs.map((m) => <div key={m.id} className="gs-item" onMouseDown={() => { app.openTab({ kind: "message", title: m.subject, params: { id: m.id } }); setQ(""); }}><Mail size={13} /> <span className="ellipsis"><Marked text={m.subject} words={plainWords(q)} /></span> <span className="muted small">{m.fromName}</span></div>)}
         </div>
       )}
     </div>

@@ -412,3 +412,20 @@
 .phone-ui .invite-actions { margin-left: -70px; gap: 8px; padding-top: 4px; }
 .phone-ui .invite-actions .btn { flex: 1 1 28%; min-height: 44px; border-radius: 22px; justify-content: center; white-space: nowrap; padding: 0 10px; }
 .phone-ui .invite-actions .btn svg { flex: none; }
+
+/* search: covers the list under the search bar */
+.phone-ui .phone-body { position: relative; }
+.phone-ui .phone-search { position: absolute; inset: 0; z-index: 3; background: var(--m3-surface); display: flex; flex-direction: column; min-height: 0; }
+.phone-ui .ps-chips { display: flex; gap: 8px; padding: 6px 12px 8px; overflow-x: auto; flex-shrink: 0; scrollbar-width: none; }
+.phone-ui .ps-chips::-webkit-scrollbar { display: none; }
+.phone-ui .ps-chips .m3-chip { flex-shrink: 0; }
+.phone-ui .ps-list { flex: 1; overflow: auto; padding-bottom: 24px; overscroll-behavior: contain; }
+.phone-ui .ps-head { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 6px 18px 2px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.phone-ui .ps-row { padding: 0 6px 0 0; display: flex; align-items: center; }
+.phone-ui .ps-main { flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 16px; border: 0; background: none; color: var(--text); text-align: left; padding: 6px 8px 6px 18px; font: inherit; }
+.phone-ui .phone-search .result-row { padding: 11px 18px; border: 0; }
+.phone-ui .phone-search .rr-line1 b { font-size: 15px; font-weight: 500; }
+.phone-ui .phone-search .unread .rr-line1 b { font-weight: 700; }
+.phone-ui .phone-search .rr-subject { font-size: 14px; }
+.phone-ui .phone-search .rr-snippet { font-size: 13.5px; }
+.phone-ui .phone-search .search-note { font-size: 13px; padding: 16px 20px; }

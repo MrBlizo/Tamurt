@@ -823,3 +823,26 @@ fn server_folders_with(c: &Connection, acc: &crate::db::Account, subject: &str) 
     let _ = s.logout();
     out
 }
+
+#[test]
+fn the_server_finds_old_mail_that_was_never_downloaded() {
+    let (c, acc) = need_server!("oldsearch");
+    let mut a = admin(&c, &acc);
+    let old = |subject: &str, body: &str| {
+        format!("From: Landlord <l@example.org>\r\nTo: me@test.example\r\nSubject: {subject}\r\nDate: Mon, 4 Mar 2019 10:00:00 +0000\r\nMessage-ID: <{}@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n", rand::random::<u32>()).into_bytes()
+    };
+    append(&mut a, "INBOX", &old("Room 12", "The deposit of the flat in Zürich comes back in May."));
+    append(&mut a, "INBOX", &old("Room 13", "Nothing about money."));
+    append(&mut a, "INBOX", &mail(1, "New"));
+    db::set_setting(&c, "sync.bodyDays", &serde_json::json!(90)).unwrap();
+    sync_until_done(&c, &acc);
+    let q = |t: &str| crate::search::SearchQuery { text: t.into(), ..Default::default() };
+    crate::search::catch_up(&c, Duration::from_secs(5)).unwrap();
+    assert!(crate::search::run(&c, &q("deposit")).unwrap().is_empty(), "its text is not on this computer");
+    let subjects = |t: &str| crate::search::on_server(&c, &acc, &q(t)).unwrap().into_iter().map(|h| h.header.subject).collect::<Vec<_>>();
+    assert_eq!(subjects("deposit"), ["Room 12"]);
+    assert_eq!(subjects("deposit from:landlord before:2020"), ["Room 12"]);
+    assert_eq!(subjects("Zürich"), ["Room 12"], "letters outside English work too");
+    assert!(subjects("deposit after:2020").is_empty(), "the other words still count");
+    assert!(subjects("deposit from:sara").is_empty());
+}

@@ -66,7 +66,13 @@
       const threads = new Set(own.map((m) => m.threadId));
       return [...own, ...msgs.filter((m) => m.folderId === 3 && !folderIds.includes(3) && threads.has(m.threadId))];
     },
-    search_messages: ({ q }) => msgs.filter((m) => m.subject.toLowerCase().includes(q.text.toLowerCase())).slice(0, q.limit || 50),
+    search_messages: ({ q }) => {
+      const words = q.text.toLowerCase().split(/\s+/).filter(Boolean);
+      return msgs.filter((m) => words.every((w) => (w === "has:attachment" ? m.hasAttachments : w === "is:unread" ? !m.read : w === "in:anywhere" ? true : w.startsWith("from:") ? `${m.fromName} ${m.fromAddr}`.toLowerCase().includes(w.slice(5)) : m.subject.toLowerCase().includes(w) || (w === "household" && m.hasAttachments))))
+        .slice(0, q.limit || 50).map((m) => ({ ...m, foundIn: words.includes("household") ? ["budget.xlsx"] : [] }));
+    },
+    search_server: ({ q, accountId }) => (accountId === 1 && /old lease/.test(q.text) ? [{ ...msgs[5], id: 6, subject: "Your room in 2019", date: now - 7 * 365 * 86400000 }] : []),
+    search_waiting: () => [0, 0],
     autodetect: ({ email }) => window.__detect(email),
     send_message: ({ m }) => { lastSent = m; window.__lastSent = m; if (m.calendar) return { sentId: 99999, queued: false, deliveredLocally: 0, note: "", sendAt: 0, undo: false }; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
     cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),
@@ -105,9 +111,9 @@
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
-    list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" ? records.filter((r) => r.kind === kind) : []),
+    list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" || kind === "search" || kind === "note" || kind === "quickstep" ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {
-      if (rec.kind !== "calendar" && rec.kind !== "event" && rec.kind !== "invite") return 0;
+      if (!["calendar", "event", "invite", "search", "note", "quickstep"].includes(rec.kind)) return 0;
       if (rec.id) { const i = records.findIndex((r) => r.id === rec.id); if (i >= 0) records[i] = rec; return rec.id; }
       const id = ++recSeq; records.push({ ...rec, id }); return id;
     },
