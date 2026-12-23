@@ -1768,7 +1768,7 @@ pub fn inbox_grew_for_test(s: &mut ImapSession, next: u32) -> R<bool> {
     inbox_grew(s, next)
 }
 
-fn is_gmail(acc: &Account) -> bool {
+pub fn is_gmail(acc: &Account) -> bool {
     let h = acc.in_host.to_ascii_lowercase();
     h == "imap.gmail.com" || h == "imap.googlemail.com"
 }

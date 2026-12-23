@@ -4,7 +4,7 @@ use crate::db::{self, err, Account, FullMessage, MsgHeader, Record, R};
 use crate::{junk, net};
 use base64::Engine;
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -954,47 +954,35 @@ pub fn run_filters(state: State<AppState>, folder_id: i64, filter_id: Option<i64
 
 // ---------------------------------------------------------------- search
 
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SearchQuery {
-    text: String,
-    fields: Vec<String>,
-    folder_ids: Vec<i64>,
-    limit: i64,
+#[tauri::command(async)]
+pub fn search_messages(state: State<AppState>, q: crate::search::SearchQuery) -> R<Vec<crate::search::Hit>> {
+    let c = db::open(&state.db_path)?;
+    // mail that came in a moment ago is found too
+    let _ = crate::search::catch_up(&c, std::time::Duration::from_millis(120));
+    crate::search::run(&c, &q)
 }
 
+/// How much of the mail is not in the search index yet: (emails, files).
+#[tauri::command(async)]
+pub fn search_waiting(state: State<AppState>) -> R<(i64, i64)> {
+    let c = db::open(&state.db_path)?;
+    let n = |t: &str| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).map_err(err);
+    Ok((n("search_todo")?, n("search_files_todo")?))
+}
+
+/// Older emails whose text only the mail server has.
 #[tauri::command]
-pub fn search_messages(state: State<AppState>, q: SearchQuery) -> R<Vec<MsgHeader>> {
-    let c = conn!(state);
-    let words: Vec<String> = q.text.split_whitespace().map(|w| format!("%{}%", w.replace(['%', '_'], ""))).collect();
-    let fields = if q.fields.is_empty() { vec!["subject".to_string(), "from".into(), "to".into(), "body".into()] } else { q.fields.clone() };
-    let cols: Vec<&str> = fields
-        .iter()
-        .flat_map(|f| match f.as_str() {
-            "subject" => vec!["subject"],
-            "from" => vec!["from_name", "from_addr"],
-            "to" => vec!["to_addrs", "cc_addrs"],
-            "body" => vec!["body_text"],
-            _ => vec![],
-        })
-        .collect();
-    let mut clauses = vec![];
-    let mut p: Vec<String> = vec![];
-    for w in &words {
-        let mut ors = vec![];
-        for col in &cols {
-            p.push(w.clone());
-            ors.push(format!("{col} LIKE ?{}", p.len()));
+pub async fn search_server(state: State<'_, AppState>, q: crate::search::SearchQuery, account_id: i64) -> R<Vec<crate::search::Hit>> {
+    let path = state.db_path.clone();
+    crate::send::blocking(move || {
+        let c = db::open(&path)?;
+        let acc = db::account(&c, account_id)?;
+        if acc.kind != "imap" {
+            return Ok(vec![]);
         }
-        clauses.push(format!("({})", ors.join(" OR ")));
-    }
-    let mut clause = if clauses.is_empty() { "1=1".to_string() } else { clauses.join(" AND ") };
-    if !q.folder_ids.is_empty() {
-        clause = format!("{clause} AND folder_id IN ({})", id_list(&q.folder_ids));
-    }
-    let limit = if q.limit <= 0 { 500 } else { q.limit };
-    let refs: Vec<&dyn rusqlite::ToSql> = p.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
-    db::headers_where(&c, &format!("{clause} ORDER BY date DESC LIMIT {limit}"), &refs)
+        crate::search::on_server(&c, &acc, &q)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------- records & settings

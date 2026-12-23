@@ -30,6 +30,7 @@ mod net;
 mod mailto;
 mod providers;
 mod invite;
+mod search;
 mod zones;
 mod secrets;
 mod openpgp;
@@ -180,6 +181,7 @@ pub fn run() {
             if screenshot.is_none() {
                 engine::start(app.handle().clone(), db_path.clone());
                 scheduler::start(app.handle().clone(), db_path.clone());
+                search::start(db_path.clone());
                 #[cfg(feature = "e2e")]
                 e2e::start(app.handle().clone());
             }
@@ -319,6 +321,8 @@ pub fn run() {
             commands::set_folder_favorite,
             commands::run_filters,
             commands::search_messages,
+            commands::search_waiting,
+            commands::search_server,
             commands::list_records,
             commands::save_record,
             commands::delete_record,

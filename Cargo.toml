@@ -49,6 +49,8 @@ sha2 = "0.10"
 aes-gcm = "0.10"
 tauri-plugin-notification = "2"
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+pdf-extract = "0.12"
 calamine = { version = "0.40.0", features = ["dates"] }
 
 # desktop only: updates from GitHub, restart, start with Windows, one window at a time
