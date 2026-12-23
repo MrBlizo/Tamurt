@@ -1,7 +1,7 @@
 {
   "name": "tamurt",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Tamurt - mail, contacts, calendar and tasks (by MrBlizo)",
   "author": "MrBlizo",
   "type": "module",

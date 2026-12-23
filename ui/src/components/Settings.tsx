@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw, UserCog, UserPlus } from "lucide-react";
+import { Check, Settings as Gear, PenLine, Lock, CalendarDays, Search, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, RefreshCw, UserCog, UserPlus } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
@@ -86,7 +86,7 @@ export function SettingsTab({ params }: { params?: any }) {
             </Field>
             <Field label="Font size"><input type="range" min={11} max={17} value={s("app.fontSize")} onChange={(e) => set("app.fontSize", Number(e.target.value))} /> <span className="muted">{s("app.fontSize")} px</span></Field>
             <h3>{isAndroid ? "New mail" : "Startup"}</h3>
-            {isAndroid ? <><InstantMail /><BackgroundToggle /></> : <AutostartToggle />}
+            {isAndroid ? <><InstantMail /><BackgroundToggle /></> : <><AutostartToggle /><DefaultMail /></>}
             {!phone && (
               <>
                 <h3>Layout</h3>
@@ -453,6 +453,23 @@ function AutostartToggle() {
         label="Keep Tamurt running in the notification area when I close the window, so new mail still arrives" />
     </>
   );
+}
+
+/** Windows only lets you pick a default app in its own settings: this shows the state and opens that page. */
+function DefaultMail() {
+  const app = useApp();
+  const [is, setIs] = useState("");
+  useEffect(() => {
+    const ask = () => api.defaultMailApp().then((v) => setIs(v || "")).catch(() => {});
+    ask();
+    window.addEventListener("focus", ask); // back from Windows Settings
+    return () => window.removeEventListener("focus", ask);
+  }, []);
+  if (!is) return null;
+  return is === "yes"
+    ? <p className="default-mail"><Check size={15} className="ok-icon" /> Tamurt is your default mail app: email links open here.</p>
+    : <p className="default-mail"><button className="btn" onClick={() => api.openDefaultApps().catch((e) => app.toast(errText(e), "error"))}><Mail size={15} /> Make Tamurt the default mail app</button>
+        <span className="muted small">Opens Windows Settings. Next to MAILTO, choose Tamurt.</span></p>;
 }
 
 function UpdatePanel() {

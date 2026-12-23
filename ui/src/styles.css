@@ -923,3 +923,6 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .attach-item:active { transform: scale(.98); }
 .phone-ui .vw-bar { padding: 6px 6px 6px 4px; min-height: 60px; } .phone-ui .vw-bar .icon-btn { width: 44px; height: 44px; }
 .phone-ui .vw-foot .btn { height: 42px; border-radius: 21px; }
+
+.default-mail { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.default-mail .ok-icon { color: var(--ok); }

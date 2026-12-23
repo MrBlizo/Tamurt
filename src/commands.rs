@@ -1370,8 +1370,7 @@ mod tests {
 }
 
 /// A file shared to Tamurt from another app, ready to attach.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(serde::Serialize, Debug)]
 pub struct SharedFile {
     pub filename: String,
     pub mime: String,
@@ -1379,10 +1378,12 @@ pub struct SharedFile {
     pub size: usize,
 }
 
-/// What another Android app shared to Tamurt, to start a new email with.
-#[derive(serde::Serialize, Default)]
+/// What another app handed to Tamurt, to start a new email with: Android's Share, or an email link.
+#[derive(serde::Serialize, Default, Debug)]
 pub struct Shared {
     pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
     pub subject: String,
     pub text: String,
     pub files: Vec<SharedFile>,
@@ -1390,7 +1391,7 @@ pub struct Shared {
     pub skipped: Vec<String>,
 }
 
-/// Android's Share > Tamurt and mailto: links: what came in since the last call, once.
+/// Android's Share > Tamurt, and mailto: links on Android and Windows: what came in since the last call, once.
 #[tauri::command]
 pub fn take_shared() -> R<Option<Shared>> {
     #[cfg(target_os = "android")]
@@ -1399,7 +1400,7 @@ pub fn take_shared() -> R<Option<Shared>> {
         return Ok(Some(read_shared(&json)));
     }
     #[cfg(not(target_os = "android"))]
-    Ok(None)
+    Ok(crate::mailto::take())
 }
 
 #[allow(dead_code)]

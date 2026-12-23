@@ -120,10 +120,13 @@
     calendar_sync_now: () => [],
     // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
     take_shared: () => {
+      if (window.__mailLinks?.length) return { to: [], cc: [], bcc: [], subject: "", text: "", files: [], skipped: [], ...window.__mailLinks.shift() };
       if (!new URLSearchParams(location.search).get("share") || window.__shareTaken) return null;
       window.__shareTaken = true;
       return { to: ["amina@example.org"], subject: "Lab photo", text: "Here it is", files: [{ filename: "sample.jpg", mime: "image/jpeg", dataB64: "SlBFR0RBVEE=", size: 8 }], skipped: [] };
     },
+    default_mail_app: () => window.__defaultMail || "",
+    open_default_apps: () => { window.__defaultMail = "yes"; return null; },
     pgp_status: ({ recipients }) => ({ ownKey: true, haveKeys: recipients.map((r) => !r.includes("nokey")) }),
     pgp_list: () => [{ id: 1, own: true, fingerprint: "ABCD1234ABCD1234ABCD1234ABCD1234ABCD1234", userIds: ["Test <test@gmail.com>"], email: "test@gmail.com", created: 0, source: "own" }],
     "plugin:event|listen": ({ event, handler }) => { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(handler); return handler; },

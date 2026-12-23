@@ -188,20 +188,21 @@ export default function App() {
     document.addEventListener("visibilitychange", vis);
     return () => document.removeEventListener("visibilitychange", vis);
   }, [phone]);
-  // Android: Share > Tamurt and mailto: links start a new email
+  // Share > Tamurt on Android, and email links on Android and Windows, start a new email
   useEffect(() => {
-    if (!isAndroid || !app.boot) return;
+    if (!app.boot || app.boot.screenshot || !app.accounts.some((a) => a.kind !== "local")) return;
     const take = () => api.takeShared().then((sh) => {
       if (!sh) return;
-      actions.newMessageWith({ to: sh.to, subject: sh.subject, text: sh.text, attachments: sh.files });
+      actions.newMessageWith({ to: sh.to, cc: sh.cc, bcc: sh.bcc, subject: sh.subject, text: sh.text, attachments: sh.files });
       if (sh.skipped.length) app.toast(`Not attached (larger than 25 MB or unreadable): ${sh.skipped.join(", ")}`, "error");
     }).catch(() => {});
     take();
+    const off = listen("mail-link", take);
     const onShow = () => { if (document.visibilityState === "visible") setTimeout(take, 150); };
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("focus", onShow);
-    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); };
-  }, [!!app.boot]);
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); };
+  }, [!!app.boot, app.accounts.some((a) => a.kind !== "local")]);
   setMotion(app.setting<string>("app.motion") || "full");
   // switching screens: the new one rises and fades in
   const lastActive = useRef(app.active);

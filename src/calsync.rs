@@ -270,14 +270,31 @@ pub fn graph_event(v: &Value) -> Option<Remote> {
     })
 }
 
+/// The device's time zone under the name Outlook uses ("W. Europe Standard Time"). Graph takes
+/// every zone that Windows knows, but only some of the names other systems use.
+pub(crate) fn windows_zone(iana: &str) -> Option<&'static str> {
+    crate::zones::ZONES.iter().find(|(_, names)| names.split(' ').any(|n| n.eq_ignore_ascii_case(iana))).map(|(w, _)| *w)
+}
+
 pub fn graph_body(d: &Value) -> Value {
+    let local = |ms: i64| Local.timestamp_millis_opt(ms).single().map(|t| t.naive_local()).unwrap_or_default();
+    match windows_zone(&local_zone()) {
+        Some(zone) => graph_body_in(d, zone, local),
+        None => graph_body_in(d, "UTC", |ms| Utc.timestamp_millis_opt(ms).single().unwrap_or_default().naive_utc()),
+    }
+}
+
+/// Timed events carry the clock time and the zone it belongs to. Sent as UTC, a weekly 9:00
+/// meeting would move to 8:00 or 10:00 when the clocks change, and one late in the evening
+/// would repeat on the wrong day.
+pub fn graph_body_in(d: &Value, zone: &str, clock: impl Fn(i64) -> NaiveDateTime) -> Value {
     let (start, end) = (d["start"].as_i64().unwrap_or(0), d["end"].as_i64().unwrap_or(0));
     let all_day = d["allDay"].as_bool().unwrap_or(false);
     let when = |ms: i64| {
         if all_day {
             json!({ "dateTime": format!("{}T00:00:00", local_date(ms).format("%Y-%m-%d")), "timeZone": "UTC" })
         } else {
-            json!({ "dateTime": Utc.timestamp_millis_opt(ms).single().unwrap_or_default().format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" })
+            json!({ "dateTime": clock(ms).format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": zone })
         }
     };
     let end = if all_day && end <= start { start + DAY_MS } else { end };
@@ -291,7 +308,8 @@ pub fn graph_body(d: &Value) -> Value {
         "isReminderOn": d["reminder"].as_i64().is_some(),
         "reminderMinutesBeforeStart": d["reminder"].as_i64().unwrap_or(15),
     });
-    let first = local_date(start);
+    // the repeats are counted in the same zone as the times
+    let first = if all_day { local_date(start) } else { clock(start).date() };
     let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
     let pattern = match d["repeat"].as_str().unwrap_or("none") {
         "daily" => Some(json!({ "type": "daily", "interval": 1 })),
@@ -673,7 +691,20 @@ mod tests {
         assert_eq!(g["recurrence"][0], "RRULE:FREQ=WEEKLY");
         assert_eq!(g["reminders"]["overrides"][0]["minutes"], 10);
         let m = graph_body(&d);
-        assert_eq!(m["start"]["dateTime"], "2027-01-04T09:00:00");
+        let zurich = |ms: i64| { // +1 in winter, +2 from 28 March 2027
+            let h = if ms < 1_806_195_600_000 { 1 } else { 2 };
+            Utc.timestamp_millis_opt(ms + h * 3_600_000).unwrap().naive_utc()
+        };
+        let z = graph_body_in(&d, windows_zone("Europe/Zurich").unwrap(), zurich);
+        assert_eq!((z["start"]["dateTime"].as_str(), z["start"]["timeZone"].as_str()), (Some("2027-01-04T10:00:00"), Some("W. Europe Standard Time")));
+        assert_eq!(z["end"]["timeZone"], "W. Europe Standard Time");
+        // half past midnight on Tuesday in Zurich is still Monday in UTC: it repeats on Tuesdays
+        let night = json!({ "title": "Night", "start": start + 52_200_000, "end": start + 55_800_000, "repeat": "weekly" });
+        let n = graph_body_in(&night, "W. Europe Standard Time", zurich);
+        assert_eq!((n["start"]["dateTime"].as_str(), n["recurrence"]["range"]["startDate"].as_str()), (Some("2027-01-05T00:30:00"), Some("2027-01-05")));
+        assert_eq!(n["recurrence"]["pattern"]["daysOfWeek"][0], "tuesday");
+        assert_eq!(windows_zone("Africa/Casablanca"), Some("Morocco Standard Time"));
+        assert_eq!(windows_zone("Nowhere/Land"), None);
         assert_eq!(m["recurrence"]["pattern"]["type"], "weekly");
         assert!(m["isReminderOn"].as_bool().unwrap());
         let day = local_midnight(NaiveDate::from_ymd_opt(2027, 1, 6).unwrap());

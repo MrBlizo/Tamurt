@@ -32,6 +32,29 @@ jobs:
           TAMURT_GOOGLE_CLIENT_ID: ${{ secrets.TAMURT_GOOGLE_CLIENT_ID }}
           TAMURT_GOOGLE_CLIENT_SECRET: ${{ secrets.TAMURT_GOOGLE_CLIENT_SECRET }}
           TAMURT_MS_CLIENT_ID: ${{ secrets.TAMURT_MS_CLIENT_ID }}
+      - name: The installer offers Tamurt for email links, and the uninstaller takes that back
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $caps = (Get-ItemProperty "HKCU:\Software\RegisteredApplications").Tamurt
+          if ($caps -ne "Software\Clients\Mail\Tamurt\Capabilities") { throw "Tamurt is not in RegisteredApplications: '$caps'" }
+          $id = (Get-ItemProperty "HKCU:\$caps\URLAssociations").mailto
+          $cmd = (Get-ItemProperty "HKCU:\Software\Classes\$id\shell\open\command")."(default)"
+          Write-Host "email links open with: $cmd"
+          if ($cmd -notmatch '^"(.+tamurt\.exe)" "%1"$') { throw "Unexpected command for email links: $cmd" }
+          $exe = $Matches[1]
+          if (-not (Test-Path $exe)) { throw "The command for email links points to a missing file: $exe" }
+          Start-Process $exe -ArgumentList '"mailto:sara@example.com?subject=Hello"'
+          Start-Sleep 12
+          $running = Get-Process tamurt -ErrorAction SilentlyContinue
+          if (-not $running) { throw "Tamurt did not stay open after an email link" }
+          $running | Stop-Process -Force
+          Start-Sleep 2
+          $un = Get-ChildItem (Split-Path $exe) -Filter uninstall.exe
+          Start-Process $un.FullName -ArgumentList "/S" -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path "HKCU:\Software\Clients\Mail\Tamurt"); $i++) { Start-Sleep 1 }
+          if ((Test-Path "HKCU:\Software\Clients\Mail\Tamurt") -or (Test-Path "HKCU:\Software\Classes\$id")) { throw "The uninstaller left the email link registration behind" }
       - uses: actions/upload-artifact@v4
         with:
           name: tamurt-windows-${{ github.sha }}

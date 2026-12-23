@@ -27,6 +27,8 @@ mod android;
 mod filters;
 mod junk;
 mod net;
+mod mailto;
+mod zones;
 mod secrets;
 mod openpgp;
 mod send;
@@ -74,7 +76,11 @@ fn bring_over_postwell_data(dir: &std::path::Path, db_path: &std::path::Path) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    // an email link comes from a web page: whatever stands beside it is not a start option
+    if mailto::receive(&args) {
+        args.truncate(1);
+    }
     let screenshot: Option<PathBuf> = args
         .iter()
         .position(|a| a == "--screenshot")
@@ -95,6 +101,10 @@ pub fn run() {
     #[cfg(desktop)]
     if screenshot.is_none() && std::env::var("TAMURT_E2E_PORT").is_err() {
         app_builder = app_builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // an email link clicked in a browser arrives here when Tamurt already runs
+            if mailto::receive(&args) {
+                let _ = tauri::Emitter::emit(app, "mail-link", ());
+            }
             if !args.iter().any(|a| a == "--minimized") {
                 tray::show(app);
             }
@@ -268,6 +278,8 @@ pub fn run() {
             send::focused_off,
             send::calendar_sync_on,
             commands::take_shared,
+            mailto::default_mail_app,
+            mailto::open_default_apps,
             send::calendar_sync_off,
             send::calendar_sync_now,
             commands::pgp_generate,

@@ -1,18 +1,26 @@
-**Tamurt 1.0.3.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 1.1.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.0.3_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
-- **Microsoft Store package:** `Tamurt-1.0.3-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
-- **Android 7+:** `Tamurt-1.0.3-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Windows 10/11:** `Tamurt_1.1.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Microsoft Store package:** `Tamurt-1.1.0-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
+- **Android 7+:** `Tamurt-1.1.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
 - Push mail: new messages within seconds, with a notification, on your PC and your phone
 - Conversations, Gmail's tabs, Outlook's Focused and Other, tags, filters, a junk filter that learns, search with Ctrl+K
 - Undo send, scheduled send, follow-up reminders, snooze, one-click unsubscribe, a Files view of every attachment
+- PDF, Word, Excel and PowerPoint files open inside Tamurt
 - Calendar, contacts and tasks, kept in sync with Google or Outlook
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### New in 1.1
+- **Open files inside Tamurt:** PDF, Word, Excel, PowerPoint, pictures, text, CSV and saved emails, with zoom, search and, on Windows, printing (not for spreadsheets). Each file opens sealed off from the internet and from your mail. Old `.doc` and `.ppt` files still open in another app.
+- **Motion:** on Android, pull to refresh raises the sun over Tamurt's mountains, swipes spread in small tiles, emails grow out of their row, and permanent deletes ask you to hold the button. On Windows, a light touch. It is on from the start; Settings > General can reduce it.
+- **Arrange the bottom bar** on Android: hold it, then drag. Files, Snoozed and Newsletters can go there too.
+- **Default mail app in Windows:** choose Tamurt in Settings > General and email links on web pages open a new email here.
+- Repeating events sent to Outlook keep their local time when the clocks change. To correct a repeating event made earlier in Tamurt, open it and save it again.
 
 ### New in 1.0.3
 - Microsoft Store version: the taskbar, Start menu and Store show the full Tamurt logo, no longer a small logo on a coloured square.
