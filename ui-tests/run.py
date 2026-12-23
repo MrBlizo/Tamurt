@@ -382,6 +382,47 @@ def main():
         check(ev.locator(".toast", has_text="is blocked").count() == 1, "a sender can be blocked from the right-click menu, with Undo")
         ev.locator(".toast .link-btn", has_text="Undo").last.click(); ev.wait_for_timeout(300)
         check(not everr, f"no script errors with the everyday tools ({everr[:2]})")
+        # a hostile email: nothing in it may run in Tamurt, whatever you do with it
+        EVIL = """<html><head><style>.btn{display:none!important} body{background:red} #app-x{color:rgb(1,2,3)} p.big{font-size:21px;color:rgb(10,20,30)} td{padding:7px}</style></head><body>
+          <p class="big">Dear customer</p><table><tr><td bgcolor="#eeeeee">cell</td></tr></table>
+          <img src=x onerror="top.__owned=1"><svg onload="top.__owned=2"><animate onbegin="top.__owned=3" attributeName=x dur=1s></svg><script>top.__owned=4</script>
+          <iframe srcdoc="<script>top.__owned=5</script>"></iframe><iframe src="javascript:top.__owned=6"></iframe><object data="javascript:top.__owned=7"></object><embed src="javascript:top.__owned=8">
+          <details open ontoggle="top.__owned=10"><summary>s</summary></details><input autofocus onfocus="top.__owned=11"><video><source onerror="top.__owned=12"></video>
+          <body onload="top.__owned=13"><marquee onstart="top.__owned=14">m</marquee><a href="javascript:top.__owned=15">link</a><div style="animation:spin 1ms" onanimationstart="top.__owned=16">d</div>
+          <template><img src=x onerror="top.__owned=17"></template><base href="https://evil.example/"><meta http-equiv="refresh" content="0;url=https://evil.example/">
+          <div class="modal-backdrop" id="root" style="position:fixed;inset:0;z-index:99999;background:#fff">cover</div><form action="https://evil.example/"><button>Sign in</button></form>
+          <img src="https://cdn.example.org/track.gif?you" width="40" height="30"><div style="background-image:url('https://cdn.example.org/bg.png')">bg</div>
+          <noscript><p title="</noscript><img src=x onerror=top.__owned=18>"></noscript>
+          <math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=top.__owned=9&gt;"></table></mtext></math></body></html>"""
+        for how in ["Control+r", "Control+l", "Control+p"]:
+            sec = browser.new_page(viewport={"width": 1400, "height": 900})
+            sec.add_init_script(MOCK)
+            asked = []
+            sec.on("requestfailed", lambda r, asked=asked: asked.append(f"{r.url} {r.failure}") if "example" in r.url and r.failure != "csp" else None)
+            sec.on("requestfinished", lambda r, asked=asked: asked.append(r.url) if "example" in r.url else None)
+            sec.goto(url.replace("n=20000", "n=30"))
+            sec.wait_for_selector(".card-row", timeout=10000)
+            sec.evaluate("(h) => { window.__html = h; window.print = () => {}; }", EVIL)
+            sec.locator(".card-row").nth(2).click(); sec.wait_for_timeout(500)
+            sec.keyboard.press(how); sec.wait_for_timeout(900)
+            what = {"Control+r": "replying to", "Control+l": "forwarding", "Control+p": "printing"}[how]
+            check(not sec.evaluate("window.__owned || 0"), f"{what} a hostile email runs nothing of it (got {sec.evaluate('window.__owned || 0')})")
+            check(not asked, f"{what} an email loads none of the sender's pictures: {asked[:2]}")
+            if how == "Control+p":
+                check(sec.locator("iframe[sandbox='allow-same-origin allow-modals']").count() == 1, "printing uses a sealed page")
+                sec.close(); continue
+            ed = sec.locator(".compose-editor")
+            check(ed.locator("p", has_text="Dear customer").evaluate("e => getComputedStyle(e).fontSize + getComputedStyle(e).color") == "21pxrgb(10, 20, 30)", "a quoted email keeps the look of its style sheet")
+            check(sec.locator(".compose-win .btn").first.is_visible() and ed.locator("style, script, iframe, form, input, button, svg, [class=btn], [id]").count() == 0, "and its style sheet and forms don't reach Tamurt's own buttons")
+            check(ed.get_by_text("cover").evaluate("e => getComputedStyle(e).position") == "static", "nothing in it can cover Tamurt")
+            if how == "Control+l":
+                shot(sec, "4b-hostile-forward")
+                sec.locator(".addr-field input").first.fill("a@example.org"); sec.keyboard.press("Enter")
+                sec.keyboard.press("Control+Enter"); sec.wait_for_timeout(1200)
+                sent = sec.evaluate("(window.__lastSent || {}).bodyHtml || ''")
+                check("https://cdn.example.org/track.gif?you" in sent and "bg.png" in sent and "data-pw-src" not in sent, "a forwarded email still has its pictures for the people who get it")
+                check("onerror" not in sent.replace("&lt;img src=1 onerror", "").replace("<img src=1 onerror", "") or "top.__owned" not in sent, "and carries none of the scripts")
+            sec.close()
         # Outlook's Focused Inbox: its Inbox has Microsoft's two tabs
         fo = browser.new_page(viewport={"width": 1400, "height": 900})
         fo.add_init_script(MOCK)
@@ -461,6 +502,7 @@ def main():
         ph.go_back(); ph.wait_for_timeout(500)
         check(ph.locator(".phone-search").count() == 0 and ph.locator(".card-row").count() > 0, "Back again closes the search")
         # the account button sits beside the search bar and opens the account switcher
+        ph.evaluate("document.querySelector('.msg-list').scrollTop = 0"); ph.wait_for_timeout(500)
         pill = ph.locator(".m3-pill-search").bounding_box(); meb = ph.locator(".m3-headrow > .m3-me").bounding_box()
         check(pill and meb and meb["x"] >= pill["x"] + pill["width"], f"the account button is outside the search bar: {pill} {meb}")
         ph.locator(".m3-headrow > .m3-me").click(); ph.wait_for_timeout(500)

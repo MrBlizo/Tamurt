@@ -1,9 +1,9 @@
 **Tamurt 1.2.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.2.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
-- **Microsoft Store package:** `Tamurt-1.2.0-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
-- **Android 7+:** `Tamurt-1.2.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Windows 10/11:** `Tamurt_1.2.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Microsoft Store package:** `Tamurt-1.2.1-store.msix` is only for the Microsoft Store submission (the Store signs it). To install Tamurt yourself, use the setup file above.
+- **Android 7+:** `Tamurt-1.2.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -14,6 +14,11 @@
 - Calendar, contacts and tasks, kept in sync with Google or Outlook
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### Fixed in 1.2.1 (security)
+- **Please update.** In 1.2.0 and earlier, an email made for the purpose could run code inside Tamurt when you replied to it, forwarded it or printed it. Only reading an email was never affected. Quoted and printed emails are now stripped of everything that can run.
+- Replying to or forwarding an email no longer loads its pictures from the internet, so the sender can't tell. People you forward to still get them.
+- A quoted email's own styles no longer change how Tamurt looks while you write.
 
 ### New in 1.2
 - **Answer meeting invitations:** an invitation shows what, when, where and who, and warns when you already have something at that time. Accept, Maybe or Decline reaches the organizer's calendar and updates yours. A changed event asks again, and a cancelled one can be removed.

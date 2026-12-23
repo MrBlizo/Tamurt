@@ -94,6 +94,7 @@
     set_app_pin: () => null,
     get_message: ({ id }) => {
       const m = msgs.find((x) => x.id === id); m.downloaded = true;
+      if (window.__html) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "x", bodyHtml: window.__html, attachments: [] };
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
         bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
         attachments: [{ id: 501, filename: "logo.png", mime: "image/png", size: 68, contentId: "logo@shop" }, { id: 502, filename: "photo.png", mime: "image/png", size: 68, contentId: "" }] };
