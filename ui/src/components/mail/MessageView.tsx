@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ChevronDown, Download, ExternalLink, FileText, Flame, Forward, Image as ImageIcon, MoreHorizontal, Paperclip, Pencil,
-  Reply, ReplyAll, ShieldAlert, Star, Trash2, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, AlarmClock, MailMinus,
-} from "lucide-react";
+  Reply, ReplyAll, ShieldAlert, Star, Trash2, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, AlarmClock, MailMinus, Pin, BellOff } from "lucide-react";
 import { api, errText, FullMessage, Rec, Security } from "../../api";
 import { useApp } from "../../store";
 import { useSnooze, useUnsubscribe } from "../Productivity";
@@ -10,6 +9,7 @@ import { useMailActions } from "../../mailActions";
 import { avatarColor, b64ToBlob, escapeHtml, fmtDate, fmtSize, initials, splitAddrs, nameOf, addrOf } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
+import { editNote, NoteCard, useBlock, useQuickSteps } from "../Everyday";
 import { InviteCard, isInvite } from "./InviteCard";
 
 const REMOTE_RE = /(\b(src|background|poster)\s*=\s*["']?\s*https?:|url\(\s*["']?https?:)/i;
@@ -131,6 +131,8 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
   const actions = useMailActions();
   const snoozer = useSnooze();
   const unsubscribe = useUnsubscribe();
+  const quick = useQuickSteps();
+  const blocker = useBlock();
   const [m, setM] = useState<FullMessage | null>(null);
   const [error, setError] = useState("");
   const [allowOnce, setAllowOnce] = useState(false);
@@ -243,6 +245,10 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
     ...(inTab ? [] : [{ label: "Open in New Tab", onClick: () => actions.openInTab(m) }]),
     { label: m.read ? "Mark as Unread" : "Mark as Read", onClick: () => actions.read([m], !m.read), shortcut: "M" },
     { label: m.starred ? "Remove Star" : "Add Star", onClick: () => actions.star([m]), shortcut: "S" },
+    { label: m.pinned ? "Unpin" : "Pin to Top", onClick: () => actions.pin([m]), shortcut: "I" },
+    { label: m.muted ? "Unmute Conversation" : "Mute Conversation", onClick: () => actions.mute([m]), shortcut: "Shift+M" },
+    { label: "Note...", onClick: () => editNote(m.id), shortcut: "E" },
+    { label: "Quick Steps", submenu: () => quick.menu([m]) },
     { label: "Tag", submenu: () => [
       { label: "Remove All Tags", onClick: () => actions.tag([m], null, "clear"), shortcut: "0" },
       { separator: true },
@@ -252,6 +258,7 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
     { label: "Forward as Attachment", onClick: () => actions.forward(m.id, "attachment") },
     { label: "Edit as New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
     { label: "Create Filter From Message...", onClick: () => actions.createFilterFrom(m) },
+    blocker.isBlocked(m.fromAddr) ? { label: `Unblock ${m.fromAddr}`, onClick: () => blocker.rulesFor(m.fromAddr).forEach((a) => blocker.unblock(a)) } : { label: `Block ${m.fromAddr}`, onClick: () => blocker.block(m.fromAddr), shortcut: "Shift+B" },
     { separator: true },
     { label: "Find in This Message...", onClick: () => setFindOpen(true), shortcut: "Ctrl+F" },
     { label: "Message Body As", submenu: [
@@ -325,6 +332,8 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
         <div className="hdr-subject">
           <span className={"star-toggle" + (m.starred ? " on" : "")} onClick={() => actions.star([m])} title="Star"><Star size={16} fill={m.starred ? "currentColor" : "none"} /></span>
           <span>{m.subject || "(no subject)"}</span>
+          {m.pinned && <button className="mark-chip" title="Unpin" onClick={() => actions.pin([m], false)}><Pin size={12} fill="currentColor" /> Pinned</button>}
+          {m.muted && <button className="mark-chip" title="Unmute" onClick={() => actions.mute([m], false)}><BellOff size={12} /> Muted</button>}
           {m.priority <= 2 && <span className="prio-chip">High priority</span>}
           {m.tags.map((t) => tagMap.get(t) && <span key={t} className="tag-chip" style={{ background: tagMap.get(t)!.color }}>{tagMap.get(t)!.name}</span>)}
         </div>
@@ -357,14 +366,17 @@ export function MessageView({ id, inTab, onClose }: { id: number; inTab?: boolea
         const Icon = cls === "bad" ? ShieldX : sig === "good" ? ShieldCheck : sec.encrypted ? Lock : ShieldQuestion;
         return <div className={"sec-banner " + cls} role="status"><Icon size={15} /><span>{parts}</span></div>;
       })()}
+      <NoteCard key={m.id} m={m} />
       {m.unsub && !m.junk && (
         <div className="notice unsub-bar"><MailMinus size={16} /> <span>This is a mailing list from <b>{m.fromName || m.fromAddr}</b>.</span>
           <button className="btn small" onClick={() => unsubscribe(m.id, m.fromName || m.fromAddr)}>Unsubscribe</button>
         </div>
       )}
       {m.junk && (
-        <div className="notice junk"><Flame size={16} /> Tamurt thinks this message is junk mail.
-          <button className="btn small" onClick={() => actions.junk([m], false)}>Not Junk</button>
+        <div className="notice junk"><Flame size={16} /> {blocker.isBlocked(m.fromAddr) ? "You blocked this sender." : "Tamurt thinks this message is junk mail."}
+          {blocker.isBlocked(m.fromAddr)
+            ? <button className="btn small" onClick={async () => { for (const a of blocker.rulesFor(m.fromAddr)) await blocker.unblock(a); actions.junk([m], false); }}>Unblock sender</button>
+            : <button className="btn small" onClick={() => actions.junk([m], false)}>Not Junk</button>}
         </div>
       )}
       {scam && <div className="notice warn"><AlertTriangle size={16} /> This message may be a scam: a link's text doesn't match where it goes.</div>}

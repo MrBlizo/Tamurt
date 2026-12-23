@@ -2,7 +2,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap } from "lucide-react";
 import { api, errText, MsgHeader, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -13,6 +13,7 @@ import { AccountSettingsTab, FiltersDialog, FilterEditor } from "./components/Ac
 import { AddressBookTab } from "./components/AddressBook";
 import { CalendarTab, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
+import { QuickStepsDialog } from "./components/Everyday";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
 import { FolderPropsDialog, MessageTab, ShortcutsDialog, SourceTab, TagEditDialog } from "./components/Misc";
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
@@ -109,6 +110,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "shortcuts": return <ShortcutsDialog onClose={close} />;
     case "tagEdit": return <TagEditDialog applyTo={p.applyTo} onClose={close} />;
     case "advancedSearch": return <AdvancedSearchDialog accountId={p.accountId} onClose={close} />;
+    case "quickSteps": return <QuickStepsDialog onClose={close} />;
     case "pickTime": return <PickTimeDialog {...p} onClose={close} />;
     case "about": return <Dialog title="About Tamurt" onClose={close} width={420} footer={<button className="btn primary" onClick={close}>OK</button>}><About /></Dialog>;
     default: return null;
@@ -454,7 +456,7 @@ export default function App() {
       const ctrl = e.ctrlKey || e.metaKey;
       const key = e.key;
       if (key === "Alt" && !e.repeat) { e.preventDefault(); setAltMenu((m) => !m); return; }
-      if (document.querySelector(".modal-backdrop")) return;
+      if (document.querySelector('.modal-backdrop:not([style*="pointer-events: none"])')) return;
       const inCompose = !!document.querySelector(".compose-win:not(.minimized)");
       const typing = !!(e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']");
       const done = () => { e.preventDefault(); e.stopPropagation(); };
@@ -541,6 +543,7 @@ export default function App() {
       c("account", "Actions", "Add a mail account", () => app.openDialog("accountWizard"), ic(<UserCog size={14} />)),
       c("tb", "Actions", "Import from Thunderbird", () => app.openDialog("thunderbirdImport"), ic(<Upload size={14} />)),
       c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
+      c("quick", "Actions", "Quick steps", () => app.openDialog("quickSteps"), ic(<Zap size={14} />)),
       c("keys", "Help", "Keyboard shortcuts", () => app.openDialog("shortcuts"), ic(<Info size={14} />), "F1"),
     ];
     if (app.setting<boolean>("lock.enabled")) list.push(c("lock", "Actions", "Lock Tamurt", () => window.dispatchEvent(new Event("tamurt-lock")), ic(<Lock size={14} />)));

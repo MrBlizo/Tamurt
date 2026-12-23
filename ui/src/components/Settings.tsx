@@ -13,6 +13,7 @@ import { Field, Toggle } from "./Dialog";
 import { Logo } from "./Logo";
 import { checkApkUpdate, installApkUpdate, useApkUpdate } from "./UpdateBanner";
 
+import { BlockedSettings } from "./Everyday";
 export const SHORTCUTS: [string, [string, string][]][] = [
   ["General", [
     ["Ctrl+N", "Write a new message"], ["F5", "Get new messages"], ["Ctrl+K", "Command palette: actions, folders and emails"], ["/", "Search everywhere"], ["Ctrl+Shift+K", "Quick filter"],
@@ -23,7 +24,7 @@ export const SHORTCUTS: [string, [string, string][]][] = [
   ["Reading mail", [
     ["Up / Down", "Previous / next message"], ["F / B", "Next / previous message"], ["N / P", "Next / previous unread message"], ["T", "Next unread thread"],
     ["Enter", "Open message in a new tab"], ["M", "Mark read / unread"], ["R", "Mark thread as read"], ["Shift+C", "Mark folder as read"], ["S", "Star / unstar"], ["Z", "Snooze"],
-    ["1 ... 9", "Toggle tag"], ["0", "Remove all tags"], ["J / Shift+J", "Mark as junk / not junk"], ["A", "Archive"], ["Delete", "Delete (Shift+Delete: permanently)"],
+    ["I", "Pin / unpin"], ["Shift+M", "Mute / unmute the conversation"], ["E", "Write a note"], ["Shift+B", "Block the sender"], ["Ctrl+Shift+1 ... 9", "Run a quick step"], ["1 ... 9", "Toggle tag"], ["0", "Remove all tags"], ["J / Shift+J", "Mark as junk / not junk"], ["A", "Archive"], ["Delete", "Delete (Shift+Delete: permanently)"],
     ["* / \\", "Expand / collapse all threads"], ["Left / Right", "Collapse / expand thread"], ["Ctrl+A", "Select all"], ["Ctrl+F", "Find in this message"],
     ["Ctrl+U", "View message source"], ["Ctrl+S", "Save message as file"], ["Ctrl+P", "Print"], ["Ctrl+E", "Edit as new message"],
   ]],
@@ -179,6 +180,7 @@ export function SettingsTab({ params }: { params?: any }) {
             <Toggle checked={s("junk.trustContacts")} onChange={(v) => set("junk.trustContacts", v)} label="Never mark mail from people in my address books as junk" />
             <p className="muted small">Per-account junk settings are in Account Settings &gt; Junk Settings.</p>
             <button className="btn" onClick={() => app.openDialog("confirm", { title: "Reset Training Data", text: "Forget everything the junk filter has learned?", okLabel: "Reset", danger: true, onOk: async () => { await api.resetJunk(); app.toast("Junk training data was reset", "ok"); } })}>Reset Training Data</button>
+            <BlockedSettings />
             <PgpSettings />
             <LockSettings />
             <h3>Saved passwords</h3>

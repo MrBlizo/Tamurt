@@ -110,8 +110,12 @@
     get_attachment: ({ id }) => (window.__files ? ((f) => ({ filename: f.filename, mime: f.mime, dataB64: f.b64 }))(window.__files.find((f) => f.id === id)) : { filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
+    set_pinned: ({ ids, on }) => { msgs.forEach((m) => { if (ids.includes(m.id)) m.pinned = on; }); return null; },
+    set_muted: ({ ids, on }) => { const t = new Set(msgs.filter((m) => ids.includes(m.id)).map((m) => m.threadId)); msgs.forEach((m) => { if (t.has(m.threadId)) m.muted = on; }); return null; },
+    block_sender: ({ address }) => { records.push({ id: ++recSeq, kind: "blocked", parentId: 0, data: { address, since: now } }); const hit = msgs.filter((m) => m.fromAddr === address && m.folderId === 2).slice(0, 3); return hit.map((m) => [m.id, m.folderId]); },
+    unblock_sender: ({ address }) => { const i = records.findIndex((r) => r.kind === "blocked" && r.data.address === address); if (i >= 0) records.splice(i, 1); return null; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
-    list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" || kind === "search" || kind === "note" || kind === "quickstep" ? records.filter((r) => r.kind === kind) : []),
+    list_records: ({ kind }) => (kind === "calendar" || kind === "event" || kind === "invite" || kind === "search" || kind === "note" || kind === "quickstep" || kind === "blocked" ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {
       if (!["calendar", "event", "invite", "search", "note", "quickstep"].includes(rec.kind)) return 0;
       if (rec.id) { const i = records.findIndex((r) => r.id === rec.id); if (i >= 0) records[i] = rec; return rec.id; }

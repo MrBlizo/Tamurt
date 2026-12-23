@@ -973,3 +973,24 @@ input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear { display:
 .invite-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .invite-actions .btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text, #fff); }
 .invite-said { font-size: 12.5px; color: var(--muted); }
+
+/* pin, mute, notes, quick steps */
+.pin-icon { color: var(--accent); transform: rotate(35deg); }
+.note-icon { color: #c98a12; }
+.mark-chip { display: inline-flex; gap: 4px; align-items: center; border: 0; border-radius: 10px; padding: 2px 9px; font-size: 11.5px; font-weight: 600; background: var(--sel); color: var(--accent2); cursor: pointer; }
+.note-card { display: flex; gap: 9px; align-items: flex-start; margin: 8px 16px 2px; padding: 9px 11px; border-radius: 9px; background: color-mix(in srgb, #ffc94d 24%, var(--surface)); overflow: hidden; flex-shrink: 0; }
+.note-card > svg { color: #c98a12; flex-shrink: 0; margin-top: 2px; }
+.note-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.note-text .small { margin-left: 10px; }
+.note-card textarea { flex: 1; min-width: 0; border: 0 !important; box-shadow: none !important; background: none !important; resize: none; font: inherit; color: var(--text); padding: 0; outline: none; }
+.blocked-row { justify-content: space-between; max-width: 420px; padding: 3px 0; }
+.qs-steps { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 10px; }
+.qs-step { display: flex; gap: 8px; align-items: flex-start; width: 100%; }
+.qs-step > select:first-child { width: 190px; flex-shrink: 0; }
+.qs-step > :nth-child(2):not(button) { flex: 1; min-width: 0; }
+.qs-step > button { margin-left: auto; margin-top: 4px; }
+.qs-row { display: flex; gap: 9px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--border2); }
+.qs-row > svg { color: var(--accent); flex-shrink: 0; }
+.qs-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.qs-ideas { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.qs-ideas .word-chip { display: inline-flex; gap: 4px; align-items: center; }

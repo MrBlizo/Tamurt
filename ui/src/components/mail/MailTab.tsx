@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X, Layers, UserPlus, UserCog,
-} from "lucide-react";
+  Archive, ArrowLeft, ChevronDown, Download, Filter, Flame, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Search, Reply, ReplyAll, Trash2, Tag as TagIcon, MoreHorizontal, MoreVertical, SlidersHorizontal, RefreshCw, X, Layers, UserPlus, UserCog, Zap } from "lucide-react";
 import { accountColor, initials, usePhone } from "../../util";
 import { Drawer, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
 import { AnimatePresence, motion } from "motion/react";
@@ -13,6 +12,7 @@ import { useSnooze, useUnsubscribe } from "../Productivity";
 import { FolderPane, folderIdsForKey, folderKeyLabel } from "./FolderPane";
 import { buildRows, emptyQF, MessageList, QuickFilter, QuickFilterBar, Row } from "./MessageList";
 import { PhoneSearch } from "../Search";
+import { editNote, useBlock, useQuickSteps } from "../Everyday";
 import { MessageView, MultiSummary } from "./MessageView";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 
@@ -277,6 +277,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     actions.openInTab(r.m);
   };
 
+  const quick = useQuickSteps();
+  const blocker = useBlock();
+  const noteOn = (m: MsgHeader) => { if (!showMsgPane && !phone) app.setSetting("view.messagePane", true); setTimeout(() => editNote(m.id), selected.has(m.id) ? 0 : 250); };
+  const blockItem = (m: MsgHeader): MenuItem => blocker.isBlocked(m.fromAddr)
+    ? { label: `Unblock ${m.fromAddr}`, onClick: () => blocker.rulesFor(m.fromAddr).forEach((a) => blocker.unblock(a)) }
+    : { label: `Block ${m.fromAddr}`, shortcut: "Shift+B", onClick: () => blocker.block(m.fromAddr) };
+
   const toggleThread = (r: Row) => setCollapsed((c) => { const n = new Set(c); if (n.has(r.m.threadId)) n.delete(r.m.threadId); else n.add(r.m.threadId); return n; });
 
   const ctxMenu = (r: Row, e: React.MouseEvent) => {
@@ -294,6 +301,11 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Edit As New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
       { separator: true },
       { label: "Snooze", shortcut: "Z", submenu: () => snoozer.menu(hs) },
+      { label: m.pinned ? "Unpin" : "Pin to Top", onClick: () => actions.pin(hs, !m.pinned), shortcut: "I" },
+      { label: m.muted ? "Unmute Conversation" : "Mute Conversation", onClick: () => actions.mute(hs, !m.muted), shortcut: "Shift+M" },
+      { label: "Note...", onClick: () => noteOn(m), shortcut: "E" },
+      { label: "Quick Steps", submenu: () => quick.menu(hs) },
+      blockItem(m),
       ...(m.unsub ? [{ label: "Unsubscribe", onClick: () => unsubscribe(m.id, m.fromName || m.fromAddr) }] : []),
       { label: "Tag", submenu: () => [
         { label: "Remove All Tags", onClick: () => actions.tag(hs, null, "clear"), shortcut: "0" },
@@ -345,7 +357,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   useEffect(() => {
     if (!active) return;
     const k = (e: KeyboardEvent) => {
-      if (isTyping(e) || document.querySelector(".modal-backdrop") || document.querySelector(".compose-win:not(.minimized)")) return;
+      if (isTyping(e) || document.querySelector('.modal-backdrop:not([style*="pointer-events: none"])') || document.querySelector(".compose-win:not(.minimized)")) return;
       const key = e.key;
       const ctrl = e.ctrlKey || e.metaKey;
       const hs = actHeaders();
@@ -360,6 +372,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       if (ctrl && key.toLowerCase() === "p" && one) { actions.print(one); handled(); return; }
       if (ctrl && key.toLowerCase() === "s" && one) { actions.saveAs(one); handled(); return; }
       if (ctrl && key.toLowerCase() === "a") { setSelected(new Set(rows.map((r) => r.m.id))); handled(); return; }
+      if (ctrl && e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const q = quick.list[Number(e.code[5]) - 1]; if (q) { quick.run(q.data, hs); handled(); } return; }
       if (ctrl || e.altKey) return;
       switch (key) {
         case "ArrowDown": move(1, undefined, e.shiftKey); break;
@@ -379,7 +392,11 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           else if (lk === "j") actions.junk(hs, !e.shiftKey);
           else if (lk === "s") actions.star(hs);
           else if (lk === "z" && hs.length) showMenu(Math.round(window.innerWidth / 2) - 100, Math.round(window.innerHeight / 3), snoozer.menu(hs));
+          else if (lk === "m" && e.shiftKey) actions.mute(hs);
           else if (lk === "m") actions.read(hs);
+          else if (lk === "i") actions.pin(hs);
+          else if (lk === "e" && one) noteOn(one);
+          else if (lk === "b" && e.shiftKey && one) blocker.block(one.fromAddr);
           else if (lk === "r" && one) actions.read(msgs.filter((x) => x.threadId === one.threadId), true);
           else if (lk === "c" && e.shiftKey) { api.markFolderRead(folderIds).then(() => app.invalidate()); }
           else if (lk === "f") move(1);
@@ -400,11 +417,12 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     return () => window.removeEventListener("keydown", k);
   });
 
+  // the email opened from the phone's search follows changes too (read, star, pin)
+  useEffect(() => { if (found) api.message(found.id).then((m) => setFound((f) => (f && f.id === m.id ? m : f))).catch(() => {}); }, [app.dataVersion]);
   // keep selection valid
   useEffect(() => {
     setSelected((s) => {
-      const ids = new Set(msgs.map((m) => m.id));
-      const n = new Set([...s].filter((id) => ids.has(id)));
+      const n = new Set([...s].filter((id) => byId.has(id)));
       return n.size === s.size ? s : n;
     });
   }, [msgs]);
@@ -570,6 +588,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
         { separator: true },
         { label: "New Tag...", onClick: () => app.openDialog("tagEdit", { applyTo: actHeaders() }) },
       ])}><TagIcon size={16} /> Tag <ChevronDown size={12} /></button>
+      <button className="tb-btn" title="Several actions in one click (Ctrl+Shift+1 to 9)" onClick={(e) => menuAt(e.currentTarget, quick.menu(actHeaders()))}><Zap size={16} /> Quick Steps <ChevronDown size={12} /></button>
       <div className="tb-spacer" />
       <button className="tb-btn" onClick={(e) => menuAt(e.currentTarget, [
         { header: true, label: "Layout" },
@@ -627,6 +646,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                 <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
                   { label: "Select all", onClick: () => setSelected(new Set(rows.map((r) => r.m.id))) },
                   { label: "Star", onClick: () => { actions.star(picked); setSelected(new Set()); } },
+                  { label: picked.some((m) => m.pinned) ? "Unpin" : "Pin to top", onClick: () => { actions.pin(picked); setSelected(new Set()); } },
+                  { label: picked.some((m) => m.muted) ? "Unmute" : "Mute", onClick: () => { actions.mute(picked); setSelected(new Set()); } },
+                  { label: "Quick steps", submenu: () => quick.menu(picked) },
                   { label: "Move to junk", onClick: () => { actions.junk(picked, true); setSelected(new Set()); } },
                 ])}><MoreVertical size={21} /></button>
               </motion.header>
@@ -719,6 +741,12 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                   <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
                     { label: single.starred ? "Remove star" : "Star", onClick: () => actions.star([single]) },
                     { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
+                    { label: single.pinned ? "Unpin" : "Pin to top", onClick: () => actions.pin([single]) },
+                    { label: single.muted ? "Unmute" : "Mute", onClick: () => actions.mute([single]) },
+                    { label: "Note", onClick: () => editNote(single.id) },
+                    { label: "Snooze", submenu: () => snoozer.menu([single]) },
+                    { label: "Quick steps", submenu: () => quick.menu([single]) },
+                    blockItem(single),
                     { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },
                   ])}><MoreVertical size={21} /></button>
                 </>}

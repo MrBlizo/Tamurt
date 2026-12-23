@@ -429,3 +429,8 @@
 .phone-ui .phone-search .rr-subject { font-size: 14px; }
 .phone-ui .phone-search .rr-snippet { font-size: 13.5px; }
 .phone-ui .phone-search .search-note { font-size: 13px; padding: 16px 20px; }
+
+.phone-ui .qs-step { flex-wrap: wrap; }
+.phone-ui .qs-step > select:first-child { width: auto; flex: 1; }
+.phone-ui .qs-step > :nth-child(2):not(button) { flex-basis: 100%; order: 3; }
+.phone-ui .note-card { margin: 8px 14px 4px; font-size: 14.5px; }

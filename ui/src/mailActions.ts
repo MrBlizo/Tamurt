@@ -145,11 +145,17 @@ export function useMailActions() {
         attachments: [...(c.attachments || []), ...(extra.attachments || [])],
       });
     },
-    async reply(id: number, mode: "reply" | "all" | "sender" = "reply") {
-      await withErr(async () => app.openCompose(buildReply(app, await open(id), mode)));
+    async reply(id: number, mode: "reply" | "all" | "sender" = "reply", text?: string) {
+      await withErr(async () => {
+        const c = buildReply(app, await open(id), mode);
+        app.openCompose(text ? { ...c, bodyHtml: textToHtml(text) + c.bodyHtml, bodyText: text + c.bodyText } : c);
+      });
     },
-    async forward(id: number, how?: "inline" | "attachment") {
-      await withErr(async () => app.openCompose(await buildForward(app, await open(id), how || app.setting("compose.forwardAs"))));
+    async forward(id: number, how?: "inline" | "attachment", to?: string) {
+      await withErr(async () => {
+        const c = await buildForward(app, await open(id), how || app.setting("compose.forwardAs"));
+        app.openCompose(to ? { ...c, to: splitAddrs(to) } : c);
+      });
     },
     async newFromTemplate(id: number) {
       await withErr(async () => {
@@ -218,6 +224,20 @@ export function useMailActions() {
       if (!headers.length) return;
       const v = value ?? !headers.every((h) => h.starred);
       await withErr(async () => { await api.setFlag(headers.map((h) => h.id), "starred", v); app.invalidate(); });
+    },
+    async pin(headers: MsgHeader[], value?: boolean) {
+      if (!headers.length) return;
+      const v = value ?? !headers.some((h) => h.pinned);
+      await withErr(async () => { await api.setPinned(headers.map((h) => h.id), v); app.toast(v ? "Pinned to the top" : "No longer pinned", "ok"); app.invalidate(); });
+    },
+    async mute(headers: MsgHeader[], value?: boolean) {
+      if (!headers.length) return;
+      const v = value ?? !headers.some((h) => h.muted);
+      await withErr(async () => {
+        await api.setMuted(headers.map((h) => h.id), v);
+        app.toast(v ? "Muted: new replies come in quietly" : "You'll be told about new replies again", "ok", { label: "Undo", run: async () => { await api.setMuted(headers.map((h) => h.id), !v); app.invalidate(); } });
+        app.invalidate();
+      });
     },
     async tag(headers: MsgHeader[], key: string | null, mode: "toggle" | "clear" | "add" | "remove" = "toggle") {
       if (!headers.length) return;

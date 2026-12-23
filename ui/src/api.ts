@@ -50,7 +50,7 @@ export interface Invite {
   start: number; end: number; allDay: boolean; repeat: string; repeatUntil: number | null; oneDay: boolean;
   organizer: InvitePerson | null; people: InvitePerson[]; me: string; myStatus: string;
 }
-export interface NewMailItem { id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
+export interface NewMailItem { muted?: boolean; id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
 export interface SendResult { sentId: number; queued: boolean; deliveredLocally: number; note: string; sendAt: number; undo: boolean }
 export interface UnsubOutcome { kind: "done" | "open" | "mail"; url: string; to: string; subject: string; sender: string }
 export interface Subscription { sender: string; name: string; count: number; unread: number; last: number; latestId: number; oneClick: boolean; unsubscribed: number }
@@ -87,6 +87,10 @@ export const api = {
   saveAttachment: (id: number, open: boolean) => invoke<string>("save_attachment", { id, open }),
   raw: (id: number) => invoke<string>("get_raw", { id }),
   setFlag: (ids: number[], flag: "read" | "starred", value: boolean) => invoke("set_flag", { ids, flag, value }),
+  setPinned: (ids: number[], on: boolean) => invoke("set_pinned", { ids, on }),
+  setMuted: (ids: number[], on: boolean) => invoke("set_muted", { ids, on }),
+  blockSender: (address: string) => invoke<[number, number][]>("block_sender", { address }),
+  unblockSender: (address: string, back: [number, number][]) => invoke("unblock_sender", { address, back }),
   setPriority: (ids: number[], priority: number) => invoke("set_priority", { ids, priority }),
   markFolderRead: (folderIds: number[]) => invoke("mark_folder_read", { folderIds }),
   setTags: (ids: number[], tag: string | null, mode: "add" | "remove" | "toggle" | "clear") => invoke("set_tags", { ids, tag, mode }),

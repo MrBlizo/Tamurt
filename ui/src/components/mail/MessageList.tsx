@@ -1,7 +1,6 @@
 import React, { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check, ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock, AlarmClock,
-} from "lucide-react";
+  Check, ChevronDown, ChevronRight, Columns3, Flame, Forward, Layers, Paperclip, Reply, Star, Tag as TagIcon, Users, Mail, Search, X, Pin, ArrowUp, ArrowDown, CircleDot, Trash2, MailOpen, Inbox, Info, MessagesSquare, Lock, AlarmClock, BellOff, StickyNote } from "lucide-react";
 import { Folder, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { fmtDate, fmtSize, initials, avatarColor, nameOf, accountColor } from "../../util";
@@ -11,13 +10,14 @@ import { Chip, EmptyState, SPRING, SwipeRow } from "../Phone";
 import { motion } from "motion/react";
 import { calm, folded, origin } from "../../motion";
 
+import { Note, useShared } from "../Everyday";
 export interface QuickFilter {
   open: boolean; sticky: boolean; unread: boolean; starred: boolean; contact: boolean; attachment: boolean; tags: string[];
   text: string; fields: { sender: boolean; recipients: boolean; subject: boolean; body: boolean };
 }
 export const emptyQF: QuickFilter = { open: false, sticky: false, unread: false, starred: false, contact: false, attachment: false, tags: [], text: "", fields: { sender: true, recipients: true, subject: true, body: false } };
 
-export interface Row { m: MsgHeader; depth: number; root: boolean; count: number; unreadInThread: number; collapsed: boolean; hidden?: boolean; latest: number; people?: string; lead?: string }
+export interface Row { m: MsgHeader; depth: number; root: boolean; count: number; unreadInThread: number; collapsed: boolean; pinned?: boolean; hidden?: boolean; latest: number; people?: string; lead?: string }
 
 export const COLUMNS: { key: string; label: string; icon?: React.ReactNode; width: number; flex?: boolean; sortKey?: string }[] = [
   { key: "thread", label: "Thread", icon: <Layers size={13} />, width: 28 },
@@ -93,7 +93,7 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
     if (va > vb) return dir;
     return (arrived(a) - arrived(b)) * dir;
   };
-  if (!opts.threaded) return [...msgs].sort(cmp).map((m) => ({ m, depth: 0, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest: arrived(m) }));
+  if (!opts.threaded) return [...msgs].sort((a, b) => Number(b.pinned || 0) - Number(a.pinned || 0) || cmp(a, b)).map((m) => ({ m, pinned: m.pinned, depth: 0, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest: arrived(m) }));
   const groups = new Map<number, MsgHeader[]>();
   for (const m of msgs) {
     if (!groups.has(m.threadId)) groups.set(m.threadId, []);
@@ -103,11 +103,11 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
     list.sort((a, b) => a.date - b.date);
     // representative for sorting: newest message for dates, root otherwise
     const rep = opts.sortKey === "date" || opts.sortKey === "received" ? list.reduce((a, b) => (arrived(b) > arrived(a) ? b : a)) : list[0];
-    return { list, rep };
+    return { list, rep, pinned: list.some((m) => m.pinned) };
   });
-  threads.sort((a, b) => cmp(a.rep, b.rep));
+  threads.sort((a, b) => Number(b.pinned) - Number(a.pinned) || cmp(a.rep, b.rep));
   const rows: Row[] = [];
-  for (const { list } of threads) {
+  for (const { list, pinned } of threads) {
     const byMid = new Map(list.map((m) => [m.messageId, m]));
     const depth = new Map<number, number>();
     const children = new Map<number, MsgHeader[]>();
@@ -134,10 +134,10 @@ export function buildRows(msgs: MsgHeader[], opts: { threaded: boolean; sortKey:
     const latest = list.reduce((a, b) => Math.max(a, arrived(b)), 0);
     // a closed conversation shows (and opens) its newest message, like Outlook and Gmail
     const newest = list.reduce((a, b) => (b.date >= a.date ? b : a));
-    rows.push({ m: isCollapsed && opts.collapsedByDefault ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest,
+    rows.push({ m: isCollapsed && opts.collapsedByDefault ? newest : root, depth: 0, root: list.length > 1, count: list.length, unreadInThread: unread, collapsed: isCollapsed, latest, pinned,
       people: list.length > 1 ? peopleOf(list, opts.me) : undefined,
       lead: list.length > 1 ? leadOf(list, opts.me) : undefined });
-    if (!isCollapsed) for (const m of ordered.slice(1)) rows.push({ m, depth: depth.get(m.id) || 1, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest });
+    if (!isCollapsed) for (const m of ordered.slice(1)) rows.push({ m, depth: depth.get(m.id) || 1, root: false, count: 1, unreadInThread: m.read ? 0 : 1, collapsed: false, latest, pinned });
   }
   return rows;
 }
@@ -316,6 +316,13 @@ export function MessageList(props: {
   ];
 
   const ctx = { sentLike: props.sentLike };
+  const notes = useShared<Note>("note");
+  const noted = useMemo(() => new Set(notes.map((n) => n.data.messageId)), [notes]);
+  const marks = (m: MsgHeader) => <>
+    {m.pinned && <Pin size={12} className="status-icon pin-icon" fill="currentColor" aria-label="Pinned" />}
+    {m.muted && <BellOff size={12} className="status-icon" aria-label="Muted" />}
+    {noted.has(m.messageId) && <StickyNote size={12} className="status-icon note-icon" aria-label="Has a note" />}
+  </>;
   const cell = (c: typeof COLUMNS[number], r: Row) => {
     const m = r.m;
     switch (c.key) {
@@ -334,6 +341,7 @@ export function MessageList(props: {
           <span className="subject-cell" style={{ paddingLeft: threaded ? r.depth * 16 : 0 }}>
             {m.replied && <Reply size={12} className="status-icon" />}
             {m.forwarded && <Forward size={12} className="status-icon" />}
+            {marks(m)}
             <span className="subject-text">{m.subject || "(no subject)"}</span>
             {r.root && r.collapsed && <span className="thread-count">{r.count}{r.unreadInThread ? ` (${r.unreadInThread} unread)` : ""}</span>}
           </span>
@@ -413,7 +421,7 @@ export function MessageList(props: {
     let y = 0, lastGroup = "";
     const groupOf = makeDateGrouper();
     for (const r of props.rows) {
-      const group = byDate && r.depth === 0 ? groupOf(r.latest) : "";
+      const group = r.depth > 0 ? "" : r.pinned ? "Pinned" : byDate ? groupOf(r.latest) : lastGroup === "Pinned" ? "Others" : "";
       if (group && group !== lastGroup) { items.push({ kind: "g", label: group, top: y }); y += sizes.group; lastGroup = group; }
       items.push({ kind: "r", r, top: y });
       pos.set(r.m.id, [y, sizes.card]);
@@ -504,6 +512,7 @@ export function MessageList(props: {
                     <div className="card-line2">
                       {m.replied && <Reply size={12} className="status-icon" />}
                       {m.forwarded && <Forward size={12} className="status-icon" />}
+                      {marks(m)}
                       <span className="subject-text ellipsis">{m.subject || "(no subject)"}</span>
                       {m.hasAttachments && <Paperclip size={13} className="cell-icon" />}
                       {(m.security || "").includes('"encrypted":true') && <Lock size={12} className="cell-icon" aria-label="Encrypted" />}
