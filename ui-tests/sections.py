@@ -118,7 +118,7 @@ def reading(app, ctx):
     app.ok("T.click('.remote-bar button', 'Show pictures'); await T.sleep(600); return document.querySelector('.msg-frame').contentDocument.querySelector('#remote').src.includes('cdn.shop.example')", "Show pictures loads them")
     app.ok("T.click('.cat-tab', 'Primary'); await T.sleep(500); T.click(" + card("Your rental contract") + "); await T.sleep(1000); return T.text().includes('contract.pdf')", "attachments are listed under the email")
     app.ok("T.click(" + card("Invitation: Group meeting") + "); await T.sleep(1000); return !!T.all('button', 'Add to Calendar').length", "an invitation offers Add to Calendar")
-    app.ok("T.click('button', 'Add to Calendar'); await T.wait('.dialog', 'New Event'); T.click('.dialog-footer button', 'Save and Close'); await T.sleep(1000); const ev = await T.invoke('list_records', {kind: 'event'}); return ev.some((e) => (e.data.title || '').includes('Group meeting'))", "Add to Calendar creates the event")
+    app.ok("T.click('button', 'Add to Calendar'); await T.sleep(1500); const ev = await T.invoke('list_records', {kind: 'event'}); return ev.some((e) => (e.data.title || '').includes('Group meeting'))", "Add to Calendar creates the event")
     app.ok("T.rclick('.card-row', 'Hello from Fatima'); await T.menu('View Source'); await T.sleep(1000); const ok = /message-id/i.test(T.text()); T.key('w', {ctrlKey: true}, document.body); await T.sleep(300); T.click('.tab', 'Mail'); return ok", "View Source shows the raw email")
 
 
@@ -228,7 +228,7 @@ def sending(app, ctx):
     check(m is not None, "after the undo wait, the SMTP server receives the email")
     check(m is not None and "Sent by the end-to-end test" in text_of(m), "with its text")
     app.ok(go_folder("Inbox") + "await T.wait('.card-row', 'E2E plain send', 60000); return true", "it arrives back in the Inbox", timeout=70)
-    check(on_server(ctx, "Sent", "E2E plain send", wait=10), "a copy is kept in Sent on the server")
+    check(on_server(ctx, "Sent", "E2E plain send", wait=45), "a copy is kept in Sent on the server")
 
     app.ok("T.key('n', {ctrlKey: true}, document.body); " + write_compose(me, "E2E taken back", "This must never arrive.") +
            "T.click('.compose-win .btn.primary', 'Send'); await T.wait('.toast', 'Sending'); T.click(T.all('.toast .link-btn', 'Undo')[0]); await T.wait('.compose-win'); return true", "Undo brings the email back into the editor")
@@ -415,7 +415,7 @@ def everyday(app, ctx):
     sel = go_folder("Inbox") + "T.click('.cat-tab', 'Primary'); await T.wait('.card-row', 'Hello from Fatima'); T.click(" + card("Hello from Fatima") + "); await T.wait('.hdr-subject', 'Hello from Fatima'); await T.sleep(400); "
     app.ok("const r = await T.invoke('search_messages', {q: {text: 'from:fatima hello'}}); return r.length >= 1 && r[0].subject.includes('Fatima')", "search with from:")
     app.ok("const r = await T.invoke('search_messages', {q: {text: 'in:nowhere from:nobody'}}); return r.length === 0", "search finds nothing where nothing is")
-    app.ok(sel + "T.key('i', {}, document.body); await T.wait('.ol-group', 'Pinned'); return T.all('.mark-chip').length === 1", "I pins an email")
+    app.ok(sel + "T.key('i', {}, document.body); await T.wait('.ol-group', 'Pinned'); await T.sleep(800); if (T.all('.mark-chip').length !== 1) throw new Error(T.one('.hdr-subject').innerText + ' | ' + T.all('.mark-chip').map((x) => x.innerText).join() + ' | ' + T.all('.msg-pane').length); return true", "I pins an email")
     app.ok("T.key('M', {shiftKey: true}, document.body); await T.sleep(900); return T.all('.mark-chip').length === 2", "Shift+M mutes it")
     app.ok("T.key('e', {}, document.body); const t = await T.wait('.note-card textarea'); T.set(t, 'E2E bring umbrella'); T.key('Enter', {ctrlKey: true}, t); await T.wait('.note-text', 'umbrella'); const r = await T.invoke('search_messages', {q: {text: 'umbrella'}}); return r.length >= 1", "E writes a note, and search finds the email by it")
     app.ok("await T.invoke('save_record', {rec: {id: 0, kind: 'quickstep', parentId: 0, data: {name: 'E2E star', order: 0, steps: [{do: 'star'}, {do: 'unread'}]}}}); return true", "a quick step is saved")

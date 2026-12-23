@@ -780,7 +780,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         .query_row("SELECT subject, from_addr, from_name, body_text FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?;
     let from = format!("{from_name} {from_addr}");
-    let muted = crate::everyday::inherit_mute(c, id)?;
+    let muted = crate::everyday::inherit(c, id)?;
     let mut is_junk = crate::everyday::is_blocked(c, &from_addr);
     if is_junk {
         c.execute("UPDATE messages SET junk=1 WHERE id=?1", [id]).map_err(err)?;

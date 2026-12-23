@@ -13,11 +13,15 @@ const NOT_MAIL: &str = "('trash','junk','drafts','outbox','templates')";
 
 // ---------------------------------------------------------------- pin and mute
 
-/// Pinned emails stay at the top of their folder; Gmail's other copies are pinned with them.
+/// Pinned conversations stay at the top of their folder, in Gmail's other folders too.
 pub fn pin(c: &Connection, ids: &[i64], on: bool) -> R<()> {
+    conversation(c, ids, "pinned", on)
+}
+
+fn conversation(c: &Connection, ids: &[i64], what: &str, on: bool) -> R<()> {
     let ids = id_list(ids);
     c.execute(
-        &format!("UPDATE messages SET pinned=?1 WHERE id IN ({ids}) OR (message_id<>'' AND (account_id, message_id) IN (SELECT account_id, message_id FROM messages WHERE id IN ({ids}) AND message_id<>''))"),
+        &format!("UPDATE messages SET {what}=?1 WHERE id IN ({ids}) OR (thread_id<>0 AND (account_id, thread_id) IN (SELECT account_id, thread_id FROM messages WHERE id IN ({ids})))"),
         [on as i64],
     )
     .map_err(err)?;
@@ -26,17 +30,16 @@ pub fn pin(c: &Connection, ids: &[i64], on: bool) -> R<()> {
 
 /// Mutes whole conversations: their new replies come in without a notification.
 pub fn mute(c: &Connection, ids: &[i64], on: bool) -> R<()> {
-    let ids = id_list(ids);
-    c.execute(
-        &format!("UPDATE messages SET muted=?1 WHERE id IN ({ids}) OR (thread_id<>0 AND (account_id, thread_id) IN (SELECT account_id, thread_id FROM messages WHERE id IN ({ids})))"),
-        [on as i64],
-    )
-    .map_err(err)?;
-    Ok(())
+    conversation(c, ids, "muted", on)
 }
 
-/// A reply that just came in joins its conversation's silence. True when it is muted.
-pub fn inherit_mute(c: &Connection, id: i64) -> R<bool> {
+/// A reply that just came in joins its conversation: pinned with it, and silent with it. True when muted.
+pub fn inherit(c: &Connection, id: i64) -> R<bool> {
+    c.execute(
+        "UPDATE messages SET pinned=1 WHERE id=?1 AND thread_id<>0 AND EXISTS (SELECT 1 FROM messages o WHERE o.thread_id=messages.thread_id AND o.account_id=messages.account_id AND o.id<>messages.id AND o.pinned=1)",
+        [id],
+    )
+    .map_err(err)?;
     let muted: bool = c
         .query_row(
             "SELECT m.muted OR EXISTS (SELECT 1 FROM messages o WHERE o.thread_id=m.thread_id AND o.account_id=m.account_id AND o.muted=1) FROM messages m WHERE m.id=?1 AND m.thread_id<>0",
@@ -423,13 +426,17 @@ mod tests {
     }
 
     #[test]
-    fn pinning_covers_gmails_copies() {
+    fn pinning_covers_the_conversation_and_gmails_copies() {
         let c = setup();
+        let acc = db::account(&c, 1).unwrap();
         let a = db::insert_message(&c, &mail(1, "sara@x.org", "a", 1)).unwrap();
         db::insert_message(&c, &mail(5, "sara@x.org", "a", 1)).unwrap();
         db::insert_message(&c, &mail(1, "tom@x.org", "b", 1)).unwrap();
         pin(&c, &[a], true).unwrap();
         assert_eq!(n(&c, "SELECT SUM(pinned) FROM messages"), 2);
+        let r = db::insert_message(&c, &NewMessage { in_reply_to: "<a>".into(), ..mail(1, "tom@x.org", "r", 0) }).unwrap();
+        crate::send::process_incoming(&c, &acc, r).unwrap();
+        assert_eq!(n(&c, "SELECT SUM(pinned) FROM messages"), 3, "a new reply is pinned with it");
         pin(&c, &[a], false).unwrap();
         assert_eq!(n(&c, "SELECT SUM(pinned) FROM messages"), 0);
     }

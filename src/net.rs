@@ -855,9 +855,11 @@ pub fn this_computer(host: &str) -> bool {
 }
 
 /// Proton Mail Bridge, as opposed to an ordinary mail server someone runs on their own
-/// computer: Bridge stays off the standard ports.
+/// computer: Bridge listens on 1143, or a little above when that is taken. A Proton address
+/// can only come through Bridge, whatever its port.
 pub fn is_bridge(acc: &Account) -> bool {
-    this_computer(&acc.in_host) && !matches!(acc.in_port, 143 | 993)
+    let domain = acc.email.rsplit('@').next().unwrap_or("").to_lowercase();
+    this_computer(&acc.in_host) && ((1143..1200).contains(&acc.in_port) || crate::providers::is_proton(&domain))
 }
 
 fn pin_key(host: &str, port: i64) -> String {
