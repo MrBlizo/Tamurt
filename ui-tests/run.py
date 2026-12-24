@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from functools import partial
+from datetime import datetime
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -1139,6 +1140,8 @@ def main():
         # 1.6: one bar of actions, how much each email shows, the conversation under the email, one Settings place, own shortcuts
         n6 = browser.new_page(viewport={"width": 1440, "height": 860})
         n6.on("pageerror", lambda e: errors.append(str(e)))
+        # an afternoon: just after midnight the Yesterday heading takes the place of an email
+        n6.clock.set_fixed_time(datetime.now().replace(hour=15, minute=0))
         n6.add_init_script(MOCK)
         n6.goto(url.replace("n=20000", "n=300"))
         n6.wait_for_selector(".card-row", timeout=15000)
