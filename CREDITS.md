@@ -5,6 +5,10 @@ calendar data are original to Tamurt.
 
 ## Open-source parts
 
+These parts keep their own licences, whatever the licence of Tamurt itself. The ones under MPL-2.0
+(cssparser, selectors, dtoa-short, option-ext, mtx-decompressor) are used unchanged; their source is
+on crates.io and npmjs.com under those names.
+
 | Part | Used for | Licence |
 |---|---|---|
 | Tauri 2 (tauri, wry, tao) | Desktop window and bridge between Rust and the UI | MIT / Apache-2.0 |

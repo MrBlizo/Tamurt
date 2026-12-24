@@ -60,7 +60,7 @@ def phone(browser, base, theme):
         pg.locator(".card-row", has_text="Weekend in Chefchaouen").first.click()
         pg.wait_for_timeout(900)
         pg.screenshot(path=str(OUT / "phone-email.png"))
-        pg.go_back()
+        pg.evaluate("window.tamurtBack()")
         pg.wait_for_timeout(700)
         pg.locator(".m3-nav-item", has_text="Calendar").click()
         pg.wait_for_timeout(700)

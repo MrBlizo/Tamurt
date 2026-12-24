@@ -493,6 +493,7 @@ export function About() {
       <p className="muted small">Help and feedback: <a href="mailto:welcome.tamurt@proton.me" onClick={(e) => { e.preventDefault(); api.openExternal("mailto:welcome.tamurt@proton.me"); }}>welcome.tamurt@proton.me</a></p>
       {isAndroid ? <ApkUpdatePanel /> : app.boot?.store ? <p className="muted small">Tamurt from the Microsoft Store is updated by the Store.</p> : <UpdatePanel />}
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>
+      <p className="muted small">Free for personal and other noncommercial use (PolyForm Strict License 1.0.0). Copyright 2026 MrBlizo.</p>
       <p className="muted small">Built with Tauri, React, SQLite and the Lucide icon set (ISC licence).</p>
     </section>
   );

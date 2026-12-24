@@ -1,9 +1,9 @@
-**Tamurt 1.9.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 2.0.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.9.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_2.0.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-1.9.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-2.0.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -15,6 +15,32 @@
 - The same tags, filters, signatures and settings on your PC and phone
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### New in 2.0
+**Reminders you can't miss**
+- An event that is about to start comes as a real notification with a sound, on Windows and on Android, also when Tamurt is in the tray or, on the phone, closed.
+- **Join** opens the Zoom, Google Meet or Teams meeting. Snooze it for ten minutes, or dismiss it; what you dismissed doesn't come back.
+
+**Calendar and tasks**
+- Clicking an event shows it to read: when, where, whose calendar, links you can click and the Join button. Editing is one step further.
+- Events over several days show the right time on each day. The month on the phone shows titles.
+- Enter saves a task, a deleted task can be brought back, and a new sub-task keeps its place.
+
+**Android**
+- **Back closes one thing at a time:** a menu, a dialog, what you write, a page. It leaves Tamurt only when nothing is open.
+- Menus are sheets from the bottom with rows a finger can hit, and one tap on Snooze lets you choose the time.
+- Reply, Archive and Mark as read in a notification start at once.
+- Formatting buttons while you write, Tag and Move in the menu of an email, and clearer Files and Snoozed pages.
+
+**Mail**
+- In Gmail, archiving keeps an email's tags, and Undo brings it back.
+- New mail that arrives while Tamurt checks other folders is announced at once.
+- Large emails come in one go instead of in pieces.
+- Reply puts the cursor in the text. Web addresses without a link can be clicked, and Arabic emails run from right to left.
+- Pictures inside an email are no longer listed as attachments.
+- Links that Gmail wraps in its own address no longer count as a scam.
+- Signed emails (S/MIME) from before 1.9 are checked too.
+- Searching a file name also finds older Gmail emails that aren't on this device yet.
 
 ### New in 1.9: 1.7, 1.8 and 1.9 in one update
 **On all your devices**
@@ -77,32 +103,7 @@
 - Fixed on Android: saved files now go to the phone's Downloads, where you can find them.
 - Files saved from an email are marked as coming from the internet, so Windows and Office open them with care, and nothing in Downloads is ever overwritten.
 
-### New in 1.2
-- **Answer meeting invitations:** an invitation shows what, when, where and who, and warns when you already have something at that time. Accept, Maybe or Decline reaches the organizer's calendar and updates yours. A changed event asks again, and a cancelled one can be removed.
-- **Proton Mail** on Windows, through Proton Mail Bridge (needs a paid Proton plan). Tamurt finds a running Bridge by itself.
-- **More providers, with step-by-step help** in Account Setup: Infomaniak, Bluewin, Free, SFR, La Poste, WEB.DE, GMX, T-Online, Posteo, mailbox.org, Libero and Seznam. Yahoo, iCloud, AOL, Fastmail and Zoho now explain where to get an app password.
-- **Attachments on Android:** the Reply buttons no longer cover them. They sit in one row you can swipe, with larger cards.
-
-### New in 1.1
-- **Open files inside Tamurt:** PDF, Word, Excel, PowerPoint, pictures, text, CSV and saved emails, with zoom, search and, on Windows, printing (not for spreadsheets). Each file opens sealed off from the internet and from your mail. Old `.doc` and `.ppt` files still open in another app.
-- **Motion:** on Android, pull to refresh raises the sun over Tamurt's mountains, swipes spread in small tiles, emails grow out of their row, and permanent deletes ask you to hold the button. On Windows, a light touch. It is on from the start; Settings > Look and layout can reduce it.
-- **Arrange the bottom bar** on Android: hold it, then drag. Files, Snoozed and Newsletters can go there too.
-- **Default mail app in Windows:** choose Tamurt in Settings > Notifications and email links on web pages open a new email here.
-- Push mail: on mail servers that often send "still here" signals, a waiting connection could go on forever and skip the regular full check. It now always ends on time.
-- Repeating events sent to Outlook keep their local time when the clocks change. To correct a repeating event made earlier in Tamurt, open it and save it again.
-
-### New in 1.0.3
-- Microsoft Store version: the taskbar, Start menu and Store show the full Tamurt logo, no longer a small logo on a coloured square.
-
-### New in 1.0.2
-- A Microsoft Store version of Tamurt: in it, the Store installs updates, and starting with Windows is set in Windows Settings > Apps > Startup.
-
-### New in 1.0.1
-- Designed emails (newsletters, Outlook mail with black text) stay readable in the dark theme: they keep a light page, as in Thunderbird.
-
-### New in 1.0
-- New mail no longer stops arriving after a Wi-Fi change, a router dropping the connection or light standby; Tamurt reconnects by itself, and also when the network changes.
-- Mail whose new-mail signal came late or got lost now shows within a minute.
-- Android: instant mail like Gmail (on by default, with a silent notice you can hide), and a check for new mail when you open Tamurt.
+### License
+From 2.0 on, Tamurt is free for personal and other noncommercial use, under the [PolyForm Strict License](https://github.com/MrBlizo/tamurt/blob/main/LICENSE). Versions up to 1.9.0 keep the MIT License.
 
 No account, no Tamurt servers, no tracking. [Privacy policy](https://tamurt.app/privacy.html) · Support: welcome.tamurt@proton.me

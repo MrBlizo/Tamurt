@@ -40,6 +40,7 @@ Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.ap
 - Snooze, one-click unsubscribe with a Subscriptions page, and a Files view of every attachment
 - Address book, calendar and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars, sub-tasks and an agenda
 - The same tags, rules, signatures and settings on every device, kept encrypted in your own mailbox
+- Event reminders as notifications with a sound and a Join button for online meetings
 - Quiet hours, a sound for each account, and Reply, Archive and Mark read from the notification
 - Ctrl+K command palette, and a lock with a PIN, Windows Hello or your fingerprint
 - OpenPGP and S/MIME encryption and signatures, a check whether the sender is real, and trackers removed
@@ -67,7 +68,7 @@ npx tauri build --config tauri.ci.conf.json   # installer in target/release/bund
 
 ## Google and Microsoft sign-in
 
-Official builds include Tamurt's own Google sign-in key, so Gmail users click **Sign in with Google** and approve Tamurt in their browser. The key is added at build time from the repository secrets `TAMURT_GOOGLE_CLIENT_ID` and `TAMURT_GOOGLE_CLIENT_SECRET` (and `TAMURT_MS_CLIENT_ID` for Microsoft). If you build Tamurt yourself without them, add your own key in **Settings > Privacy & Security > Sign-in app keys**, or use an app password.
+Official builds include Tamurt's own Google sign-in key, so Gmail users click **Sign in with Google** and approve Tamurt in their browser. The key is added at build time from the repository secrets `TAMURT_GOOGLE_CLIENT_ID` and `TAMURT_GOOGLE_CLIENT_SECRET` (and `TAMURT_MS_CLIENT_ID` for Microsoft). If you build Tamurt yourself without them, add your own key in **Settings > Privacy and security > Sign-in app keys**, or use an app password.
 
 ## Support
 
@@ -75,4 +76,8 @@ Email [welcome.tamurt@proton.me](mailto:welcome.tamurt@proton.me), or report a b
 
 ## Credits
 
-See [CREDITS.md](CREDITS.md). Made by MrBlizo. Licensed under the [MIT License](LICENSE).
+Made by MrBlizo. Tamurt is built with open-source parts, listed in [CREDITS.md](CREDITS.md).
+
+## License
+
+Tamurt is free for personal and other noncommercial use, under the [PolyForm Strict License 1.0.0](LICENSE). You can read the source and use the app; you may not sell it, share changed versions or use it commercially. For anything else, write to [welcome.tamurt@proton.me](mailto:welcome.tamurt@proton.me). Versions up to 1.9.0 were published under the MIT License and keep it.
