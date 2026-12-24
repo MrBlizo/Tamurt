@@ -2,6 +2,7 @@
 
 Run:  python3 tools/website/build.py
 """
+import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +19,11 @@ META = {
     "terms": ("Terms of use - Tamurt", "Tamurt is free for personal and other noncommercial use."),
     "404": ("Page not found - Tamurt", ABOUT),
 }
-MARK = (ROOT / "brand" / "tamurt-logo.svg").read_text()
+
+
+def stamped(name):
+    """The file with a stamp of its content, so a browser never mixes a new page with an old style or script."""
+    return f"{name}?v={hashlib.sha256((OUT / name).read_bytes()).hexdigest()[:8]}"
 
 
 def page(name):
@@ -44,7 +49,7 @@ def page(name):
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.png">
 <link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="{stamped('style.css')}">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body{'' if home else ' class="page"'}>
@@ -66,8 +71,8 @@ def page(name):
 <div><h3>Legal</h3><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a></div>
 </div>
 </footer>
-<script src="scene.js"></script>
-<script src="site.js"></script>
+<script src="{stamped('scene.js')}"></script>
+<script src="{stamped('site.js')}"></script>
 </body>
 </html>
 """
