@@ -1276,3 +1276,9 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 .export-list .check { display: flex; width: 100%; padding-top: 3px; padding-bottom: 3px; } .export-acc { font-weight: 600; padding: 8px 0 3px; }
 .radio-col { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; } .radio-col label { display: flex; gap: 9px; align-items: flex-start; } .radio-col span { display: flex; flex-direction: column; }
 .wrap { overflow-wrap: anywhere; }
+
+/* the table in a narrow list: subject, person and date come first */
+@container list (max-width: 600px) { .msg-list.table :is(.col-junk, .col-thread, .col-unread, .col-read, .col-size, .col-priority, .picker) { display: none; } }
+/* buttons in Settings look like buttons, not like boxes to type in */
+.app:not(.phone-ui) .settings-main .btn:not(.primary, .danger, .on, .split-arrow) { background: var(--sunken); border-color: transparent; font-weight: 550; }
+.app:not(.phone-ui) .settings-main .btn:not(.primary, .danger, .on, .split-arrow):hover:not(:disabled) { background: var(--sel); }

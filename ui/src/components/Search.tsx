@@ -161,6 +161,16 @@ function SearchNotes({ s }: { s: ReturnType<typeof useMailSearch> }) {
   );
 }
 
+const byFile = (q: string) => /(?:^|\s)-?file(?:name)?:\S/i.test(q);
+const FILES_AWAY = "Some older emails aren't on this device in full. Tamurt learns the names of their files when they are opened, or at once with Download on the Files page.";
+
+/** Whether some emails with files haven't been downloaded. */
+function useFilesAway(on: boolean) {
+  const [away, setAway] = useState(false);
+  useEffect(() => { if (on) api.filesNotHere().then((r) => setAway((r || []).length > 0)).catch(() => {}); }, [on]);
+  return away;
+}
+
 function WordHelp({ onPick }: { onPick: (w: string) => void }) {
   return (
     <div className="word-help">
@@ -185,6 +195,7 @@ export function SearchTab({ params, tabId }: { params?: any; tabId: string }) {
   const [fields, setFields] = useState<string[]>(["subject", "from", "to", "body"]);
   const input = useRef<HTMLInputElement>(null);
   const s = useMailSearch(text, fields);
+  const away = useFilesAway(byFile(text));
   const { results } = s;
 
   useEffect(() => { setText(params?.text || ""); }, [params?.text]);
@@ -291,7 +302,7 @@ export function SearchTab({ params, tabId }: { params?: any; tabId: string }) {
                 {saves.recent.map((r) => <div key={r} className="facet-item" onClick={() => setText(r)}><span className="ellipsis">{r}</span></div>)}</div>}
               <WordHelp onPick={add} />
             </>}
-            {text.trim() && !s.busy && !s.serverBusy && filtered.length === 0 && <div className="empty-note">Nothing found. Fewer or shorter words may help, and <button className="link-btn" onClick={() => add("in:anywhere")}>Junk and Trash</button> are only searched when asked.</div>}
+            {text.trim() && !s.busy && !s.serverBusy && filtered.length === 0 && <div className="empty-note">Nothing found. Fewer or shorter words may help, and <button className="link-btn" onClick={() => add("in:anywhere")}>Junk and Trash</button> are only searched when asked.{byFile(text) && away && <> {FILES_AWAY}</>}</div>}
             {filtered.map((m) => <HitRow key={m.id} m={m} words={s.words} selected={sel === m.id} onClick={() => { setSel(m.id); saves.remember(text); }} onDoubleClick={() => actions.openInTab(m)} />)}
             {text.trim() && <SearchNotes s={s} />}
           </div>
@@ -307,6 +318,7 @@ export function SearchTab({ params, tabId }: { params?: any; tabId: string }) {
 /** The phone's search: everything under the search bar, or a page of its own when opened from elsewhere. */
 export function PhoneSearch({ text, setText, onOpen }: { text: string; setText: (t: string) => void; onOpen: (m: SearchHit) => void }) {
   const s = useMailSearch(text);
+  const away = useFilesAway(byFile(text));
   const saves = useSavedSearches();
   const q = text.trim();
   const isSaved = saves.saved.some((x) => x.data.text === q);
@@ -330,6 +342,7 @@ export function PhoneSearch({ text, setText, onOpen }: { text: string; setText: 
           {!isSaved && <button className="link-btn" onClick={() => saves.save(q)}>Save search</button>}</div>}
         {q && s.results.map((m) => <HitRow key={m.id} m={m} words={s.words} onClick={() => { saves.remember(text); onOpen(m); }} />)}
         {q && !s.busy && !s.serverBusy && s.results.length === 0 && <div className="empty-note">Fewer or shorter words may help. <button className="link-btn" onClick={() => setText(toggleWord(text, "in:anywhere"))}>Search Junk and Trash too</button></div>}
+        {q && !s.busy && !s.serverBusy && s.results.length === 0 && byFile(q) && away && <div className="empty-note">{FILES_AWAY}</div>}
         {q && <SearchNotes s={s} />}
       </div>
     </motion.div>
