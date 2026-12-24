@@ -51,14 +51,16 @@ fn ring<T>(f: impl FnOnce(&Ring) -> T) -> T {
 /// The addresses a certificate stands for.
 fn emails_of(c: &X509Ref) -> Vec<String> {
     let mut v: Vec<String> = c.subject_alt_names().map(|s| s.iter().filter_map(|n| n.email().map(|e| e.to_lowercase())).collect()).unwrap_or_default();
-    v.extend(c.subject_name().entries_by_nid(Nid::PKCS9_EMAILADDRESS).filter_map(|e| e.data().as_utf8().ok()).map(|e| e.to_lowercase()));
+    v.extend(c.subject_name().entries_by_nid(Nid::PKCS9_EMAILADDRESS).filter_map(|e| e.data().to_string().ok()).map(|e| e.to_lowercase()));
+    // "boss@uni.ch\0.evil.org" must never pass for boss@uni.ch
+    v.retain(|e| !e.chars().any(char::is_control));
     v.sort();
     v.dedup();
     v
 }
 
 fn name_part(n: &openssl::x509::X509NameRef, order: &[Nid]) -> String {
-    order.iter().find_map(|nid| n.entries_by_nid(*nid).next().and_then(|e| e.data().as_utf8().ok()).map(|s| s.to_string())).unwrap_or_default()
+    order.iter().find_map(|nid| n.entries_by_nid(*nid).next().and_then(|e| e.data().to_string().ok())).unwrap_or_default().replace(char::is_control, "")
 }
 
 fn issuer_of(c: &X509Ref) -> String {
@@ -457,6 +459,16 @@ mod tests {
     fn signed(own: &Own, text: &str, from: &str) -> String {
         let part = format!("Content-Type: text/plain; charset=utf-8\r\n\r\n{text}");
         format!("From: <{from}>\r\nSubject: S\r\nMIME-Version: 1.0\r\nContent-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=\"B\"\r\n\r\n--B\r\n{part}\r\n--B\r\nContent-Type: application/pkcs7-signature; name=\"smime.p7s\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--B--\r\n", b64(&sign(part.as_bytes(), own).unwrap()))
+    }
+
+    #[test]
+    fn a_hidden_zero_in_an_address_fools_nobody() {
+        let mut n = openssl::x509::X509NameBuilder::new().unwrap();
+        n.append_entry_by_nid_with_type(Nid::PKCS9_EMAILADDRESS, "boss@uni.ch\0.evil.org", openssl::asn1::Asn1Type::IA5STRING).unwrap();
+        n.append_entry_by_nid_with_type(Nid::PKCS9_EMAILADDRESS, "real@evil.org", openssl::asn1::Asn1Type::IA5STRING).unwrap();
+        let mut c = openssl::x509::X509::builder().unwrap();
+        c.set_subject_name(&n.build()).unwrap();
+        assert_eq!(emails_of(&c.build()), ["real@evil.org"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Meeting invitations in emails (iCalendar, RFC 5545 and 5546): reads what is being asked,
 //! and writes the answer that the organizer's calendar understands.
 use crate::{commands::AppState, db, zones::ZONES};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::Serialize;
 use tauri::State;
 

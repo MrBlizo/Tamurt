@@ -114,6 +114,7 @@ pub fn read(text: &str) -> Option<(String, Value)> {
 }
 
 /// Every contact of a file that holds several.
+#[cfg(test)]
 pub fn read_all(text: &str) -> Vec<(String, Value)> {
     let mut out = vec![];
     let mut cur = String::new();

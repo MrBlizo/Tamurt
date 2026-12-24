@@ -3,7 +3,7 @@
 use crate::commands::{id_list, move_everywhere};
 use crate::db::{self, err, R};
 use crate::AppState;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
 use tauri::State;
@@ -408,6 +408,7 @@ pub fn free_space(state: State<AppState>, days: i64) -> R<(i64, i64)> {
 mod tests {
     use super::*;
     use crate::db::NewMessage;
+    use rusqlite::params;
 
     fn setup() -> Connection {
         let c = Connection::open_in_memory().unwrap();

@@ -326,7 +326,7 @@ def calendar(app, ctx):
     app.ok("T.set('.cal-toolbar input[placeholder=\"Search events\"]', 'StudentLodge'); await T.sleep(500); const ok = T.text().includes('Visit StudentLodge'); T.set('.cal-toolbar input[placeholder=\"Search events\"]', ''); return ok", "searching events")
     app.ok("""T.rclick('.ev-chip', 'Visit StudentLodge'); await T.menu('Delete'); await T.sleep(400); if (T.all('.dialog').length) T.click(T.all('.dialog-footer .btn', 'Delete')[0]); await T.sleep(800);
               return !T.all('.ev-chip', 'Visit StudentLodge').length""", "deleting an event")
-    app.ok("""T.click('.cal-side button[title="New Calendar"]'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'PhD'); T.click('.dialog-footer .btn.primary'); await T.sleep(800); return T.all('.cal-side', 'PhD').length > 0""", "New Calendar")
+    app.ok("""T.click('.cal-side button[title="New Calendar"]'); await T.menu('New calendar'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'PhD'); T.click('.dialog-footer .btn.primary'); await T.sleep(800); return T.all('.cal-side', 'PhD').length > 0""", "New Calendar")
 
 
 # ---------------------------------------------------------------- 12. tasks

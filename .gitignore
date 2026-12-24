@@ -6,3 +6,5 @@ gen/schemas/
 *.key
 *.key.pub
 .env
+__pycache__/
+*.whl
