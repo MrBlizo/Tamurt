@@ -46,6 +46,7 @@
 - Very large Excel files, and ones saved by some other programs, open now.
 - The Files page says when older emails have files that aren't on this device yet, and downloads them if you want.
 - Pictures inside an email stay in the text when you answer or forward it.
+- Large mailboxes: Tamurt no longer gets slower with every email it stores, and stays quick with 100,000 of them.
 
 ### New in 1.6: clear screens
 - **One action bar on Windows.** Reply, Archive, Delete and the rest are in one place, not repeated around the screen. Choose which buttons it shows, and in which order, with "Arrange this bar" in its ⋯ menu.
