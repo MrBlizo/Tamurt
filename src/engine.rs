@@ -191,10 +191,16 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
         match net::imap_idle_inbox(&c, &acc, left, &stop) {
             Ok(true) => {
                 // the Inbox changed: show it first, the full round follows
-                if let Ok(inc) = net::imap_sync_inbox(&c, &acc) {
-                    announce(app, &c, &acc, inc.ids);
-                    if !inc.changed.is_empty() {
-                        let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
+                match net::imap_sync_inbox(&c, &acc) {
+                    Ok(inc) => {
+                        announce(app, &c, &acc, inc.ids);
+                        if !inc.changed.is_empty() {
+                            let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
+                        }
+                    }
+                    // still counts as new at the next wait: not again and again without a pause
+                    Err(_) => {
+                        pause(Duration::from_secs(30));
                     }
                 }
             }

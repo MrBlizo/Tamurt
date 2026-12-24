@@ -501,12 +501,16 @@ struct Found {
     doc: Doc,
     /// messages written with another code
     foreign: usize,
+    /// UIDNEXT of the folder at this look
+    next: u32,
 }
 
 fn fetch(s: &mut ImapSession, code: &str, make: bool) -> R<Found> {
-    let mut out = Found { path: folder(s, make)?, uids: vec![], doc: Doc::new(), foreign: 0 };
+    let mut out = Found { path: folder(s, make)?, uids: vec![], doc: Doc::new(), foreign: 0, next: 0 };
     let Some(path) = &out.path else { return Ok(out) };
-    if s.select(path).map_err(err)?.exists == 0 {
+    let folder = s.select(path).map_err(err)?;
+    out.next = folder.uid_next.unwrap_or(0);
+    if folder.exists == 0 {
         return Ok(out);
     }
     for f in s.uid_fetch("1:*", "(UID BODY.PEEK[])").map_err(err)?.iter() {
@@ -614,6 +618,7 @@ fn apply(c: &Connection, s: &mut ImapSession, acc: &Account, code: &str, found: 
         write(s, acc, code, found.path.as_deref().unwrap_or(FOLDER), &doc, &found.uids)?;
     }
     db::set_setting(c, "sync.last", &json!(db::now_ms()))?;
+    db::set_setting(c, "sync.seen", &json!(found.next))?;
     Ok(touched)
 }
 
@@ -663,7 +668,7 @@ pub fn end(c: &Connection, erase: bool) -> R<()> {
         }
         let _ = s.logout();
     }
-    c.execute("DELETE FROM settings WHERE key IN ('sync.own','sync.last')", []).map_err(err)?;
+    c.execute("DELETE FROM settings WHERE key IN ('sync.own','sync.last','sync.seen')", []).map_err(err)?;
     c.execute("DELETE FROM sync_base", []).map_err(err)?;
     Ok(())
 }
@@ -764,7 +769,9 @@ fn listen(c: &Connection, acc: &Account) -> R<bool> {
     let idle = s.capabilities().map(|k| k.has_str("IDLE")).unwrap_or(false);
     let _ = s.logout();
     let stop = || RESTART.load(Ordering::Relaxed);
-    net::imap_idle(c, acc, &path, Duration::from_secs(if idle { 600 } else { 40 }), &stop)
+    // a change that came right after the last look counts as well
+    let seen = db::get_setting(c, "sync.seen").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    net::imap_idle(c, acc, &path, seen, Duration::from_secs(if idle { 600 } else { 40 }), &stop)
 }
 
 // ---------------------------------------------------------------- commands
@@ -1098,6 +1105,19 @@ mod tests {
         round(&pc).unwrap();
         assert!(heard.join().unwrap() < Duration::from_secs(10));
         assert_eq!(list(&phone, "snippet")[0]["html"], "Changed");
+
+        // a change that comes between two waits is heard at once, not at the end of the next one
+        round(&phone).unwrap();
+        change(&pc, "snippet", |d| { d["html"] = json!("Between"); true });
+        round(&pc).unwrap();
+        RESTART.store(false, Ordering::Relaxed);
+        let at = std::time::Instant::now();
+        assert!(listen(&phone, &acc).unwrap() && at.elapsed() < Duration::from_secs(5));
+        round(&phone).unwrap();
+        assert_eq!(list(&phone, "snippet")[0]["html"], "Between");
+        change(&pc, "snippet", |d| { d["html"] = json!("Changed"); true });
+        round(&pc).unwrap();
+        round(&phone).unwrap();
 
         // one small message is all that is there, and the folder stays out of the mail list
         let mut s = net::imap_connect(&pc, &acc).unwrap();

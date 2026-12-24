@@ -390,6 +390,26 @@ fn idle_push_reports_new_mail_within_seconds() {
     eprintln!("push arrived after {took:?} (1.5 s of that was waiting before sending)");
 }
 
+/// An email that comes after the Inbox was checked, while the other folders still are, is
+/// announced as soon as the wait starts, not when the wait is over. And it is said only once.
+#[test]
+fn mail_between_the_check_and_the_wait_is_not_missed() {
+    let (c, acc) = need_server!("gap");
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "First"));
+    sync_until_done(&c, &acc);
+    append(&mut a, "INBOX", &mail(2, "In the gap"));
+    let t = Instant::now();
+    assert!(net::imap_idle_inbox(&c, &acc, Duration::from_secs(30), &|| false).unwrap());
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    net::imap_sync_inbox(&c, &acc).unwrap();
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM messages WHERE subject='In the gap'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    let t = Instant::now();
+    // true only when another test wakes everything up meanwhile
+    let again = net::imap_idle_inbox(&c, &acc, Duration::from_secs(4), &|| false).unwrap();
+    assert!(again || t.elapsed() >= Duration::from_secs(3), "nothing new: it waits");
+}
+
 /// Mail whose "new mail" line the IDLE wait never saw (it came between two waits, or the
 /// server was late) is still found at the end of the wait.
 #[test]

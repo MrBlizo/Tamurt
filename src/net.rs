@@ -1800,11 +1800,16 @@ static DOWNLOADS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.
 pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
-    imap_idle(conn, acc, "INBOX", max, stop)
+    // where the Inbox stood at its last check
+    let seen: i64 = conn
+        .query_row("SELECT uid_next FROM folders WHERE account_id=?1 AND upper(remote_path)='INBOX'", [acc.id], |r| r.get(0))
+        .unwrap_or(0);
+    imap_idle(conn, acc, "INBOX", seen as u32, max, stop)
 }
 
-/// The same for any folder.
-pub fn imap_idle(conn: &Connection, acc: &Account, path: &str, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+/// The same for any folder. `seen` is its UIDNEXT at the last check (0: not known): what came in
+/// between that check and now is news too, and the server would never mention it again.
+pub fn imap_idle(conn: &Connection, acc: &Account, path: &str, seen: u32, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let slot = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let generation = wake_generation();
@@ -1812,7 +1817,7 @@ pub fn imap_idle(conn: &Connection, acc: &Account, path: &str, max: Duration, st
     if let (Some(h), Ok(mut w)) = (handle, waiting().lock()) {
         w.insert(slot, h);
     }
-    let r = idle_on(&mut s, path, max, &|| stop() || wake_generation() != generation);
+    let r = idle_on(&mut s, path, seen, max, &|| stop() || wake_generation() != generation);
     if let Ok(mut w) = waiting().lock() {
         w.remove(&slot);
     }
@@ -1823,7 +1828,7 @@ pub fn imap_idle(conn: &Connection, acc: &Account, path: &str, max: Duration, st
     r
 }
 
-fn idle_on(s: &mut ImapSession, path: &str, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+fn idle_on(s: &mut ImapSession, path: &str, seen: u32, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
     let caps = s.capabilities().map_err(err)?;
     if !caps.has_str("IDLE") {
         drop(caps);
@@ -1837,6 +1842,10 @@ fn idle_on(s: &mut ImapSession, path: &str, max: Duration, stop: &dyn Fn() -> bo
     }
     drop(caps);
     let next = s.select(path).map_err(err)?.uid_next.unwrap_or(0);
+    if seen > 0 && next > seen && s.uid_search(format!("UID {seen}:*")).map_err(err)?.iter().any(|&u| u >= seen) {
+        let _ = s.logout();
+        return Ok(true);
+    }
     let started = std::time::Instant::now();
     let mut changed = false;
     // short IDLE turns so a stop request or the time limit is noticed, and a connection
