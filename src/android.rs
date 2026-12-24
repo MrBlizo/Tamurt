@@ -84,10 +84,10 @@ pub fn notify(m: &crate::send::NewMailItem, title: &str, body: &str, buttons: bo
 
 /// A button of a notification (MailActions.kt), often with Tamurt closed.
 #[no_mangle]
-pub extern "system" fn Java_com_mrblizo_tamurt_Native_mailAction<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>, id: jint, what: JString<'a>, text: JString<'a>) -> JString<'a> {
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_mailAction<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>, id: jint, what: JString<'a>, text: JString<'a>, token: JString<'a>) -> JString<'a> {
     let mut s = |j: &JString| -> String { env.get_string(j).map(|s| s.into()).unwrap_or_default() };
-    let (path, what, text) = (s(&path), s(&what), s(&text));
-    let r = std::panic::catch_unwind(|| crate::notify::act_and_wait(std::path::Path::new(&path), id as i64, &what, &text))
+    let (path, what, text, token) = (s(&path), s(&what), s(&text), s(&token));
+    let r = std::panic::catch_unwind(|| crate::notify::act_and_wait(std::path::Path::new(&path), id as i64, &what, &text, &token))
         .unwrap_or_else(|_| Err("Something went wrong. Open Tamurt to do it there.".into()));
     env.new_string(r.err().unwrap_or_default()).unwrap_or_default()
 }
@@ -105,6 +105,58 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_checkMail(mut env: JNIEnv,
         .and_then(|r| r.map_err(|e| eprintln!("background check: {e}")).ok())
         .map(|n| n as jint)
         .unwrap_or(-1)
+}
+
+/// An event reminder with its buttons (Join, Snooze, Dismiss). Not shown while Tamurt is on the screen.
+pub fn remind(d: &crate::remind::Due, text: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let (key, title, text, join) = (env.new_string(&d.key)?, env.new_string(&d.title)?, env.new_string(text)?, env.new_string(&d.join)?);
+        env.call_static_method(
+            class,
+            "remind",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[JValue::Object(&key), JValue::Object(&title), JValue::Object(&text), JValue::Object(&join)],
+        )?;
+        Ok(())
+    })
+}
+
+/// Takes a reminder's notification away (it was answered inside Tamurt).
+pub fn remind_done(key: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let k = env.new_string(key)?;
+        env.call_static_method(class, "remindDone", "(Ljava/lang/String;)V", &[JValue::Object(&k)])?;
+        Ok(())
+    })
+}
+
+/// Asks Android to wake Tamurt when the next reminder is due (0: none).
+pub fn alarm_at(ms: i64) -> Result<(), String> {
+    static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+    if LAST.swap(ms, std::sync::atomic::Ordering::SeqCst) == ms {
+        return Ok(());
+    }
+    with_notifier(|env, class| {
+        env.call_static_method(class, "alarmAt", "(J)V", &[JValue::Long(ms)])?;
+        Ok(())
+    })
+}
+
+/// The alarm rang (MailActions.kt ReminderReceiver), or a reminder's button was pressed.
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_reminders<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>, key: JString<'a>, what: JString<'a>) {
+    let mut s = |j: &JString| -> String { env.get_string(j).map(|s| s.into()).unwrap_or_default() };
+    let (path, key, what) = (s(&path), s(&key), s(&what));
+    let r = std::panic::catch_unwind(|| {
+        let p = std::path::Path::new(&path);
+        if !key.is_empty() {
+            crate::remind::act(&crate::db::open(p)?, crate::app_handle(), &key, &what)?;
+        }
+        crate::remind::once(p)
+    });
+    if let Ok(Err(e)) = r {
+        eprintln!("reminders: {e}");
+    }
 }
 
 /// Tells the Kotlin side where Tamurt's database is, for the background check.

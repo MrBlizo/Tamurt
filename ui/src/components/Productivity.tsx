@@ -4,15 +4,21 @@ import { isAndroid } from "../util";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
-  AlarmClock, BellOff, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, Fingerprint, ScanFace, ShieldCheck, Undo2,
+  AlarmClock, ArrowLeft, BellOff, MoreVertical, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, Fingerprint, ScanFace, ShieldCheck, Undo2,
 } from "lucide-react";
 import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
 import { FileGlyph, openFiles } from "./Viewer";
 import { tell, useApp } from "../store";
 import { useMailActions } from "../mailActions";
-import { MenuItem } from "./Menu";
+import { MenuItem, menuAt } from "./Menu";
 import { Dialog, Field, Toggle } from "./Dialog";
-import { accountColor, fmtDate, fmtSize } from "../util";
+import { accountColor, fmtDate, fmtSize, usePhone } from "../util";
+
+/** The icon beside a page's name; on a phone, an arrow that leads back. */
+function ToolBack({ icon }: { icon: React.ReactNode }) {
+  const app = useApp();
+  return usePhone() ? <button className="m3-icon" title="Back" onClick={() => app.closeTab(app.active)}><ArrowLeft size={22} /></button> : <>{icon}</>;
+}
 
 // ------------------------------------------------------------------ times
 
@@ -85,24 +91,25 @@ export function SnoozedTab() {
   const app = useApp();
   const actions = useMailActions();
   const { menu } = useSnooze();
+  const phone = usePhone();
   const [list, setList] = useState<MsgHeader[] | null>(null);
   useEffect(() => { api.snoozed().then(setList).catch(() => setList([])); }, [app.dataVersion]);
   return (
     <div className="tool-page">
-      <div className="tool-head"><AlarmClock size={20} /><h2>Snoozed</h2><span className="muted">Emails you put aside. Each one comes back to the top of its folder, unread, at its time.</span></div>
+      <div className="tool-head"><ToolBack icon={<AlarmClock size={20} />} /><h2>Snoozed</h2><span className="muted">Emails you put aside. Each one comes back to the top of its folder, unread, at its time.</span></div>
       {list === null ? <div className="muted pad">Loading...</div> : !list.length ? (
-        <div className="empty-state"><AlarmClock size={34} /><div>Nothing is snoozed.</div><div className="muted small">Right-click an email, or use the clock button above it, to snooze it.</div></div>
+        <div className="empty-state"><AlarmClock size={34} /><div>Nothing is snoozed.</div><div className="muted small">{phone ? "Open an email and choose Snooze in its menu." : "Right-click an email, or use the clock button above it, to snooze it."}</div></div>
       ) : (
         <div className="tool-list" role="list">
           {list.map((m) => (
-            <div key={m.id} className="tool-row" role="listitem" onDoubleClick={() => actions.openInTab(m)}>
+            <div key={m.id} className="tool-row snoozed-row" role="listitem" onDoubleClick={() => actions.openInTab(m)}>
               <div className="grow ellipsis">
                 <div className="ellipsis"><b>{m.fromName || m.fromAddr}</b> <span className="muted">· {app.folderName(m.folderId)}</span></div>
                 <div className="ellipsis">{m.subject || "(no subject)"}</div>
               </div>
               <span className="snooze-when" title={new Date(m.snoozeUntil).toLocaleString()}><AlarmClock size={13} /> {whenText(m.snoozeUntil)}</span>
               <button className="btn small" onClick={() => actions.openInTab(m)}>Open</button>
-              <button className="btn small" onClick={(e) => import("./Menu").then(({ menuAt }) => menuAt(e.currentTarget as HTMLElement, menu([m])))}>Change</button>
+              <button className="btn small" onClick={(e) => menuAt(e.currentTarget, menu([m]))}>Change</button>
               <button className="btn small" onClick={async () => { await api.snooze([m.id], 0); app.invalidate(); }}>Back now</button>
             </div>
           ))}
@@ -193,7 +200,7 @@ export function SubscriptionsTab() {
   };
   return (
     <div className="tool-page">
-      <div className="tool-head"><MailMinus size={20} /><h2>Subscriptions</h2><span className="muted">Newsletters and mailing lists that send you email, and a way out of each.</span></div>
+      <div className="tool-head"><ToolBack icon={<MailMinus size={20} />} /><h2>Subscriptions</h2><span className="muted">Newsletters and mailing lists that send you email, and a way out of each.</span></div>
       <AccountPicker value={account} onChange={setAccount} />
       <div className="tool-bar">
         <div className="tool-search"><Search size={14} /><input placeholder="Find a sender" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -259,11 +266,14 @@ export function FilesTab() {
     const t = setTimeout(() => api.attachmentsList(q, 2000).then(setList).catch(() => setList([])), 150);
     return () => clearTimeout(t);
   }, [q, app.dataVersion]);
+  const phone = usePhone();
+  const save = async (f: FileRow) => { try { const p = await api.saveAttachment(f.id, false); if (p) app.toast(`Saved to ${p}`, "ok"); } catch (e) { app.toast(errText(e), "error"); } };
+  const toMail = (f: FileRow) => actions.openInTab({ id: f.messageId, subject: f.subject } as MsgHeader);
   const docRe = /(pdf|word|document|sheet|excel|presentation|powerpoint|text|rtf|opendocument)/;
   const shown = (list || []).filter((f) => account === null || f.accountId === account).filter((f) => kind === "all" || (kind === "images" ? isImage(f.mime) : kind === "docs" ? docRe.test(f.mime) || /\.(pdf|docx?|xlsx?|pptx?|txt|odt|ods|csv)$/i.test(f.filename) : !isImage(f.mime) && !docRe.test(f.mime)));
   return (
     <div className="tool-page">
-      <div className="tool-head"><Paperclip size={20} /><h2>Files</h2><span className="muted">The attachments in your email, newest first.</span></div>
+      <div className="tool-head"><ToolBack icon={<Paperclip size={20} />} /><h2>Files</h2><span className="muted">The attachments in your email, newest first.</span></div>
       <AccountPicker value={account} onChange={setAccount} />
       <div className="tool-bar">
         <div className="tool-search"><Search size={14} /><input placeholder="File name, sender or subject" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -289,9 +299,10 @@ export function FilesTab() {
                 <div className="ellipsis"><b>{f.filename}</b> <span className="muted small">{fmtSize(f.size)}</span></div>
                 <div className="muted small ellipsis">{f.from} · {f.subject || "(no subject)"} · {fmtDate(f.date, "short")}</div>
               </div>
+              {phone ? <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [{ label: "Open", onClick: () => openFiles(shown, i) }, { label: "Save to Downloads", onClick: () => save(f) }, { label: "Show the email", onClick: () => toMail(f) }])}><MoreVertical size={20} /></button> : <>
               <button className="btn small" onClick={(e) => openFiles(shown, i, e.currentTarget.closest(".file-row"))}>Open</button>
-              <button className="btn small" onClick={async () => { try { const p = await api.saveAttachment(f.id, false); if (p) app.toast(`Saved to ${p}`, "ok"); } catch (e) { app.toast(errText(e), "error"); } }}>Save</button>
-              <button className="btn small" onClick={() => actions.openInTab({ id: f.messageId, subject: f.subject } as MsgHeader)}>Email</button>
+              <button className="btn small" onClick={() => save(f)}>Save</button>
+              <button className="btn small" onClick={() => toMail(f)}>Email</button></>}
             </div>
           ))}
         </div>

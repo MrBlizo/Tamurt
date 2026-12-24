@@ -279,7 +279,7 @@ export function SearchTab({ params, tabId }: { params?: any; tabId: string }) {
           {(people.length > 0 || events.length > 0) && (
             <div className="search-extra">
               {people.map((p) => <span key={p.id} className="addr-pill" onClick={() => actions.newMessage(undefined, [`${p.data.displayName} <${p.data.email}>`])} title="Write an email"><Users size={12} /> {p.data.displayName}</span>)}
-              {events.map((e) => <span key={e.id} className="addr-pill" onClick={() => app.openDialog("event", { event: e })}><CalendarDays size={12} /> {e.data.title} · {new Date(e.data.start).toLocaleDateString()}</span>)}
+              {events.map((e) => <span key={e.id} className="addr-pill" onClick={() => app.openDialog("eventView", { event: e })}><CalendarDays size={12} /> {e.data.title} · {new Date(e.data.start).toLocaleDateString()}</span>)}
             </div>
           )}
           {text.trim() && results.length > 0 && <div className="timeline">

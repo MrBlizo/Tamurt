@@ -463,3 +463,44 @@
 .phone-ui .ab-detail { flex: 1; } .phone-ui .ab-back { display: inline-flex !important; margin: 8px; align-self: flex-start; }
 .phone-ui .task-row :is(.tc-prio, .tc-pct, .tc-cal) { display: none; } .phone-ui .task-row .tc-title { flex: 1; min-width: 0; }
 .phone-ui .msg-pane { min-width: 0; }
+
+/* ---------------------------------------------------------------- menus: a sheet from the bottom */
+.phone-ui .menu-scrim { z-index: 1000; position: fixed; }
+.phone-ui .menu-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1001; max-height: 78%; display: flex; flex-direction: column; background: var(--m3-low); border-radius: 28px 28px 0 0; padding: 8px 0 14px; box-shadow: 0 -8px 32px rgba(0,0,0,.3); }
+.phone-ui .menu-rows { overflow-y: auto; animation: m3-in-up .22s var(--m3-ease-out); }
+.phone-ui .menu-sheet .menu-item { width: 100%; min-height: 52px; border: 0; background: none; border-radius: 0; gap: 14px; padding: 6px 24px; font-size: 16px; color: var(--text); text-align: left; white-space: normal; }
+.phone-ui .menu-sheet .menu-item:active { background: var(--m3-container-high); }
+.phone-ui .menu-sheet .menu-item:disabled { opacity: .4; }
+.phone-ui .menu-sheet .menu-item.checked { color: var(--m3-on-pill); font-weight: 600; }
+.phone-ui .menu-sheet .menu-shortcut { font-size: 14px; }
+.phone-ui .menu-sheet .menu-sep { margin: 6px 24px; background: var(--m3-outline); }
+.phone-ui .menu-sheet .menu-header { padding: 12px 24px 4px; font-size: 13px; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.phone-ui .menu-sheet .tag-dot { width: 14px; height: 14px; }
+.phone-ui .menu-up { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 22px; border: 0; background: none; color: var(--text); font-size: 18px; font-weight: 600; text-align: left; }
+/* the bottom bar makes room for the keyboard */
+.phone-ui.keyboard .m3-navbar { display: none; }
+.phone-ui .m3-accounts { max-height: calc(100% - 24px); }
+/* a message with Undo lifts the big button, which stays up a moment longer: a late tap on Undo must not write an email */
+.phone-ui .m3-fab { transition: bottom .24s var(--m3-ease) 1s; }
+.phone-ui:has(.toast) .m3-fab { bottom: 86px; transition-delay: 0s; }
+.phone-ui.keyboard .m3-fab { display: none; }
+
+/* ---------------------------------------------------------------- Files, Snoozed, Newsletters */
+.phone-ui .tool-head { padding: 8px 16px 4px 6px; gap: 2px; } .phone-ui .tool-head h2 { font-size: 22px; font-weight: 400; } .phone-ui .tool-head .muted { margin: 0 0 6px 14px; font-size: 14px; }
+.phone-ui .tool-bar { flex-wrap: wrap; padding: 6px 16px 10px; } .phone-ui .tool-search { max-width: none; flex-basis: 100%; border-radius: 24px; padding: 0 14px; background: var(--m3-container); border: 0; }
+.phone-ui .tool-search input { min-height: 46px; } .phone-ui .tool-bar .seg { width: 100%; } .phone-ui .tool-bar .seg button { flex: 1; height: 38px; padding: 0 6px; }
+.phone-ui .files-away { margin: 0 16px 10px; border-radius: 14px; background: var(--m3-container); font-size: 14px; }
+.phone-ui .tool-list { padding-bottom: 24px; }
+.phone-ui .tool-row { padding: 10px 16px; min-height: 64px; gap: 14px; border: 0; }
+.phone-ui .file-row { padding-right: 4px; } .phone-ui .file-row .grow > :first-child { display: flex; gap: 8px; align-items: baseline; } .phone-ui .file-row b { font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; } .phone-ui .file-row .small { font-size: 13px; flex: none; } .phone-ui .file-row .grow > .small { display: block; }
+.phone-ui .snoozed-row { flex-wrap: wrap; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--m3-outline); } .phone-ui .snoozed-row > .grow { flex: 1 0 100%; font-size: 15px; line-height: 1.45; } .phone-ui .snoozed-row .snooze-when { flex: 1; } .phone-ui .snoozed-row .btn { padding: 0 14px; }
+
+/* ---------------------------------------------------------------- the month on a phone: titles, not cut times */
+.phone-ui .mv-head { grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 0; } .phone-ui .mv-head div { padding: 6px 0; text-align: center; font-weight: 600; }
+.phone-ui .mv-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.phone-ui .mv-cell { padding: 2px 1px; min-width: 0; } .phone-ui .mv-date { justify-content: center; font-size: 13px; } .phone-ui .mv-date .wk { display: none; }
+.phone-ui .mv-cell .ev-chip { font-size: 10.5px; line-height: 15px; padding: 0 3px !important; border-radius: 4px !important; box-shadow: none; pointer-events: none; } .phone-ui .mv-cell .ev-chip svg { display: none; } .phone-ui .mv-cell .ev-name { text-overflow: clip; } .phone-ui .mv-cell .more { font-size: 10px; text-align: center; }
+/* reminders and events to read are cards at the bottom */
+.phone-ui .ev-line { font-size: 16px; gap: 16px; padding: 7px 0; } .phone-ui .ev-line small { font-size: 14px; }
+.phone-ui .event-view .dialog-footer .btn { flex: 1; justify-content: center; } .phone-ui .event-view .dialog-footer > .grow { display: none; }
+.phone-ui .alarm-do { margin: 0; width: 100%; } .phone-ui .alarm-do .btn { flex: 1; justify-content: center; }

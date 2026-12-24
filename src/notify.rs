@@ -127,10 +127,16 @@ pub fn act(c: &Connection, id: i64, what: &str, text: &str) -> R<i64> {
 }
 
 /// The same with Tamurt closed (Android): stays until the mail servers have the change.
+/// Android may run a button twice (at once, and again from its own queue), so each press has a
+/// token, and its work is done once.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub fn act_and_wait(path: &std::path::Path, id: i64, what: &str, text: &str) -> R<()> {
+pub fn act_and_wait(path: &std::path::Path, id: i64, what: &str, text: &str, token: &str) -> R<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let c = db::open(path)?;
-    let account = act(&c, id, what, text)?;
+    let account = {
+        let _one = ONE.lock().map_err(err)?;
+        if first_time(&c, token)? { act(&c, id, what, text)? } else { 0 }
+    };
     if what == "reply" {
         for (_, _, r) in send::send_due(&c)? {
             r.map_err(|e| format!("Your reply waits in the Outbox and Tamurt will try again: {e}"))?;
@@ -143,6 +149,21 @@ pub fn act_and_wait(path: &std::path::Path, id: i64, what: &str, text: &str) -> 
         let _ = app.emit("mail-changed", serde_json::json!({ "accountId": account, "folderIds": [] }));
     }
     Ok(())
+}
+
+/// Remembers the last presses; false when this one was done already.
+fn first_time(c: &Connection, token: &str) -> R<bool> {
+    let mut done: Vec<String> = db::get_setting(c, "notify.pressed").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    if token.is_empty() {
+        return Ok(true);
+    }
+    if done.iter().any(|t| t == token) {
+        return Ok(false);
+    }
+    done.push(token.to_string());
+    let from = done.len().saturating_sub(40);
+    db::set_setting(c, "notify.pressed", &serde_json::json!(done[from..]))?;
+    Ok(true)
 }
 
 fn mark_read(c: &Connection, id: i64) -> R<()> {
@@ -244,6 +265,7 @@ pub fn windows_toast(app: &tauri::AppHandle, m: &NewMailItem, ch: &Choice) -> Re
     };
     let (handle, id, folder) = (app.clone(), m.id, m.folder_id);
     let mut t = Toast::new(&app_id(app)).title(&title).text1(lines.next().unwrap_or("")).text2(lines.next().unwrap_or("")).sound(sound);
+    toasts_shown();
     if ch.preview {
         t = t.add_button("Reply", "reply").add_button("Archive", "archive").add_button("Mark as read", "read");
     }
@@ -251,6 +273,7 @@ pub fn windows_toast(app: &tauri::AppHandle, m: &NewMailItem, ch: &Choice) -> Re
         let what = button.unwrap_or_default();
         match what.as_str() {
             "read" | "archive" => {
+                stay_away();
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     let Some(path) = h.try_state::<crate::commands::AppState>().map(|s| s.db_path.clone()) else { return };
@@ -271,6 +294,81 @@ pub fn windows_toast(app: &tauri::AppHandle, m: &NewMailItem, ch: &Choice) -> Re
     })
     .show()
     .map_err(|e| e.to_string())
+}
+
+/// An event reminder. It stays on the screen until it is answered, as Windows does for calendars.
+#[cfg(windows)]
+pub fn windows_reminder(app: &tauri::AppHandle, d: &crate::remind::Due, text: &str) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+    use tauri_winrt_notification::{Scenario, Sound, Toast};
+    let (handle, key, join) = (app.clone(), d.key.clone(), d.join.clone());
+    let mut t = Toast::new(&app_id(app)).title(&d.title).text1(text).scenario(Scenario::Reminder).sound(Some(Sound::Reminder));
+    if !join.is_empty() {
+        t = t.add_button("Join", "join");
+    }
+    t = t.add_button("Snooze 10 min", "snooze").add_button("Dismiss", "dismiss");
+    toasts_shown();
+    t.on_activated(move |button| {
+        let what = button.unwrap_or_default();
+        if what.is_empty() {
+            crate::tray::show(&handle);
+            let _ = handle.emit("open-calendar", ());
+            return Ok(());
+        }
+        stay_away();
+        let (h, key, join) = (handle.clone(), key.clone(), join.clone());
+        std::thread::spawn(move || {
+            if what == "join" {
+                if let Err(e) = crate::commands::open_external(join) {
+                    eprintln!("join: {e}");
+                }
+            }
+            let Some(path) = h.try_state::<crate::commands::AppState>().map(|s| s.db_path.clone()) else { return };
+            if let Err(e) = db::open(&path).and_then(|c| crate::remind::act(&c, Some(&h), &key, &what)) {
+                eprintln!("reminder button: {e}");
+            }
+        });
+        Ok(())
+    })
+    .show()
+    .map_err(|e| e.to_string())
+}
+
+// Pressing a button of a notification also starts the packaged app a second time (Windows does
+// that for every app from the Store). That start must not bring the window up, so buttons that
+// do their work in the background leave a note for the single-instance handler (lib.rs).
+#[cfg(windows)]
+static AWAY_UNTIL: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+#[cfg(windows)]
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+fn stay_away() {
+    AWAY_UNTIL.store(db::now_ms() + 5000, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+fn toasts_shown() {
+    SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Brings the window up for a second start of Tamurt, unless a notification's button caused it.
+#[cfg(desktop)]
+pub fn second_start(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            // the button's own message can come a moment after the second start
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            if db::now_ms() > AWAY_UNTIL.load(std::sync::atomic::Ordering::SeqCst) {
+                let h = app.clone();
+                let _ = app.run_on_main_thread(move || crate::tray::show(&h));
+            }
+        });
+        return;
+    }
+    crate::tray::show(app);
 }
 
 /// The name Windows knows Tamurt by: the Store package's own, or the installer's.

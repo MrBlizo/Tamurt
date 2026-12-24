@@ -13,5 +13,8 @@ object Native {
   @JvmStatic external fun checkMail(dbPath: String): Int
 
   /** A notification's button ("reply", "archive", "read"); returns what went wrong, or "". */
-  @JvmStatic external fun mailAction(dbPath: String, id: Int, what: String, text: String): String
+  @JvmStatic external fun mailAction(dbPath: String, id: Int, what: String, text: String, token: String): String
+
+  /** Announces the event reminders that are due and sets the next alarm; first answers one, when `key` says which. */
+  @JvmStatic external fun reminders(dbPath: String, key: String, what: String)
 }

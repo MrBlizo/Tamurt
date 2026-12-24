@@ -77,6 +77,9 @@ export interface SenderCheck { verdict: "" | "good" | "bad" | "open"; domain: st
 export interface Cert { id: number; own: boolean; email: string; name: string; issuer: string; until: number; fingerprint: string }
 export interface Copies { keep: number; extra: number[]; folderId: number; from: string; subject: string; date: number; size: number }
 
+/** An event that asks for attention now (src/remind.rs). */
+export interface Reminder { key: string; title: string; start: number; end: number; allDay: boolean; location: string; join: string }
+
 export const api = {
   smimeList: () => invoke<Cert[]>("smime_list"),
   smimeImport: (dataB64: string, password: string) => invoke<Cert>("smime_import", { dataB64, password }),
@@ -171,7 +174,10 @@ export const api = {
   defaultMailApp: () => invoke<string>("default_mail_app"),
   openDefaultApps: () => invoke("open_default_apps"),
   pauseAccount: (id: number, paused: boolean) => invoke<Record<string, any>>("pause_account", { id, paused }),
-  takeShared: () => invoke<{ openMessage?: number; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
+  remindersDue: () => invoke<Reminder[]>("reminders_due"),
+  /** until: when they come back; below 0 they are dismissed. */
+  remindersSet: (keys: string[], until: number) => invoke<void>("reminders_set", { keys, until }),
+  takeShared: () => invoke<{ openMessage?: number; openCalendar?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),

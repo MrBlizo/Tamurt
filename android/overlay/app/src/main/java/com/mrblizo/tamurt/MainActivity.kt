@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -38,6 +40,7 @@ class MainActivity : TauriActivity() {
     ) {
       ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
+    openCalendar(intent)
     Notifier.schedule(this, Notifier.backgroundOn(this))
     if (Notifier.instantOn(this)) Notifier.startInstant(this)
   }
@@ -46,5 +49,46 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: android.content.Intent) {
     super.onNewIntent(intent)
     Notifier.receiveShare(this, intent)
+    openCalendar(intent)
+  }
+
+  // ---------------------------------------------------------------- the Back key
+
+  private var page: WebView? = null
+
+  /** The interface closes what is open (ui/src/back.ts); with nothing open, Tamurt goes to the background. */
+  private val back = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      val w = page
+      if (w == null) {
+        moveTaskToBack(true)
+        return
+      }
+      w.evaluateJavascript("!!(window.tamurtBack && window.tamurtBack())") { closed -> if (closed != "true") moveTaskToBack(true) }
+    }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    page = webView
+  }
+
+  override fun onResume() {
+    super.onResume()
+    Notifier.onScreen = true
+    Notifier.tidy(applicationContext)
+    // the last one added is asked first
+    back.remove()
+    onBackPressedDispatcher.addCallback(this, back)
+  }
+
+  override fun onPause() {
+    Notifier.onScreen = false
+    super.onPause()
+  }
+
+  /** A reminder was tapped: the interface asks for this when it is ready (takeShared). */
+  private fun openCalendar(i: android.content.Intent?) {
+    if (i?.action == Notifier.OPEN_CALENDAR) Notifier.askCalendar()
   }
 }

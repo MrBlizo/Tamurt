@@ -52,6 +52,9 @@ perms = [
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     # only for scanning the code that moves accounts from a computer; asked for at that moment
     "android.permission.CAMERA",
+    # event reminders ring on the minute, also after a restart of the phone
+    "android.permission.USE_EXACT_ALARM",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
 ]
 lines = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in m)
 if "android.hardware.camera" not in m:
@@ -72,6 +75,14 @@ SERVICE = """        <service
         <receiver
             android:name=".MailActionReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 """
 if ".MailService" not in m:
     if "</application>" not in m:

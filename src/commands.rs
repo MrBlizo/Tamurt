@@ -449,21 +449,50 @@ pub(crate) fn flag_everywhere(c: &Connection, ids: &[i64], op: &'static str) {
     }
 }
 
-/// Moves one message to a local folder. When that folder already has a copy
-/// (Gmail's All Mail holds every message), the moved row is dropped instead of doubled.
-fn local_move(c: &Connection, id: i64, folder: i64) -> R<()> {
-    let twin: Option<i64> = c
+/// Moves one message to a local folder and keeps its id, so Undo still finds it. When that
+/// folder already has a copy (Gmail's All Mail holds every message), the moved row takes the
+/// copy's place: its number on the server, and the tags, pin and note either of them had.
+pub(crate) fn local_move(c: &Connection, id: i64, folder: i64) -> R<()> {
+    let from: i64 = c.query_row("SELECT folder_id FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+    if from == folder {
+        return Ok(());
+    }
+    type Twin = (i64, i64, String, i64, i64);
+    let twin: Option<Twin> = c
         .query_row(
-            "SELECT t.id FROM messages m JOIN messages t ON t.account_id=m.account_id AND t.message_id=m.message_id AND t.id<>m.id \
+            "SELECT t.id, t.remote_uid, t.tags, t.pinned, t.muted FROM messages m JOIN messages t ON t.message_id=m.message_id AND t.account_id=m.account_id AND t.id<>m.id \
              WHERE m.id=?1 AND m.message_id<>'' AND t.folder_id=?2 LIMIT 1",
             params![id, folder],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .ok();
-    if twin.is_some() {
-        c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(err)?;
-    } else {
-        c.execute("UPDATE messages SET folder_id=?2, remote_uid=0 WHERE id=?1", params![id, folder]).map_err(err)?;
+    let (uid, tags, pinned, muted) = match &twin {
+        Some((t, uid, tags, pinned, muted)) => {
+            c.execute("DELETE FROM messages WHERE id=?1", [t]).map_err(err)?;
+            (*uid, tags.clone(), *pinned, *muted)
+        }
+        None => (0, String::new(), 0, 0),
+    };
+    let own: String = c.query_row("SELECT tags FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+    let mut all = db::split_tags(&own);
+    all.extend(db::split_tags(&tags));
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|t| seen.insert(t.clone()));
+    c.execute(
+        "UPDATE messages SET folder_id=?2, remote_uid=?3, tags=?4, pinned=MAX(pinned, ?5), muted=MAX(muted, ?6) WHERE id=?1",
+        params![id, folder, uid, all.join(","), pinned, muted],
+    )
+    .map_err(err)?;
+    // Gmail takes an email out of All Mail when it goes to the Trash or to Spam
+    let role: String = c.query_row("SELECT role FROM folders WHERE id=?1", [folder], |r| r.get(0)).unwrap_or_default();
+    if matches!(role.as_str(), "trash" | "junk") {
+        c.execute(
+            "DELETE FROM messages WHERE id<>?1 AND message_id<>'' AND message_id=(SELECT message_id FROM messages WHERE id=?1) \
+             AND account_id=(SELECT a.id FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=?1 AND lower(a.in_host) IN ('imap.gmail.com','imap.googlemail.com')) \
+             AND folder_id IN (SELECT id FROM folders WHERE role='archive')",
+            [id],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -551,7 +580,12 @@ pub fn set_tags(state: State<AppState>, ids: Vec<i64>, tag: Option<String>, mode
             }
             _ => {}
         }
-        c.execute("UPDATE messages SET tags=?2 WHERE id=?1", params![id, list.join(",")]).map_err(err)?;
+        // the same email in other folders (Gmail's Inbox and All Mail) has the same tags
+        c.execute(
+            "UPDATE messages SET tags=?2 WHERE id=?1 OR (message_id<>'' AND message_id=(SELECT message_id FROM messages WHERE id=?1) AND account_id=(SELECT account_id FROM messages WHERE id=?1))",
+            params![id, list.join(",")],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -1554,6 +1588,33 @@ mod tests {
     }
 
     #[test]
+    fn archiving_in_gmail_keeps_the_id_and_the_tags() {
+        use crate::db;
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        c.execute("INSERT INTO accounts(id,name,kind,in_host) VALUES(1,'a','imap','imap.gmail.com')", []).unwrap();
+        c.execute("INSERT INTO folders(id,account_id,name,role) VALUES(1,1,'Inbox','inbox'),(3,1,'All Mail','archive'),(4,1,'Trash','trash')", []).unwrap();
+        let add = |folder: i64, uid: i64| {
+            db::insert_message(&c, &db::NewMessage { folder_id: folder, account_id: 1, message_id: "<a@x>".into(), remote_uid: uid, subject: "Room".into(), date: 1, ..Default::default() }).unwrap()
+        };
+        let row = |id: i64| c.query_row("SELECT folder_id, remote_uid, tags FROM messages WHERE id=?1", [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)));
+        let (inbox, all) = (add(1, 7), add(3, 900));
+        c.execute("UPDATE messages SET tags='work' WHERE id=?1", [inbox]).unwrap();
+        c.execute("UPDATE messages SET tags='work,later' WHERE id=?1", [all]).unwrap();
+        super::local_move(&c, inbox, 3).unwrap();
+        assert_eq!(row(inbox).unwrap(), (3, 900, "work,later".into()), "the same email, now the one in All Mail");
+        assert!(row(all).is_err(), "not listed twice");
+        // Undo: the id the interface remembers still works
+        super::local_move(&c, inbox, 1).unwrap();
+        assert_eq!(row(inbox).unwrap(), (1, 0, "work,later".into()));
+        // to the Trash: gone from All Mail at once, as Gmail does
+        let all = add(3, 900);
+        super::local_move(&c, inbox, 4).unwrap();
+        assert!(row(all).is_err());
+        assert_eq!(row(inbox).unwrap().0, 4);
+    }
+
+    #[test]
     fn signature_pictures_are_left_out_of_files() {
         use super::is_signature_picture as sig;
         assert!(sig("image001.png", "image/png", 5_600));
@@ -1587,6 +1648,9 @@ pub struct Shared {
     /// a notification was tapped: show this email instead of starting one
     #[serde(rename = "openMessage")]
     pub open_message: i64,
+    /// an event reminder was tapped: show the calendar
+    #[serde(rename = "openCalendar")]
+    pub open_calendar: bool,
 }
 
 /// Android's Share > Tamurt, and mailto: links on Android and Windows: what came in since the last call, once.
@@ -1606,7 +1670,7 @@ fn read_shared(json: &str) -> Shared {
     use base64::Engine;
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let strs = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), ..Default::default() };
+    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
     for f in v["files"].as_array().into_iter().flatten() {
         let (path, name) = (f["path"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file").to_string());
         match std::fs::read(path) {

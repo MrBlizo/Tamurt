@@ -1,3 +1,4 @@
+import { LEVEL, useBack } from "../back";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, BadgeCheck, Check, Palette, PenLine, Lock, CalendarDays, Search, Play, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
@@ -237,6 +238,7 @@ export function SettingsTab({ params }: { params?: any }) {
   useEffect(() => { if (asked) { setSec(asked); setQ(""); } }, [asked, params?.n]);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [sec]);
   const nav = NAV.filter((n) => !(phone && n.key === "shortcuts"));
+  useBack(phone && app.active === "settings" && (!!sec || !!q), () => { setSec(null); setQ(""); }, LEVEL.pane);
 
   const quickLook = <>
     <Row label="Accent colour"><Accents /></Row>

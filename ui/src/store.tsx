@@ -250,12 +250,14 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     });
     if (focus) setActive(id);
   }, []);
+  const visited = useRef<string[]>([]);
+  useEffect(() => { visited.current = [...visited.current.filter((v) => v !== active), active].slice(-30); }, [active]);
   const closeTab = useCallback((id: string) => {
     if (id === "mail") return;
     setTabs((tabs) => {
-      const i = tabs.findIndex((t) => t.id === id);
       const next = tabs.filter((t) => t.id !== id);
-      setActive((a) => (a === id ? (next[Math.max(0, i - 1)] || next[0]).id : a));
+      // back to the page that was open before, not to the neighbour in the row
+      setActive((a) => (a === id ? visited.current.filter((v) => v !== id && next.some((t) => t.id === v)).pop() || "mail" : a));
       return next;
     });
   }, []);

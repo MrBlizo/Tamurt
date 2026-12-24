@@ -78,14 +78,31 @@ pub fn set_tray_unread(app: AppHandle, unread: i64) {
     }
 }
 
+fn in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+/// Event reminders as notifications of the system, unless Tamurt's window is in front and shows them itself.
+pub fn remind(app: &AppHandle, list: &[crate::remind::Due], now: i64) {
+    if in_front(app) {
+        return;
+    }
+    for d in list {
+        let text = crate::remind::line(d, now);
+        #[cfg(windows)]
+        if crate::notify::windows_reminder(app, d, &text).is_ok() {
+            continue;
+        }
+        let _ = app.notification().builder().title(&d.title).body(text).show();
+    }
+}
+
 /// New mail while the window is hidden or in the background: a Windows notification
 /// (the window shows its own alert when it is in front).
 pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
-    let visible = app
-        .get_webview_window("main")
-        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false))
-        .unwrap_or(false);
-    if visible {
+    if in_front(app) {
         return;
     }
     let Some(ch) = app.try_state::<AppState>().and_then(|s| s.db.lock().ok().map(|c| crate::notify::choice(&c))) else { return };

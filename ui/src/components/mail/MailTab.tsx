@@ -1,3 +1,4 @@
+import { LEVEL, useBack } from "../../back";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArrowLeft, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, MoreVertical, MoreHorizontal, X, Layers, UserPlus, UserCog, Settings as Gear } from "lucide-react";
 import { isAndroid, accountColor, initials, usePhone } from "../../util";
@@ -204,32 +205,25 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const startSearch = () => { if (searching) return; window.history.pushState({ tamurtPane: "search" }, ""); setSearching(true); };
+  const startSearch = () => setSearching(true);
+  const endSearch = () => { setSearching(false); setQuery(""); };
   // long-press a row to pick several (Gmail's selection mode)
   const [picking, setPicking] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const setPhonePane = (p: "folders" | "list" | "message") => {
-    if (p !== "list") window.history.pushState({ tamurtPane: p }, "");
-    setPhonePaneState(p);
-  };
+  const setPhonePane = setPhonePaneState;
+  const toList = () => { setPhonePaneState("list"); setFound(null); };
   const startPicking = (id: number) => {
-    if (!picking) window.history.pushState({ tamurtPane: "pick" }, "");
     setPicking(true);
     setSelected(new Set([id]));
   };
-  // one step at a time: an opened email first, then the search
-  const phoneAt = useRef("");
-  phoneAt.current = phonePane !== "list" || picking ? "open" : searching ? "search" : "";
-  useEffect(() => {
-    if (!phone) return;
-    const back = () => {
-      if (phoneAt.current !== "search") { setPhonePaneState("list"); setPicking(false); setFound(null); return; }
-      setSearching(false); setQuery("");
-    };
-    window.addEventListener("popstate", back);
-    return () => window.removeEventListener("popstate", back);
-  }, [phone]);
-  useEffect(() => { if (picking && selected.size === 0) { setPicking(false); window.history.back(); } }, [picking, selected.size]);
+  // Back closes one thing at a time: an opened email first, then the search
+  useBack(phone && active && searching, endSearch, LEVEL.pane);
+  useBack(phone && active && phonePane !== "list", toList, LEVEL.pane);
+  useBack(phone && active && picking, () => setSelected(new Set()), LEVEL.pane);
+  useBack(phone && accountsOpen, () => setAccountsOpen(false), LEVEL.panel);
+  useEffect(() => { if (picking && selected.size === 0) setPicking(false); }, [picking, selected.size]);
+  // a page opened from the side panel: the panel is closed when Mail is shown again
+  useEffect(() => { if (!active && phonePane === "folders") setPhonePaneState("list"); }, [active]);
   const phoneRef = useRef<HTMLDivElement>(null);
   const barAway = useScrollingDown(phoneRef, ".msg-list", `${folderKey}|${phone}`);
   const refreshNow = useCallback(() => app.getNewMail(null), [app]);
@@ -283,8 +277,17 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   const toggleThread = (r: Row) => setCollapsed((c) => { const n = new Set(c); if (n.has(r.m.threadId)) n.delete(r.m.threadId); else n.add(r.m.threadId); return n; });
 
+  const tagItems = (hs: MsgHeader[]): MenuItem[] => [
+    { label: "Remove All Tags", onClick: () => actions.tag(hs, null, "clear"), shortcut: "0" },
+    { separator: true },
+    ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: hs.every((h) => h.tags.includes(t.key)), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(hs, t.key) })),
+    { separator: true },
+    { label: "Manage Tags...", onClick: () => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section: "tags" } }) },
+  ];
+
   const ctxMenu = (r: Row, e: React.MouseEvent) => {
     e.preventDefault();
+    if (phone) return; // holding an email picks it (SwipeRow); its actions are in the bar on top
     if (!selected.has(r.m.id)) selectRow(r.m.id);
     const hs = selected.has(r.m.id) ? actHeaders() : [r.m];
     const m = r.m;
@@ -305,13 +308,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Quick Steps", submenu: () => quick.menu(hs) },
       blockItem(m),
       ...(m.unsub ? [{ label: "Unsubscribe", onClick: () => unsubscribe(m.id, m.fromName || m.fromAddr) }] : []),
-      { label: "Tag", submenu: () => [
-        { label: "Remove All Tags", onClick: () => actions.tag(hs, null, "clear"), shortcut: "0" },
-        { separator: true },
-        ...app.tags.map((t, i) => ({ label: t.name, color: t.color, checked: hs.every((h) => h.tags.includes(t.key)), shortcut: i < 9 ? String(i + 1) : undefined, onClick: () => actions.tag(hs, t.key) })),
-        { separator: true },
-        { label: "Manage Tags...", onClick: () => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section: "tags" } }) },
-      ] },
+      { label: "Tag", submenu: () => tagItems(hs) },
       { label: "Mark", submenu: [
         { label: "As Read", onClick: () => actions.read(hs, true), shortcut: "M" },
         { label: "As Unread", onClick: () => actions.read(hs, false), shortcut: "M" },
@@ -573,7 +570,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   }
 
   if (phone) {
-    const back = () => window.history.back();
+    const back = toList;
     const picked = actHeaders();
     const anyUnread = picked.some((m) => !m.read);
     const me = folder ? app.accountOf(folder.accountId) : app.accounts.find((a) => a.kind !== "local");
@@ -596,6 +593,9 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                   { label: "Star", onClick: () => { actions.star(picked); setSelected(new Set()); } },
                   { label: picked.some((m) => m.pinned) ? "Unpin" : "Pin to top", onClick: () => { actions.pin(picked); setSelected(new Set()); } },
                   { label: picked.some((m) => m.muted) ? "Unmute" : "Mute", onClick: () => { actions.mute(picked); setSelected(new Set()); } },
+                  { label: "Snooze", submenu: () => snoozer.menu(picked) },
+                  { label: "Tag", submenu: () => tagItems(picked) },
+                  { label: "Move to", submenu: () => folderMenuItems(app, (fid) => { actions.move(picked, fid); setSelected(new Set()); }) },
                   { label: "Quick steps", submenu: () => quick.menu(picked) },
                   { label: "Move to junk", onClick: () => { actions.junk(picked, true); setSelected(new Set()); } },
                 ])}><MoreVertical size={21} /></button>
@@ -604,7 +604,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
               <motion.div key="search" className="m3-headrow" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={SPRING}>
                 {!searching && <button className="m3-icon" title="Folders" onClick={() => setPhonePane("folders")}><MenuIcon size={23} /></button>}
                 <div className={"m3-pill-search" + (searching ? " typing" : "")} onClick={startSearch}>
-                  {searching && <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); window.history.back(); }}><ArrowLeft size={22} /></button>}
+                  {searching && <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); endSearch(); }}><ArrowLeft size={22} /></button>}
                   {searching
                     ? <input autoFocus enterKeyHint="search" autoCapitalize="none" placeholder="Search all mail and files" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
                     : <span className="m3-pill-text">Search mail</span>}
@@ -695,6 +695,10 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                     { label: "Note", onClick: () => editNote(single.id) },
                     { label: `Emails and files with ${single.fromName || single.fromAddr}`, onClick: () => actions.person(single.fromAddr, single.fromName) },
                     { label: "Snooze", submenu: () => snoozer.menu([single]) },
+                    { label: "Tag", submenu: () => tagItems([single]) },
+                    { label: "Move to", submenu: () => folderMenuItems(app, (fid) => { actions.move([single], fid); back(); }) },
+                    { label: "New event from this email", onClick: () => actions.plan("event", single.id) },
+                    { label: "New task from this email", onClick: () => actions.plan("task", single.id) },
                     { label: "Quick steps", submenu: () => quick.menu([single]) },
                     blockItem(single),
                     { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },

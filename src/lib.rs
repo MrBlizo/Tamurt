@@ -44,6 +44,7 @@ mod speed;
 mod cleanup;
 mod search;
 mod everyday;
+mod remind;
 mod own_windows;
 mod saves;
 mod vault;
@@ -138,7 +139,7 @@ pub fn run() {
                 let _ = tauri::Emitter::emit(app, "mail-link", ());
             }
             if !args.iter().any(|a| a == "--minimized") {
-                tray::show(app);
+                notify::second_start(app);
             }
         }));
     }
@@ -421,6 +422,8 @@ pub fn run() {
             vault::move_code,
             vault::move_read,
             everyday::set_pinned,
+            remind::reminders_due,
+            remind::reminders_set,
             everyday::set_muted,
             everyday::block_sender,
             everyday::unblock_sender,

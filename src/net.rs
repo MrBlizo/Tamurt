@@ -1517,6 +1517,14 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
                 }
                 let unread = !nm.read;
                 let id = db::insert_message(&tx, &nm)?;
+                // tags live here only: the copy in another folder already has them
+                if !nm.message_id.is_empty() {
+                    tx.execute(
+                        "UPDATE messages SET tags=COALESCE((SELECT o.tags FROM messages o WHERE o.message_id=messages.message_id AND o.account_id=messages.account_id AND o.id<>messages.id AND o.tags<>'' LIMIT 1), tags) WHERE id=?1 AND tags=''",
+                        [id],
+                    )
+                    .map_err(err)?;
+                }
                 if crate::setsync::is_ours(&nm.message_id) {
                     // Gmail lists the synced settings in All Mail too: counted, never shown or downloaded
                     tx.execute("UPDATE messages SET snooze_until=?2, is_read=1, body_state=1 WHERE id=?1", params![id, crate::setsync::HIDDEN]).map_err(err)?;

@@ -42,6 +42,9 @@ object Notifier {
   const val ACCOUNT = "account"
   const val WHAT = "what"
   const val TYPED = "typed"
+  const val KEY = "key"
+  const val OPEN_CALENDAR = "com.mrblizo.tamurt.OPEN_CALENDAR"
+  private const val REMINDERS = "reminders"
   private const val WORK = "tamurt-mail-check"
   private const val PREFS = "tamurt.background"
   private const val TAMURT_GREEN = 0xFF1B6E63.toInt()
@@ -53,6 +56,9 @@ object Notifier {
     if (Build.VERSION.SDK_INT >= 26) {
       nm.createNotificationChannel(NotificationChannel(MAIL, "New mail", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "An alert for each new email (Primary or Focused only, unless you change it in Tamurt's settings)."
+      })
+      nm.createNotificationChannel(NotificationChannel(REMINDERS, "Event reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "Events of your calendar that are about to start."
       })
       // versions before 0.8 had a louder "checking for mail" notice; its channel goes away
       nm.deleteNotificationChannel(CHECKING)
@@ -141,6 +147,7 @@ object Notifier {
       .setSubText(email.ifEmpty { null })
       .setContentIntent(openMail(c, id))
       .setGroup("account.$account")
+      .setDeleteIntent(button(c, id, account, "gone"))
       .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
     if (buttons) {
       val typed = RemoteInput.Builder(TYPED).setLabel("Reply").build()
@@ -172,7 +179,7 @@ object Notifier {
     try {
       NotificationManagerCompat.from(c).notify(
         MAIL, id,
-        base(c, MAIL).setContentTitle(text).setSilent(true).setTimeoutAfter(60_000).setGroup("account.$account").setContentIntent(openMail(c, id)).build(),
+        base(c, MAIL).setContentTitle(text).setSilent(true).setGroup("account.$account").setContentIntent(openMail(c, id)).build(),
       )
     } catch (_: SecurityException) {
     }
@@ -184,6 +191,74 @@ object Notifier {
     val nm = c.getSystemService(NotificationManager::class.java)
     val left = nm.activeNotifications.count { it.tag == MAIL && it.id != id && it.notification.group == "account.$account" }
     if (left == 0) nm.cancel(HEAD, account)
+  }
+
+  /** Account headings without emails under them go (an email was opened or swiped away). */
+  fun tidy(c: Context) {
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+      val nm = c.getSystemService(NotificationManager::class.java)
+      val now = nm.activeNotifications
+      val full = now.filter { it.tag == MAIL }.map { it.notification.group }.toSet()
+      now.filter { it.tag == HEAD && it.notification.group !in full }.forEach { nm.cancel(HEAD, it.id) }
+    }, 400)
+  }
+
+  // ---------------------------------------------------------------- event reminders
+
+  /** Whether Tamurt is on the screen (MainActivity): its own window shows the reminders then. */
+  @Volatile var onScreen = false
+
+  private fun reminderButton(c: Context, key: String, what: String): PendingIntent =
+    PendingIntent.getBroadcast(
+      c, key.hashCode(),
+      Intent(c, ReminderReceiver::class.java).setAction("$what.${key.hashCode()}").putExtra(KEY, key).putExtra(WHAT, what),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+  @JvmStatic
+  fun remind(key: String, title: String, text: String, join: String) {
+    val c = app ?: return
+    if (onScreen || !allowed(c)) return
+    val open = PendingIntent.getActivity(
+      c, key.hashCode(),
+      Intent(c, MainActivity::class.java).setAction(OPEN_CALENDAR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val n = base(c, REMINDERS).setCategory(NotificationCompat.CATEGORY_REMINDER).setContentTitle(title).setContentText(text).setContentIntent(open)
+      .setDeleteIntent(reminderButton(c, key, "dismiss"))
+    if (join.startsWith("https://")) {
+      val go = PendingIntent.getActivity(c, key.hashCode() + 1, Intent(Intent.ACTION_VIEW, Uri.parse(join)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      n.addAction(NotificationCompat.Action.Builder(0, "Join", go).build())
+    }
+    n.addAction(NotificationCompat.Action.Builder(0, "Snooze 10 min", reminderButton(c, key, "snooze")).build())
+    n.addAction(NotificationCompat.Action.Builder(0, "Dismiss", reminderButton(c, key, "dismiss")).build())
+    try {
+      NotificationManagerCompat.from(c).notify(REMINDERS, key.hashCode(), n.build())
+    } catch (_: SecurityException) {
+    }
+  }
+
+  @JvmStatic
+  fun remindDone(key: String) {
+    app?.let { NotificationManagerCompat.from(it).cancel(REMINDERS, key.hashCode()) }
+  }
+
+  /** Wakes Tamurt at the next reminder, on the minute even while the phone sleeps. */
+  @JvmStatic
+  fun alarmAt(ms: Long) {
+    val c = app ?: return
+    val am = c.getSystemService(android.app.AlarmManager::class.java) ?: return
+    val p = PendingIntent.getBroadcast(c, 0, Intent(c, ReminderReceiver::class.java).setAction("alarm"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    if (ms <= 0) {
+      am.cancel(p)
+      return
+    }
+    try {
+      if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, ms, p)
+      else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, ms, p)
+    } catch (_: SecurityException) {
+      am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, ms, p)
+    }
   }
 
   /** A button that couldn't do its work says why. */
@@ -388,6 +463,11 @@ object Notifier {
     }
     o.put("to", to).put("subject", subject).put("text", text).put("files", files)
     shared = o.toString()
+  }
+
+  /** A reminder was tapped: Tamurt opens on the calendar. */
+  fun askCalendar() {
+    shared = JSONObject().put("openCalendar", true).toString()
   }
 
   @JvmStatic

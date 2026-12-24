@@ -1,3 +1,4 @@
+import { LEVEL, useBack } from "./back";
 import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -15,7 +16,7 @@ import { comboOf, doKey, hint, hit, keysOf, setKeys } from "./shortcuts";
 import { accentVars } from "./theme";
 import { AddressBookTab } from "./components/AddressBook";
 import { DavDialog, WebCalendarDialog } from "./components/AddCalendar";
-import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
+import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, EventView, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
 import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialog, RestoreDialog, StartNews } from "./components/Safety";
@@ -112,6 +113,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "filters": return <FiltersDialog accountId={p.accountId} onClose={close} />;
     case "filterEdit": return <FilterEditor accountId={p.accountId} filter={p.filter} onClose={close} />;
     case "event": return <EventDialog event={p.event} onClose={close} />;
+    case "eventView": return <EventView event={p.event} onClose={close} />;
     case "scope": return <DeleteDayDialog {...p} onClose={close} />;
     case "dav": return <DavDialog {...p} onClose={close} />;
     case "davChange": return <DavChangeDialog {...p} onClose={close} />;
@@ -226,18 +228,36 @@ export default function App() {
     if (!app.boot || app.boot.screenshot || !app.accounts.some((a) => a.kind !== "local")) return;
     const take = () => api.takeShared().then((sh) => {
       if (!sh) return;
+      if (sh.openCalendar) { openSpace("calendar"); return; }
       if (sh.openMessage) { api.message(sh.openMessage).then((m) => app.focusMessage(m.folderId, m.id)).catch(() => app.toast("That email isn't here any more. It was moved or deleted on another device.")); return; }
       actions.newMessageWith({ to: sh.to, cc: sh.cc, bcc: sh.bcc, subject: sh.subject, text: sh.text, attachments: sh.files });
       if (sh.skipped.length) app.toast(`Not attached (larger than 25 MB or unreadable): ${sh.skipped.join(", ")}`, "error");
     }).catch(() => {});
     take();
     const off = listen("mail-link", take);
+    const off2 = listen("open-calendar", () => openSpace("calendar"));
     const onShow = () => { if (document.visibilityState === "visible") setTimeout(take, 150); };
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("focus", onShow);
-    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); };
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); off2.then((f) => f()).catch(() => {}); };
   }, [!!app.boot, app.accounts.some((a) => a.kind !== "local")]);
   setMotion(app.setting<string>("app.motion") || "full");
+  // Android's Back: from another page to Mail, from an opened page to the one before it
+  useBack(phone && app.active !== "mail", () => (["calendar", "addressbook", "tasks", "settings"].includes(app.space()) ? app.selectTab("mail") : app.closeTab(app.active)), LEVEL.page);
+  // the keyboard is open when the page is much shorter than it was; the bottom bar makes room for it
+  const [keyboard, setKeyboard] = useState(false);
+  useEffect(() => {
+    if (!phone) return;
+    const tallest: Record<number, number> = {};
+    const look = () => {
+      const w = window.innerWidth, h = window.innerHeight;
+      tallest[w] = Math.max(tallest[w] || 0, h);
+      setKeyboard(h < tallest[w] - 140);
+    };
+    look();
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, [phone]);
   // switching screens: the new one rises and fades in
   const lastActive = useRef(app.active);
   useEffect(() => {
@@ -253,6 +273,7 @@ export default function App() {
   const [altMenu, setAltMenu] = useState(false);
   const [palette, setPalette] = useState(false);
   const [arranging, setArranging] = useState(false);
+  useBack(arranging, () => setArranging(false), LEVEL.panel);
   const press = useRef({ t: 0 as any, held: false });
   const theme = app.setting<string>("app.theme");
   const resolvedTheme = theme === "system" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme;
@@ -609,7 +630,7 @@ export default function App() {
     const isOn = (k: string) => space === k || (k === "mail" && !has(space));
     return (
       <MotionConfig reducedMotion={calm() ? "always" : "never"}>
-      <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}${app.setting("phone.hideBar") !== false ? " hide-bar" : ""}`} style={{ fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") }}>
+      <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}${app.setting("phone.hideBar") !== false ? " hide-bar" : ""}${keyboard ? " keyboard" : ""}`} style={{ fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") }}>
         <AwayNote />
         <div className="m3-content" ref={phoneContent}>
           {app.tabs.map((t) => (
@@ -723,7 +744,7 @@ export default function App() {
           <button className="link-btn" onClick={() => (offline ? app.setSetting("app.offline", false) : app.getNewMail(null))}>{offline ? "Go online" : "Try again"}</button>
           {!offline && <button className="icon-btn tiny" title="Hide" onClick={() => app.setStatus("")}><X size={13} /></button>}</div>
       )}
-      <div className="main">
+      <div className={"main" + (sided && spaces ? " has-bar" : "")}>
         {sided && spaces}
         <div className="content">
           {app.tabs.map((t) => (

@@ -62,6 +62,7 @@ fn tick(app: &AppHandle, c: &Connection) {
             let _ = app.emit("snooze-back", back);
         }
     }
+    crate::remind::tick(app, c);
     if let Ok(due) = due_follow_ups(c, db::now_ms()) {
         if !due.is_empty() {
             let _ = app.emit("follow-up", due);

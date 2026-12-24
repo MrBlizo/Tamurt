@@ -1,3 +1,4 @@
+import { LEVEL, useBack } from "../back";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, ExternalLink, FileSpreadsheet, FileText, Image as ImageIcon, Mail, Minus, Plus, Presentation, Printer, Search, X, File as FileIcon } from "lucide-react";
@@ -154,15 +155,7 @@ function Viewer({ req, onClose }: { req: Req; onClose: () => void }) {
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, [key]);
-  // Android's Back closes the viewer
-  useEffect(() => {
-    if (!phone) return;
-    window.history.pushState({ viewer: true }, "");
-    let popped = false;
-    const pop = () => { popped = true; onClose(); };
-    window.addEventListener("popstate", pop, { capture: true });
-    return () => { window.removeEventListener("popstate", pop, { capture: true }); if (!popped) window.history.back(); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useBack(true, () => (find !== null ? key("Escape", false) : onClose()), LEVEL.viewer);
   const onMsg = (m: any) => {
     if (m.type === "loaded") setSt((s) => ({ ...s, state: "ready", info: m.info, tabs: m.tabs }));
     else if (m.type === "error") setSt({ state: "error", error: m.message });

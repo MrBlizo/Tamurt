@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { X } from "lucide-react";
 import { SNAP, SPRING } from "../motion";
 import { HoldButton } from "./Phone";
+import { LEVEL, useBack } from "../back";
 
 export function Dialog({
   title, onClose, children, footer, width = 520, className = "",
@@ -14,6 +15,7 @@ export function Dialog({
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
   }, [onClose]);
+  useBack(true, onClose, LEVEL.dialog);
   return (
     <motion.div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }} transition={{ duration: 0.14 }}>

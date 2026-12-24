@@ -16,6 +16,8 @@ class MailWorker(context: Context, params: WorkerParameters) : Worker(context, p
     Notifier.init(c)
     Native.setKey(KeyVault.dataKey(c))
     Native.checkMail(db)
+    // a synced calendar can have new reminders, and an alarm may have been lost
+    ReminderReceiver.ring(c)
     return Result.success()
   }
 }
