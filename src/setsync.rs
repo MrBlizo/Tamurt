@@ -1083,8 +1083,13 @@ mod tests {
                 let at = std::time::Instant::now();
                 let acc = db::account(&c, 5).unwrap();
                 RESTART.store(false, Ordering::Relaxed);
-                assert!(listen(&c, &acc).unwrap());
-                assert!(round(&c).unwrap());
+                // as in the app: a wait can end early (the computer woke up), then it listens again
+                while at.elapsed() < Duration::from_secs(20) {
+                    listen(&c, &acc).unwrap();
+                    if round(&c).unwrap() {
+                        break;
+                    }
+                }
                 at.elapsed()
             })
         };

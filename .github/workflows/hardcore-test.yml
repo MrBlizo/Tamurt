@@ -23,10 +23,16 @@ jobs:
       - name: Install Dovecot and the Linux build libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y dovecot-imapd libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+          sudo apt-get install -y dovecot-imapd dovecot-managesieved dovecot-sieve libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
           sudo systemctl stop dovecot || true
       - name: Start the test mail server
         run: sudo ./tests/dovecot/start.sh /tmp/tamurt-dovecot 10143
+      - name: Start the test calendar and contacts server
+        run: |
+          python3 -m venv /tmp/dav
+          /tmp/dav/bin/pip install -q "radicale==3.*"
+          PATH="/tmp/dav/bin:$PATH" setsid sh ./tests/radicale/start.sh /tmp/tamurt-radicale 15232 </dev/null >/tmp/radicale.out 2>&1
+          curl -s -o /dev/null --fail-with-body -u sara:test-only http://127.0.0.1:15232/.web/ && echo "calendar server ready"
       - run: npm ci
       - name: Build the interface
         run: npm run build
@@ -35,6 +41,7 @@ jobs:
         run: cargo test --release --lib -- --test-threads=4 --nocapture
         env:
           TAMURT_TEST_IMAP: 127.0.0.1:10143
+          TAMURT_TEST_DAV: http://127.0.0.1:15232
           TAMURT_TEST_HEAVY: "1"
       - name: Interface tests in Chrome (20,000 emails)
         run: |
