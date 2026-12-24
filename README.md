@@ -28,7 +28,8 @@ Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.ap
 - Sign in with Google or Microsoft in your browser, or with a password / app password
 - Push mail: new messages show up within seconds, with a notification
 - Three-pane mail view with folders, threads, tags, quick filter and search; Focused and Other for Outlook, Gmail's tabs for Gmail
-- Writing mail with formatting, attachments, signatures and several identities
+- Writing mail with formatting, attachments, signatures with pictures, several identities, and right-to-left text
+- Snippets with fields to fill in, one personal email to each of many people, and automatic replies
 - Drafts, Outbox and working offline
 - Undo send, scheduled send and "remind me if nobody replies"
 - Search in every email and inside attached files, with words like `from:` and `has:attachment`, saved searches, and older mail from the server
@@ -37,10 +38,12 @@ Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.ap
 - Encrypted backups, accounts moved to a phone with a code, and an optional encrypted mail store
 - A page for each person with every email and file, and a space cleaner
 - Snooze, one-click unsubscribe with a Subscriptions page, and a Files view of every attachment
-- Address book, calendar and tasks, kept in sync with Google Calendar, Contacts and Tasks or with Outlook
+- Address book, calendar and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars, sub-tasks and an agenda
+- The same tags, rules, signatures and settings on every device, kept encrypted in your own mailbox
+- Quiet hours, a sound for each account, and Reply, Archive and Mark read from the notification
 - Ctrl+K command palette, and a lock with a PIN, Windows Hello or your fingerprint
-- OpenPGP encryption and signatures, and import from Thunderbird
-- Junk filter that learns, plus message filters (rules)
+- OpenPGP and S/MIME encryption and signatures, a check whether the sender is real, and trackers removed
+- Junk filter that learns, plus rules with groups of AND and OR; import from Thunderbird, folders saved as files
 - One action bar you can arrange, three list densities, your own keyboard shortcuts, and one Settings place with search
 - Light and dark themes with six accent colours, and a Material design Android app with "Share to Tamurt"
 - Updates itself from GitHub releases

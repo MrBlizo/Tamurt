@@ -39,6 +39,8 @@ mod autoreply;
 mod setsync;
 mod tnef;
 mod checks;
+#[cfg(test)]
+mod speed;
 mod cleanup;
 mod search;
 mod everyday;

@@ -96,7 +96,6 @@ CREATE TABLE IF NOT EXISTS messages (
   compose_meta TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_msg_folder ON messages(folder_id);
-CREATE INDEX IF NOT EXISTS idx_msg_mid ON messages(message_id);
 CREATE INDEX IF NOT EXISTS idx_msg_thread ON messages(thread_id);
 CREATE TABLE IF NOT EXISTS attachments (
   id INTEGER PRIMARY KEY,
@@ -204,6 +203,16 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
     }
     crate::setsync::migrate(conn)?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_msg_date ON messages(date, folder_id);").map_err(err)?;
+    // both name the account too: with the message ID alone SQLite could take an index of the
+    // account instead, and read every email of the account for each one that arrives
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_msg_mid_acc ON messages(message_id, account_id);
+         CREATE INDEX IF NOT EXISTS idx_msg_reply ON messages(in_reply_to, account_id);
+         CREATE INDEX IF NOT EXISTS idx_att_msg ON attachments(message_id);
+         CREATE INDEX IF NOT EXISTS idx_msg_count ON messages(folder_id, is_read, size);
+         DROP INDEX IF EXISTS idx_msg_mid;",
+    )
+    .map_err(err)?;
     crate::search::create(conn)?;
     // Gmail's [Gmail]/All Mail holds every email, so it is shown under Gmail's own name
     conn.execute("UPDATE folders SET name='All Mail' WHERE remote_path='[Gmail]/All Mail' AND name<>'All Mail'", []).map_err(err)?;

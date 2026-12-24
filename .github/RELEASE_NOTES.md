@@ -1,9 +1,9 @@
-**Tamurt 1.6.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 1.9.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_1.6.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_1.9.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-1.6.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-1.9.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -11,9 +11,41 @@
 - Conversations, Gmail's tabs, Outlook's Focused and Other, tags, filters, a junk filter that learns, search with Ctrl+K
 - Undo send, scheduled send, follow-up reminders, snooze, one-click unsubscribe, a Files view of every attachment
 - PDF, Word, Excel and PowerPoint files open inside Tamurt
-- Calendar, contacts and tasks, kept in sync with Google or Outlook
-- App lock with a PIN, Windows Hello or your fingerprint; OpenPGP; import from Thunderbird
+- Calendar, contacts and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other calendar servers
+- The same tags, filters, signatures and settings on your PC and phone
+- App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### New in 1.9: 1.7, 1.8 and 1.9 in one update
+**On all your devices**
+- **The same settings everywhere:** tags, filters, signatures, snippets, notes and most settings stay the same on your PC and phone. They are kept encrypted in your own mailbox, and only your devices can open them. Turn it on in Settings > Backup and storage.
+- **More calendars:** iCloud, Nextcloud, Fastmail, mailbox.org and other CalDAV and CardDAV servers, both ways, and web calendars such as public holidays.
+- **Notifications:** Reply, Archive and Mark read right from the notification, quiet hours, a sound for each account, and a pause for accounts you want to leave alone for a while.
+
+**Writing**
+- **Snippets:** text you write often, with fields to fill in. Type its shortcut and press Tab.
+- **One personal email to each person:** write once, and everyone gets their own copy with their own name, from your contacts or from an Excel or CSV list. You see every email before it goes.
+- **Signatures with formatting and pictures,** written in an editor.
+- **Automatic replies** while you are away, for Outlook and many other providers. Your provider sends them, so your devices can be off.
+- **Right-to-left writing:** Arabic and Hebrew paragraphs turn by themselves.
+
+**Calendar and tasks**
+- An agenda view, repeats such as every 2 weeks or the last Friday, and changing one day, the later days or all days of a repeating event.
+- Sub-tasks, and an event or a task made from an email that leads back to it.
+
+**Safer and tidier**
+- **Is it really from them?** Tamurt tells you when an email failed the check of the domain it claims to come from, or when the name shows another address than the real one.
+- **Trackers are removed:** hidden pictures that report when you read, and words in links that say who you are.
+- **S/MIME** certificates, as in Outlook and Apple Mail, next to OpenPGP.
+- **Rules with groups** of AND and OR.
+- **Find emails that are there twice,** save folders as files (.mbox or .eml), and open `winmail.dat` from Outlook.
+
+**Fixed**
+- Scanned PDF files showed the paper without the words. They now show completely.
+- A large email opened as an empty page while it was still downloading. You now see its subject and how far the download is, and it is downloaded only once.
+- Very large Excel files, and ones saved by some other programs, open now.
+- The Files page says when older emails have files that aren't on this device yet, and downloads them if you want.
+- Pictures inside an email stay in the text when you answer or forward it.
 
 ### New in 1.6: clear screens
 - **One action bar on Windows.** Reply, Archive, Delete and the rest are in one place, not repeated around the screen. Choose which buttons it shows, and in which order, with "Arrange this bar" in its ⋯ menu.
