@@ -1,0 +1,42 @@
+<article class="wrap">
+<h1>Privacy policy</h1>
+<p class="when">Last updated: 24 December 2026</p>
+
+<p>Tamurt is an email, calendar, contacts and tasks app for Windows and Android, made by MrBlizo. This policy explains what happens to your information when you use it. In short: Tamurt runs on your own device, talks directly to your email provider, and sends nothing to us.</p>
+
+<h2>No Tamurt servers</h2>
+<p>Tamurt has no servers and no user accounts. We do not collect, receive, store, sell or share your email, contacts, calendar, passwords or any other personal information. There is no analytics, advertising or tracking in the app.</p>
+
+<h2>What Tamurt stores on your device</h2>
+<p>To work, Tamurt keeps your messages, folders, contacts, calendar events, tasks and settings in a database on your device: in your Windows user folder, or in the app's private storage on Android. Account passwords and sign-in tokens are encrypted before they are saved, with Windows' per-user encryption (DPAPI) or with a key kept in the Android Keystore. This data never leaves your device except to reach your own email, calendar and contacts providers. On Windows, uninstalling Tamurt and deleting its folder in <code>%APPDATA%\com.mrblizo.tamurt</code> removes it; on Android, uninstalling the app removes it.</p>
+<p>If you turn on Windows Hello or fingerprint unlock, the check is done by Windows or Android. Tamurt only receives "yes" or "no" and never sees your face, fingerprint or PIN.</p>
+<p>You can encrypt the whole database in Settings. Its key is kept by Windows or by the Android Keystore. A backup is a file that you make yourself and keep where you like; it is encrypted with a password that only you know.</p>
+<p>If you turn on "Same on all my devices", Tamurt keeps your tags, filters, signatures, snippets, notes, blocked senders and settings in one message in a folder of your own mailbox, so your other devices can read them. The message is encrypted on your device with a key that only your devices have. Neither your email provider nor we can read it, and passwords are never part of it. You can turn it off and delete the message at any time.</p>
+<p>Certificates for S/MIME that you add stay on your device; their private keys are encrypted like your passwords.</p>
+<p>Tamurt on Android uses the camera only while you scan the code that moves accounts from your computer. The pictures are read on the phone and are neither kept nor sent.</p>
+
+<h2>Who Tamurt connects to</h2>
+<ul>
+  <li><strong>Your email providers</strong> (for example Gmail, Outlook or your company's mail server), to download, send and organise your mail over IMAP, POP3 and SMTP. Their own privacy policies apply.</li>
+  <li><strong>Google or Microsoft sign-in</strong>, only if you choose "Sign in with Google" or "Sign in with Microsoft". The sign-in happens in your web browser on the provider's own page; Tamurt never sees your Google or Microsoft password.</li>
+  <li><strong>Google Calendar, Contacts and Tasks, or Microsoft Outlook calendar, contacts and To Do</strong>, only if you turn on "Sync with your accounts", to keep your calendar events, contacts and tasks the same in Tamurt and in your account.</li>
+  <li><strong>Calendar and contact servers that you add</strong> (for example iCloud, Nextcloud or Fastmail), and the address of a web calendar that you subscribe to, to keep them up to date.</li>
+  <li><strong>Automatic replies</strong>, only if you turn them on: your text and the days you are away are sent to your email provider, which answers for you. For Outlook this needs one more Microsoft sign-in that only covers mailbox settings.</li>
+  <li><strong>GitHub</strong>, to check for and download new versions of Tamurt. GitHub can see your IP address when this happens, as with any download. You can turn automatic update checks off in Settings.</li>
+  <li><strong>Websites in emails</strong>, only when you choose to load remote images or open a link.</li>
+</ul>
+
+<h2>Google user data</h2>
+<p>When you sign in with Google, Tamurt asks for access to your Gmail (<code>https://mail.google.com/</code>) so it can read, send, move and delete your mail over IMAP and SMTP, the same things you do in the app. If you also turn on calendar sync, Tamurt asks for access to your Google Calendar events (<code>calendar.events</code>), Google Contacts (<code>contacts</code>) and Google Tasks (<code>tasks</code>), so it can show them in Tamurt and save the changes you make in Tamurt back to your account. Tamurt uses this access only to provide these features to you on your own device. Google user data is not sent to MrBlizo or to anyone else, is not used for advertising, is not sold, and is not read by any person other than you.</p>
+<p>Tamurt's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<p>You can remove Tamurt's access at any time in your Google Account under <a href="https://myaccount.google.com/permissions">Security › Third-party apps and services</a>, or by removing the account in Tamurt.</p>
+
+<h2>Children</h2>
+<p>Tamurt is not directed at children under 13 and does not knowingly collect information from anyone.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version will be posted on this page with a new date.</p>
+
+<h2>Contact</h2>
+<p>Questions about privacy: email <a href="mailto:welcome.tamurt@proton.me">welcome.tamurt@proton.me</a> or open an issue at <a href="https://github.com/MrBlizo/tamurt/issues">github.com/MrBlizo/tamurt/issues</a>.</p>
+</article>

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en" data-sky="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help with Tamurt</title>
+<meta name="description" content="Add Gmail, Outlook and other accounts, move them to your phone, and fix common problems.">
+<link rel="canonical" href="https://tamurt.app/help.html">
+<meta name="theme-color" content="#0f3d38">
+<meta property="og:title" content="Help with Tamurt">
+<meta property="og:description" content="Add Gmail, Outlook and other accounts, move them to your phone, and fix common problems.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tamurt.app/help.html">
+<meta property="og:image" content="https://tamurt.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png">
+<link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body class="page">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="bar"><div class="wrap">
+<a class="brand" href="index.html"><img src="logo.svg" alt="" width="36" height="27">Tamurt</a>
+<nav aria-label="Main"><a href="index.html#rooms">Features</a><a href="index.html#privacy">Privacy</a><a href="whats-new.html">What's new</a><a href="help.html" aria-current=page>Help</a></nav>
+<a class="btn small" href="index.html#get">Get Tamurt</a>
+</div></header>
+<main id="main">
+<article class="wrap">
+<h1>Help</h1>
+<p class="intro">Adding accounts, moving to your phone, and what to do when something doesn't work.</p>
+
+<h2 id="gmail">Add a Gmail account</h2>
+<p>Type your address and choose <strong>Sign in with Google</strong>. Your browser opens Google's own page, where you allow Tamurt to read and send your mail. Tamurt never sees your Google password.</p>
+<p>Google is still reviewing Tamurt, so its page may say so. If you'd rather not go on, make an app password in your Google Account and use that instead.</p>
+
+<h2 id="outlook">Add an Outlook, Hotmail or Microsoft 365 account</h2>
+<p>Type your address and choose <strong>Sign in with Microsoft</strong>. Some companies and universities only allow apps they have approved. In that case Microsoft's page asks for an administrator, and your IT team has to allow Tamurt.</p>
+
+<h2 id="other">Add Yahoo, iCloud, Fastmail or your own domain</h2>
+<p>Type your address and Tamurt looks up the server. Yahoo, AOL, iCloud and Fastmail want an app password: a password that you make in your account there, only for Tamurt. The app shows where to find it.</p>
+<p>If the server isn't found, choose <strong>Configure manually</strong> and enter what your provider tells you for IMAP and SMTP.</p>
+
+<h2 id="calendar">See your calendar, contacts and tasks</h2>
+<p>For Google and Outlook, turn on <strong>Sync with your accounts</strong> in Settings &gt; Calendar and tasks. For iCloud, Nextcloud, Fastmail and others, choose <strong>+</strong> next to Calendars and enter the server's address, or the address of a web calendar to follow.</p>
+
+<h2 id="phone">Move your accounts to your phone</h2>
+<ol>
+<li>On the PC, open <strong>Settings &gt; Backup and storage</strong> and choose to move accounts to a phone. A code appears.</li>
+<li>Install Tamurt on the phone and scan the code on its first page.</li>
+<li>To keep tags, rules, signatures and settings the same from then on, turn on <strong>Same on all my devices</strong> on both.</li>
+</ol>
+
+<h2 id="late">Notifications come late on Android</h2>
+<p>Some phones pause apps to save battery. In Tamurt, open <strong>Settings &gt; Notifications</strong> and follow <strong>Battery settings</strong>, then let Tamurt run in the background. Check there as well that quiet hours are off.</p>
+
+<h2 id="reminders">A reminder made no sound</h2>
+<p>On Windows, look whether Do not disturb is on, and whether Tamurt is allowed in <strong>System &gt; Notifications</strong>. Tamurt has to be running, if only in the tray. On Android, check that the Reminders notifications of Tamurt are on and that the notification volume isn't at zero.</p>
+
+<h2 id="pictures">Pictures in emails are missing</h2>
+<p>Tamurt blocks pictures from the internet, because the sender can see that you opened the email. Choose <strong>Show pictures</strong> above the email, once or always for that sender.</p>
+
+<h2 id="backup">Back up your mail</h2>
+<p>In <strong>Settings &gt; Backup and storage</strong>, Tamurt writes one encrypted file with your accounts, contacts, calendar, notes and mail. It opens only with the password you choose. We can't recover that password, so keep it somewhere safe.</p>
+
+<h2 id="contact">Still stuck?</h2>
+<p>Write to <a href="mailto:welcome.tamurt@proton.me">welcome.tamurt@proton.me</a>, or <a href="https://github.com/MrBlizo/tamurt/issues">report a bug on GitHub</a>. Tell us your version (Settings &gt; About and updates) and whether it's Windows or Android. Never send us a password.</p>
+</article>
+</main>
+<footer class="foot">
+<canvas aria-hidden="true"></canvas>
+<div class="wrap">
+<div><h3>Tamurt</h3><p>Your digital home. Made by MrBlizo.<br>Free for personal and other noncommercial use.</p></div>
+<div><h3>The app</h3><a href="index.html#get">Get Tamurt</a><a href="whats-new.html">What's new</a><a href="https://apps.microsoft.com/detail/9PMQDTLJNLTZ">Microsoft Store</a><a href="https://github.com/MrBlizo/tamurt">Source on GitHub</a></div>
+<div><h3>Help</h3><a href="help.html">Help pages</a><a href="mailto:welcome.tamurt@proton.me">Write to us</a><a href="https://github.com/MrBlizo/tamurt/issues">Report a bug</a></div>
+<div><h3>Legal</h3><a href="privacy.html">Privacy policy</a><a href="terms.html">Terms of use</a></div>
+</div>
+</footer>
+<script src="scene.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

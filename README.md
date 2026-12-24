@@ -4,7 +4,17 @@
 
 <p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one app for Windows and Android.</p>
 
-Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.app/privacy.html)
+<p align="center">
+  <a href="https://github.com/MrBlizo/tamurt/releases/latest"><b>Download for Windows and Android</b></a> &nbsp;|&nbsp;
+  <a href="https://apps.microsoft.com/detail/9PMQDTLJNLTZ">Microsoft Store</a> &nbsp;|&nbsp;
+  <a href="https://tamurt.app/">tamurt.app</a> &nbsp;|&nbsp;
+  <a href="https://tamurt.app/whats-new.html">What's new</a> &nbsp;|&nbsp;
+  <a href="https://tamurt.app/help.html">Help</a>
+</p>
+
+<p align="center"><a href="https://tamurt.app/"><img src="docs/og.png" alt="A home for all your mail: Tamurt on Windows in front of the mountains of its logo" width="900"></a></p>
+
+Tamurt keeps every account in one place and your mail on your own device. There is no Tamurt server, no account to make, and nothing that tracks you. [Privacy policy](https://tamurt.app/privacy.html)
 
 <p align="center"><img src="docs/shots/desktop-mail-light.png" alt="Tamurt on Windows: two accounts, the Inbox with Gmail-style tabs and an email open" width="900"></p>
 
@@ -24,34 +34,41 @@ Website: [tamurt.app](https://tamurt.app/) · [Privacy policy](https://tamurt.ap
 
 ## Features
 
-- Gmail, Outlook and any IMAP or POP3 account, with server settings found automatically
-- Sign in with Google or Microsoft in your browser, or with a password / app password
-- Push mail: new messages show up within seconds, with a notification
-- Three-pane mail view with folders, threads, tags, quick filter and search; Focused and Other for Outlook, Gmail's tabs for Gmail
-- Writing mail with formatting, attachments, signatures with pictures, several identities, and right-to-left text
-- Snippets with fields to fill in, one personal email to each of many people, and automatic replies
-- Drafts, Outbox and working offline
+**Mail**
+- Gmail, Outlook and any IMAP or POP3 account, with server settings found automatically; sign in with Google or Microsoft in your browser
+- New messages within seconds, with a notification you can answer from
+- Conversations, folders, tags, Gmail's tabs, Outlook's Focused and Other, pin, mute, snooze, private notes, quick steps and rules
+- A junk filter that learns, one-click unsubscribe, blocked senders and a space cleaner
+
+**Writing**
 - Undo send, scheduled send and "remind me if nobody replies"
-- Search in every email and inside attached files, with words like `from:` and `has:attachment`, saved searches, and older mail from the server
-- Pin, mute, private notes, blocked senders, and quick steps that do several things in one click
-- Emails and drafts in windows of their own, and emails saved as PDF
-- Encrypted backups, accounts moved to a phone with a code, and an optional encrypted mail store
-- A page for each person with every email and file, and a space cleaner
-- Snooze, one-click unsubscribe with a Subscriptions page, and a Files view of every attachment
-- Address book, calendar and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars, sub-tasks and an agenda
-- The same tags, rules, signatures and settings on every device, kept encrypted in your own mailbox
+- Snippets with fields to fill in, one personal email to each of many people, automatic replies
+- Signatures with pictures, several identities, right-to-left text, drafts and an outbox that work offline
+
+**Calendar, contacts and tasks**
+- Kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars
 - Event reminders as notifications with a sound and a Join button for online meetings
-- Quiet hours, a sound for each account, and Reply, Archive and Mark read from the notification
-- Ctrl+K command palette, and a lock with a PIN, Windows Hello or your fingerprint
-- OpenPGP and S/MIME encryption and signatures, a check whether the sender is real, and trackers removed
-- Junk filter that learns, plus rules with groups of AND and OR; import from Thunderbird, folders saved as files
-- One action bar you can arrange, three list densities, your own keyboard shortcuts, and one Settings place with search
-- Light and dark themes with six accent colours, and a Material design Android app with "Share to Tamurt"
-- Updates itself from GitHub releases
+- Agenda, sub-tasks, repeating events, and a page for each person with every email and file
+
+**Search and files**
+- Search in every email and inside attached files, with words like `from:` and `has:attachment`, saved searches, and older mail from the server
+- PDF, Word, Excel and PowerPoint files open inside Tamurt, each in a sealed frame
+- `Ctrl+K` command palette and your own keyboard shortcuts
+
+**Safety**
+- Lock with a PIN, Windows Hello or your fingerprint; optional encrypted mail storage; encrypted backups
+- OpenPGP and S/MIME, a check whether the sender is real, trackers removed, remote pictures blocked
+
+**On all your devices**
+- The same tags, rules, signatures and settings on PC and phone, kept encrypted in your own mailbox
+- Accounts moved to a phone with a code, import from Thunderbird, updates by itself
+- Light and dark themes with six accent colours; Material design on Android with swipes and Share to Tamurt
 
 Passwords and sign-in tokens are encrypted before they are saved: with Windows' per-user encryption (DPAPI), or with a key in the Android Keystore. Remote images in mail are blocked until you allow them.
 
 ## Install
+
+**Microsoft Store:** [Tamurt in the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ), checked by Microsoft and updated by the Store.
 
 **Windows:** download the latest `Tamurt_x.y.z_x64-setup.exe` from [Releases](https://github.com/MrBlizo/tamurt/releases/latest). No administrator rights are needed. Tamurt checks for new versions on its own; you can also use **Settings > About and updates**.
 

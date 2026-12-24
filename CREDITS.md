@@ -38,4 +38,5 @@ on crates.io and npmjs.com under those names.
 | serde, serde_json, chrono, base64, png, rand, sha2 | Data handling | MIT / Apache-2.0 |
 
 No fonts, sounds or pictures were taken from other products. The interface uses
-the system font (Segoe UI on Windows).
+the system font (Segoe UI on Windows). The website tamurt.app uses Anybody and Atkinson
+Hyperlegible Next, both under the SIL Open Font License 1.1 (`docs/fonts`).

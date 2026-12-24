@@ -69,7 +69,8 @@
   const ev = (cal, title, d, h, m, mins, location) => records.push({ id: ++recSeq, kind: "event", parentId: cal, data: { title, start: day(d, h, m), end: day(d, h, m) + mins * 60000, allDay: false, repeat: "none", reminder: null, location: location || "", description: "", remoteId: "" } });
   const dow = new Date().getDay(), mon = dow === 0 ? -6 : 1 - dow;
   ev(1, "Team meeting", mon, 9, 0, 60); ev(1, "Team meeting", mon + 2, 9, 0, 60); ev(1, "Team meeting", mon + 4, 9, 0, 60);
-  ev(1, "Roadmap review", mon + 3, 14, 0, 90, "Room 204"); ev(2, "Running club", mon + 6, 8, 0, 90, "Old port");
+  ev(1, "Roadmap review", mon + 3, 14, 0, 90, "https://meet.google.com/abc-defg-hij");
+  records[records.length - 1].data.description = "We go through the draft and agree on the February release.\nNotes: https://example.com/roadmap"; ev(2, "Running club", mon + 6, 8, 0, 90, "Old port");
   ev(2, "Dinner with Nadia", mon + 4, 20, 0, 120, "Harbour"); ev(1, "Seminar", mon + 3, 10, 30, 60, "Room 204");
   ev(2, "Flat viewing", mon + 1, 17, 30, 45); ev(1, "1:1 with Tom", mon + 1, 11, 0, 60); ev(2, "Yoga", mon + 2, 18, 30, 60);
   ev(1, "Design sync", mon + 4, 13, 0, 60);
@@ -88,7 +89,7 @@
   let cb = 1;
   const calls = [];
   const handlers = {
-    bootstrap: () => ({ accounts: allAccounts, folders, tags: [], identities: [], settings, screenshot: false, version: "1.0.0", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    bootstrap: () => ({ accounts: allAccounts, folders, tags: [], identities: allAccounts.map((a, i) => ({ id: 20 + i, kind: "identity", parentId: a.id, data: { name: a.fullName, email: a.email, replyTo: "", organization: "", signature: "", signatureHtml: false, isDefault: true, composeHtml: true } })), settings, screenshot: false, version: "1.0.0", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     list_folders: () => folders,
     list_accounts: () => allAccounts,
     list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil),
@@ -97,7 +98,13 @@
       const threads = new Set(own.map((m) => m.threadId));
       return [...own, ...msgs.filter((m) => m.folderId === 3 && !folderIds.includes(3) && threads.has(m.threadId))];
     },
-    search_messages: ({ q }) => msgs.filter((m) => m.subject.toLowerCase().includes(q.text.toLowerCase())).slice(0, q.limit || 50),
+    search_messages: ({ q }) => {
+      const t = q.text.toLowerCase();
+      const files = (id) => (window.__files || []).filter((f) => f.mail === id && (f.words || "").includes(t)).map((f) => f.filename);
+      return msgs.filter((m) => t && ((m.subject + " " + m.snippet + " " + (BODY[m.id] || "")).toLowerCase().includes(t) || files(m.id).length)).map((m) => ({ ...m, foundIn: files(m.id) })).slice(0, q.limit || 50);
+    },
+    search_waiting: () => [0, 0],
+    search_server: () => [],
     send_message: ({ m }) => { lastSent = m; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
     cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),
     snooze: ({ ids, until }) => { ids.forEach((id) => { const m = msgs.find((x) => x.id === id); if (m) m.snoozeUntil = until; }); return null; },
@@ -121,9 +128,9 @@
       if (window.__pictureMail === id) return { ...m, bcc: "", replyTo: "", refs: "", composeMeta: "", bodyText: "",
         bodyHtml: '<p>News</p><img id="logo" src="cid:logo@shop" alt="Logo"><img id="banner" src="https://cdn.example.org/banner.png" width="300" height="60" alt="Big banner"><img id="pixel" src="https://t.example.org/open.gif" alt="">',
         attachments: [{ id: 501, filename: "logo.png", mime: "image/png", size: 68, contentId: "logo@shop" }, { id: 502, filename: "photo.png", mime: "image/png", size: 68, contentId: "" }] };
-      return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: BODY[id] ? `<div style="font-family:Segoe UI,Roboto,Arial,sans-serif;font-size:15px;line-height:1.55">${BODY[id].split("\n\n").map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("")}</div>` : "", bodyText: BODY[id] || m.snippet, attachments: [], composeMeta: "" };
+      return { ...m, bcc: "", replyTo: "", refs: "", bodyHtml: BODY[id] ? `<div style="font-family:Segoe UI,Roboto,Arial,sans-serif;font-size:15px;line-height:1.55">${BODY[id].split("\n\n").map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("")}</div>` : "", bodyText: BODY[id] || m.snippet, attachments: (window.__files || []).filter((f) => f.mail === id).map((f) => ({ id: f.id, filename: f.filename, mime: f.mime, size: f.size, contentId: "" })), composeMeta: "" };
     },
-    get_attachment: ({ id }) => ({ filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
+    get_attachment: ({ id }) => (window.__files || []).filter((f) => f.id === id).map((f) => ({ filename: f.filename, mime: f.mime, dataB64: f.b64 }))[0] || ({ filename: id === 501 ? "logo.png" : "photo.png", mime: "image/png", dataB64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }),
     set_setting: ({ key, value }) => { settings[key] = value; return null; },
     set_flag: ({ ids, flag, value }) => { ids.forEach((id) => { const m = msgs[id - 1]; if (flag === "read") m.read = value; else m.starred = value; }); return null; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
