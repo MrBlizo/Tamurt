@@ -166,7 +166,7 @@ export async function printDoc(app: App, m: FullMessage): Promise<string> {
   const row = (k: string, v: string) => (v ? `<tr><th>${k}:</th><td>${escapeHtml(v)}</td></tr>` : "");
   const head = `<title>${escapeHtml(m.subject)}</title><style>.pw-print th{text-align:right;vertical-align:top;padding-right:8px;color:#555;font-weight:500}.pw-print{margin-bottom:10px;font-size:13px}@media print{body{margin:0!important}}</style></head>`;
   const table = `<table class="pw-print">${row("Subject", m.subject)}${row("From", m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr)}${row("Date", fmtDate(m.date, "full"))}${row("To", m.to)}${row("Cc", m.cc)}</table><hr>`;
-  return buildDoc(app.setting<boolean>("privacy.trackers") ? { ...m, bodyHtml: withoutTrackers(m.bodyHtml).html } : m, { remote, bodyAs: "html", dark: false, zoom: 100, cids }).replace("</head>", () => head).replace("<body>", () => `<body>${table}`);
+  return buildDoc(app.setting<boolean>("privacy.trackers") ? { ...m, bodyHtml: withoutTrackers(m.bodyHtml).html } : m, { remote, bodyAs: "html", dark: false, zoom: 100, cids }).replace("</head>", () => head).replace(/<body[^>]*>/, (b) => `${b}<div dir="ltr">${table}</div>`);
 }
 
 /** Undo for moved emails: each goes back to the folder it was in. */

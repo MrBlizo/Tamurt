@@ -17,6 +17,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 import parts_19
+import parts_20
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
@@ -434,7 +435,7 @@ def main():
                 check(on.evaluate("window.__closed") is True, "archiving the email closes its window")
             else:
                 on.evaluate("window.__mock.emit('own-close', null)"); on.wait_for_timeout(400)
-                check(on.locator(".compose-confirm", has_text="Save this message").count() == 1 and not on.evaluate("window.__closed"), "closing a draft's window asks whether to save it")
+                check(on.locator(".compose-confirm", has_text="Keep this email").count() == 1 and not on.evaluate("window.__closed"), "closing a draft's window asks whether to save it")
                 on.locator(".compose-confirm .btn", has_text="Don't Save").click(); on.wait_for_timeout(300)
                 check(on.evaluate("window.__closed") is True, "and then closes")
             on.close()
@@ -587,7 +588,7 @@ def main():
         check(ph.locator(".m3-sheet .msg-pane").count() == 1 and sheet is not None and sheet["x"] <= 1 and sheet["width"] >= 385, f"tapping an email slides it in over the list: {sheet}")
         check(ph.locator(".m3-replybar button", has_text="Reply").count() >= 1, "an open email has Reply, Reply all and Forward at the bottom")
         shot(ph, "17-phone-email")
-        ph.go_back()
+        ph.evaluate("window.tamurtBack()")
         ph.wait_for_timeout(400)
         check(ph.locator(".m3-sheet").count() == 0 and ph.locator(".card-row").count() > 0, "the phone's Back returns to the list")
         # swipe right archives, long-press starts picking
@@ -625,9 +626,9 @@ def main():
         shot(ph, "18b-phone-search")
         ph.locator(".phone-search .result-row").first.click(); ph.wait_for_timeout(500)
         check(ph.locator(".m3-sheet .msg-pane").count() == 1, "a found email opens")
-        ph.go_back(); ph.wait_for_timeout(500)
+        ph.evaluate("window.tamurtBack()"); ph.wait_for_timeout(500)
         check(ph.locator(".m3-sheet").count() == 0 and ph.locator(".phone-search .result-row").count() >= 1, "Back returns to the results")
-        ph.go_back(); ph.wait_for_timeout(500)
+        ph.evaluate("window.tamurtBack()"); ph.wait_for_timeout(500)
         check(ph.locator(".phone-search").count() == 0 and ph.locator(".card-row").count() > 0, "Back again closes the search")
         # the account button sits beside the search bar and opens the account switcher
         ph.evaluate("document.querySelector('.msg-list').scrollTop = 0"); ph.wait_for_timeout(500)
@@ -1220,6 +1221,7 @@ def main():
         n6.close()
         check(not errors, f"no page errors {errors[:2]}")
         parts_19.run(browser, url, MOCK, check, shot)
+        parts_20.run(browser, url, MOCK, check, shot)
         browser.close()
     httpd.shutdown()
     print(f"\n{len(failures)} failed" if failures else "\nall UI tests passed")

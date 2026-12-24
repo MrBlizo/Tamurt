@@ -75,16 +75,10 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
-    Notifier.onScreen = true
     Notifier.tidy(applicationContext)
     // the last one added is asked first
     back.remove()
     onBackPressedDispatcher.addCallback(this, back)
-  }
-
-  override fun onPause() {
-    Notifier.onScreen = false
-    super.onPause()
   }
 
   /** A reminder was tapped: the interface asks for this when it is ready (takeShared). */

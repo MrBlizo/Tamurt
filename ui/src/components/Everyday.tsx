@@ -92,6 +92,7 @@ export function useBlock() {
   const app = useApp();
   const list = useShared<{ address: string; since: number }>("blocked");
   const block = async (address: string) => {
+    if (app.accounts.some((a) => a.email.toLowerCase() === address.trim().toLowerCase())) { app.toast("That is your own address.", "error"); return false; }
     try {
       const moved = await api.blockSender(address);
       await reloadShared("blocked"); app.invalidate();

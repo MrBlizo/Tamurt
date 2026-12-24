@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
+import { Image as ImageIcon,
 
   BadgeCheck, ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff
 } from "lucide-react";
@@ -14,7 +14,7 @@ import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
 import { NoteCard, useBlock } from "../Everyday";
 import { buildDoc, isDesigned } from "../../mailDoc";
-import { withoutTrackers } from "../../trackers";
+import { cleanLink, withoutTrackers } from "../../trackers";
 import { accentVars } from "../../theme";
 import { hit } from "../../shortcuts";
 import { ActionBar } from "./ActionBar";
@@ -197,6 +197,7 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     return () => { window.removeEventListener("keydown", k); window.removeEventListener("tamurt-find", open); };
   }, []);
 
+  const [withInside, setWithInside] = useState(0);
   const cleaning = app.setting<boolean>("privacy.trackers");
   const cleaned = useMemo(() => (m?.bodyHtml && cleaning ? withoutTrackers(m.bodyHtml) : null), [m, cleaning]);
   const shown = useMemo(() => (m && cleaned ? { ...m, bodyHtml: cleaned.html } : m), [m, cleaned]);
@@ -224,7 +225,8 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
       const d = new DOMParser().parseFromString(m.bodyHtml, "text/html");
       return [...d.querySelectorAll("a[href]")].some((a) => {
         const text = a.textContent?.trim() || "";
-        const href = a.getAttribute("href") || "";
+        // Gmail, Outlook and mailing tools wrap links in their own address: the real one counts
+        const href = cleanLink(a.getAttribute("href") || "");
         const tm = text.match(/^(https?:\/\/)?([a-z0-9.-]+\.[a-z]{2,})/i);
         const hm = href.match(/^https?:\/\/([^/:?#]+)/i);
         return tm && hm && !hm[1].toLowerCase().endsWith(tm[2].toLowerCase().replace(/^www\./, ""));
@@ -264,7 +266,10 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
   const sender = m.fromName || m.fromAddr;
   // real files first: pictures that the text already shows (logos, signatures) go last
   // an invitation has its own card, so its calendar file isn't listed again
-  const files = m.attachments.filter((a) => inviteShown !== m.id || !isInvite(a)).sort((a, b) => Number(inText.has(a.id)) - Number(inText.has(b.id)));
+  const every = m.attachments.filter((a) => inviteShown !== m.id || !isInvite(a)).sort((a, b) => Number(inText.has(a.id)) - Number(inText.has(b.id)));
+  // pictures that the text shows are not listed as files, unless they are asked for
+  const inside = bodyAs === "plain" ? 0 : every.filter((a) => inText.has(a.id)).length;
+  const files = inside && withInside !== m.id ? every.filter((a) => !inText.has(a.id)) : every;
   const totalSize = files.reduce((s, a) => s + a.size, 0);
 
 
@@ -274,8 +279,8 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     { label: "Reply to Sender Only", onClick: () => actions.reply(m.id, "sender") },
     { label: "Forward as Attachment", onClick: () => actions.forward(m.id, "attachment") },
     { label: "Edit as New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
-    { label: "Create Filter From Message...", onClick: () => actions.createFilterFrom(m) },
-    blocker.isBlocked(m.fromAddr) ? { label: `Unblock ${m.fromAddr}`, onClick: () => blocker.rulesFor(m.fromAddr).forEach((a) => blocker.unblock(a)) } : { label: `Block ${m.fromAddr}`, onClick: () => blocker.block(m.fromAddr), shortcut: "Shift+B" },
+    { label: "New rule from this email...", onClick: () => actions.createFilterFrom(m) },
+    ...(own.has(m.fromAddr.toLowerCase()) ? [] : [blocker.isBlocked(m.fromAddr) ? { label: `Unblock ${m.fromAddr}`, onClick: () => blocker.rulesFor(m.fromAddr).forEach((a) => blocker.unblock(a)) } : { label: `Block ${m.fromAddr}`, onClick: () => blocker.block(m.fromAddr), shortcut: "Shift+B" }]),
     { separator: true },
     { label: "Find in This Message...", onClick: () => setFindOpen(true), shortcut: "Ctrl+F" },
     { label: "Message Body As", submenu: [
@@ -339,9 +344,9 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
                 app.toast(`${sender} added to ${personal.data.name}`, "ok");
               } },
               { label: "Copy Email Address", onClick: () => navigator.clipboard.writeText(m.fromAddr) },
-              { label: "Create Filter From...", onClick: () => actions.createFilterFrom(m) },
+              { label: "New rule from this sender...", onClick: () => actions.createFilterFrom(m) },
             ])}>
-              {m.fromName || m.fromAddr} <span className="hdr-addr">{m.fromAddr}</span>{check?.verdict === "good" && !check.nameSays && <span className="sender-ok" title={`${check.by} checked it: this email really comes from ${check.domain}.`}><BadgeCheck size={14} aria-label={`Really from ${check.domain}`} /></span>}
+              {m.fromName || m.fromAddr}{check?.verdict === "good" && !check.nameSays && <span className="sender-ok" title={`${check.by} checked it: this email really comes from ${check.domain}.`}><BadgeCheck size={14} aria-label={`Really from ${check.domain}`} /></span>}{m.fromName && <> <span className="hdr-addr">{m.fromAddr}</span></>}
             </div>
               <button className="hdr-to" aria-expanded={details} title={details ? "Hide the details" : "Show all recipients and the full date"} onClick={() => setDetails(!details)}><span className="ellipsis">{toLine(m, own)}, {when}</span> <ChevronDown size={13} className={details ? "up" : ""} /></button>
             </div>
@@ -365,9 +370,9 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
               </>}
             </div>
           )}
-          {files.length > 0 && (
+          {(files.length > 0 || inside > 0) && (
             <div className="attach-bar">
-              <div className="attach-list">
+              <div className="attach-list" style={files.length ? undefined : { display: "none" }}>
             {(allFiles ? files : files.slice(0, FEW)).map((a, i) => (
               <div key={a.id} className="attach-item" title={`Open ${a.filename}`} role="button" tabIndex={0}
                 onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) openFiles(files, i, e.currentTarget); }}
@@ -383,10 +388,11 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
               </div>
             ))}
               </div>
-              {(files.length > 1 || files.length > FEW) && (
+              {(files.length > 1 || (inside > 0 && withInside !== m.id)) && (
                 <div className="attach-foot">
                   {files.length > FEW && <button className="link-btn" onClick={() => setAllFiles(!allFiles)}>{allFiles ? "Show fewer" : `Show all ${files.length}`}</button>}
-                  <button className="link-btn" onClick={async () => { for (const a of files) await api.saveAttachment(a.id, false); app.toast(`Saved ${files.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save all {files.length} ({fmtSize(totalSize)})</button>
+                  {inside > 0 && withInside !== m.id && <button className="link-btn" onClick={() => setWithInside(m.id)}><ImageIcon size={13} /> {inside === 1 ? "1 picture in the text" : `${inside} pictures in the text`}</button>}
+                  {files.length > 1 && <button className="link-btn" onClick={async () => { for (const a of files) await api.saveAttachment(a.id, false); app.toast(`Saved ${files.length} file(s) to your Downloads folder`, "ok"); }}><Download size={13} /> Save all {files.length} ({fmtSize(totalSize)})</button>}
                 </div>
               )}
             </div>

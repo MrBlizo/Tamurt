@@ -587,18 +587,20 @@ pub fn run(conn: &Connection, q: &SearchQuery) -> R<Vec<Hit>> {
 // The server can look into the text of older mail; it answers with numbers of emails that
 // Tamurt already lists.
 
-/// The word this clause makes the server look for, if it does.
-fn server_word(c: &Clause) -> Option<&str> {
+/// The word this clause makes the server look for, if it does. Gmail also knows the names of
+/// attached files; other servers can't be asked for them.
+fn server_word(c: &Clause, gmail: bool) -> Option<String> {
+    let clean = |v: &str| v.chars().filter(|c| !c.is_control() && !matches!(c, '"' | '\\')).collect::<String>();
     match c.any.as_slice() {
-        [Atom::Text(col, v)] if !c.not && (col.is_empty() || col.contains("body")) => Some(v),
+        [Atom::Text(col, v)] if !c.not && (col.is_empty() || col.contains("body")) => Some(clean(v)),
+        [Atom::File(v)] if !c.not && gmail => Some(format!("filename:({})", clean(v).replace(['(', ')'], " ").trim())).filter(|w| w.len() > 11),
         _ => None,
     }
 }
 
 /// What the server is asked for, as an IMAP SEARCH; None when only plain words would help.
 fn for_server(clauses: &[Clause], gmail: bool) -> Option<String> {
-    let clean = |v: &str| v.chars().filter(|c| !c.is_control() && !matches!(c, '"' | '\\')).collect::<String>();
-    let words: Vec<String> = clauses.iter().filter_map(server_word).map(clean).filter(|w| !w.trim().is_empty()).collect();
+    let words: Vec<String> = clauses.iter().filter_map(|c| server_word(c, gmail)).filter(|w| !w.trim().is_empty()).collect();
     if words.is_empty() {
         return None;
     }
@@ -645,7 +647,7 @@ pub fn on_server(conn: &Connection, acc: &db::Account, q: &SearchQuery) -> R<Vec
     }
     let _ = s.logout();
     // everything the server was not asked is checked here
-    let rest: Vec<Clause> = clauses.into_iter().filter(|c| server_word(c).is_none()).collect();
+    let rest: Vec<Clause> = clauses.into_iter().filter(|c| server_word(c, gmail).is_none()).collect();
     let (cond, p) = where_of(conn, q, &rest);
     let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
     hits(conn, &format!("{cond} AND m.id IN ({list})"), p, 500, &rest)
@@ -812,6 +814,10 @@ mod tests {
         assert_eq!(ask("rent deposit", true).as_deref(), Some("X-GM-RAW \"rent deposit\""));
         assert_eq!(ask("Zürich", false).as_deref(), Some("CHARSET UTF-8 TEXT \"Zürich\""));
         assert_eq!(ask("from:sara", false), None);
+        // Gmail knows the names of attached files, also of emails that aren't here yet
+        assert_eq!(ask("filename:xlsx data", true).as_deref(), Some("X-GM-RAW \"filename:(xlsx) data\""));
+        assert_eq!(ask("filename:xlsx", false), None);
+        assert_eq!(ask("filename:\"a) OR in:spam (\"", true).as_deref(), Some("X-GM-RAW \"filename:(a  OR in:spam)\""));
         assert_eq!(ask("a\\b\r\nX LOGOUT", false).as_deref(), Some("TEXT \"ab\" TEXT \"X\" TEXT \"LOGOUT\""), "nothing gets out of the quotes");
     }
 

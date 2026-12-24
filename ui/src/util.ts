@@ -93,7 +93,8 @@ export function validEmail(s: string) {
 }
 
 export function initials(name: string) {
-  const parts = name.replace(/<.*>/, "").replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  // of an address without a name, the part before the @
+  const parts = name.replace(/<.*>/, "").replace(/@.*$/, "").replace(/(\p{L})\d+$/u, "$1").replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "?";
   return ((parts[0][0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }

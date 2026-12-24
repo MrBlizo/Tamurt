@@ -853,12 +853,51 @@ impl Read for AnyStream {
             }
             self.tcp().set_read_timeout(Some(left))?;
         }
-        match &mut self.wire {
+        let n = match &mut self.wire {
             Wire::Plain(s) => s.read(buf),
             Wire::Tls(s) => s.read(buf),
-        }
+        }?;
+        came_in(n);
+        Ok(n)
     }
 }
+
+/// Who wants to know how much of a large email has come in, on this thread.
+struct Meter {
+    got: i64,
+    all: i64,
+    said: std::time::Instant,
+    tell: std::rc::Rc<dyn Fn(i64, i64)>,
+}
+
+thread_local! {
+    static METER: std::cell::RefCell<Option<Meter>> = const { std::cell::RefCell::new(None) };
+}
+
+fn came_in(n: usize) {
+    let tell = METER.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        m.got += n as i64;
+        // a few times a second is enough for a bar
+        (m.said.elapsed() >= Duration::from_millis(120)).then(|| {
+            m.said = std::time::Instant::now();
+            (m.tell.clone(), m.got.min(m.all), m.all)
+        })
+    });
+    if let Some((f, got, all)) = tell {
+        f(got, all);
+    }
+}
+
+/// Runs `f`, a download of `all` bytes, and tells how far it is.
+fn metered<T>(all: i64, tell: &std::rc::Rc<dyn Fn(i64, i64)>, f: impl FnOnce() -> T) -> T {
+    METER.with(|m| *m.borrow_mut() = Some(Meter { got: 0, all, said: std::time::Instant::now(), tell: tell.clone() }));
+    let r = f();
+    METER.with(|m| *m.borrow_mut() = None);
+    r
+}
+
 impl Write for AnyStream {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match &mut self.wire {
@@ -1720,7 +1759,7 @@ fn fill_bodies(conn: &Connection, acc: &Account, s: &mut ImapSession, list: &[(i
 
 /// Downloads one message right now (it was opened before the background download reached it).
 /// `progress` hears how many bytes of how many have come.
-pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64, progress: &dyn Fn(i64, i64)) -> R<()> {
+pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64, progress: std::rc::Rc<dyn Fn(i64, i64)>) -> R<()> {
     let (uid, path): (i64, String) = conn
         .query_row(
             "SELECT m.remote_uid, f.remote_path FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1",
@@ -1744,23 +1783,17 @@ pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64, progress: &dyn 
     let size: i64 = conn.query_row("SELECT size FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     let mut s = imap_connect(conn, acc)?;
     s.select(&path).map_err(err)?;
-    if size > PIECE {
-        // a large one comes in pieces, so the person sees how far it is
-        let mut raw: Vec<u8> = Vec::with_capacity(size.min(200_000_000) as usize);
-        loop {
-            progress(raw.len() as i64, size);
-            let got = s.uid_fetch(uid.to_string(), format!("(UID BODY.PEEK[]<{}.{PIECE}>)", raw.len())).map_err(err)?;
-            let part = got.iter().find_map(|f| f.body()).unwrap_or(&[]);
-            raw.extend_from_slice(part);
-            if (part.len() as i64) < PIECE {
-                break;
-            }
-        }
+    if size > LARGE {
+        // in one go: asking for a large email piece by piece makes the server prepare all of it
+        // again for every piece (20 MB from Gmail took over two minutes that way)
+        progress(0, size);
+        let got = metered(size, &progress, || s.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")).map_err(err)?;
+        let raw = got.iter().find_map(|f| f.body()).unwrap_or(&[]);
         if raw.is_empty() {
             return Err("The mail server didn't send this email. It may have been deleted or moved.".into());
         }
         progress(size, size);
-        db::fill_body(conn, id, &parse_raw(&raw, 0, acc.id).ok_or("This email could not be read.")?)?;
+        db::fill_body(conn, id, &parse_raw(raw, 0, acc.id).ok_or("This email could not be read.")?)?;
     } else {
         fill_bodies(conn, acc, &mut s, &[(id, uid)])?;
     }
@@ -1784,8 +1817,8 @@ pub fn download_bodies(conn: &Connection, ids: &[i64]) -> R<()> {
         if uid <= 0 || path.is_empty() {
             continue;
         }
-        if size > PIECE {
-            fetch_body_now(conn, &db::account(conn, acc)?, *id, &|_, _| {})?;
+        if size > LARGE {
+            fetch_body_now(conn, &db::account(conn, acc)?, *id, std::rc::Rc::new(|_, _| {}))?;
         } else {
             by.entry((acc, path)).or_default().push((*id, uid));
         }
@@ -1801,7 +1834,7 @@ pub fn download_bodies(conn: &Connection, ids: &[i64]) -> R<()> {
 }
 
 /// Emails above this size are downloaded in pieces of it.
-const PIECE: i64 = 1_000_000;
+const LARGE: i64 = 1_000_000;
 type Turns = std::collections::HashMap<i64, std::sync::Arc<std::sync::Mutex<()>>>;
 static DOWNLOADS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 

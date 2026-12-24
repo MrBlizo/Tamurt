@@ -10,7 +10,7 @@ import { MenuItem, menuAt, showMenu } from "../Menu";
 import { pauseAccount, useMailActions } from "../../mailActions";
 import { AccountPref } from "../../sounds";
 import { hint } from "../../shortcuts";
-import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, pickColour } from "../../util";
+import { isAndroid, accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, pickColour } from "../../util";
 
 export const ROLE_ICON: Record<string, LucideIcon> = {
   inbox: Inbox, drafts: Pencil, sent: Send, archive: Archive, junk: ShieldAlert, trash: Trash2, outbox: Upload, templates: LayoutTemplate,
@@ -101,7 +101,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       ...(f.role === "trash" || f.role === "junk"
         ? [{ label: f.role === "trash" ? "Empty Trash" : "Empty Junk", onClick: () => app.openDialog("confirm", { title: f.role === "trash" ? "Empty Trash" : "Empty Junk", text: `Permanently delete all ${f.total} messages in ${f.name}?`, okLabel: "Delete All", danger: true, onOk: async () => { await api.emptyFolder(f.id); app.invalidate(); } }) }]
         : []),
-      { label: "Run Filters on Folder", onClick: async () => { const n = await api.runFilters(f.id, null); app.toast(`Filters matched ${n} message${n === 1 ? "" : "s"}`); app.invalidate(); } },
+      { label: "Run rules on this folder", onClick: async () => { const n = await api.runFilters(f.id, null); app.toast(`${n} email${n === 1 ? "" : "s"} matched a rule`); app.invalidate(); } },
       { label: "Run Junk Mail Controls", onClick: async () => { const n = await api.runJunk(f.id); app.toast(`${n} message${n === 1 ? "" : "s"} detected as junk`); app.invalidate(); } },
       { separator: true },
       { label: f.favorite ? "Remove from Favorites" : "Add to Favorites", icon: <Star size={14} />, onClick: async () => { await api.favoriteFolder(f.id, !f.favorite); app.invalidate(); } },
@@ -118,7 +118,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
       { label: "Get Messages", onClick: () => app.getNewMail(accountId), disabled: acc?.kind === "local" },
       { label: "New Folder...", onClick: () => app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { try { await api.createFolder(accountId, null, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }) },
       { label: "Search Messages...", onClick: () => app.openDialog("advancedSearch", { accountId }) },
-      { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId }) },
+      { label: "Rules...", onClick: () => app.openDialog("filters", { accountId }) },
       { separator: true },
       ...(acc && acc.kind !== "local" ? [{ label: "Colour", submenu: () => {
         const picked = app.setting<Record<string, string>>("accounts.colors") || {};
@@ -284,7 +284,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           { separator: true },
           { label: "New Folder...", onClick: () => { const accId = current.startsWith("f:") ? app.folders.find((f) => f.id === Number(current.slice(2)))?.accountId : accounts[0]?.id; if (accId) app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { try { await api.createFolder(accId, null, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }); } },
           { label: "Add Mail Account...", onClick: () => app.openDialog("accountWizard") },
-          { label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") },
+          ...(isAndroid ? [] : [{ label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") }]),
           { label: "Compact All Folders", onClick: async () => { await api.compact(); app.toast("Folders compacted"); } },
         ])}>
           <MoreHorizontal size={16} />

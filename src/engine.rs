@@ -40,6 +40,14 @@ pub static RUNNING: AtomicBool = AtomicBool::new(false);
 pub fn start(app: AppHandle, db_path: PathBuf) {
     RUNNING.store(true, Ordering::SeqCst);
     crate::setsync::start(app.clone(), db_path.clone());
+    let (app_s, path_s) = (app.clone(), db_path.clone());
+    std::thread::spawn(move || match db::open(&path_s).and_then(|c| db::read_smime_again(&c)) {
+        Ok(n) if n > 0 => {
+            let _ = app_s.emit("mail-changed", serde_json::json!({ "accountId": 0, "folderIds": [] }));
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("signed emails: {e}"),
+    });
     // the computer slept when the clock jumps ahead while this thread waited a few
     // seconds: the connections are dead then, so every account checks again at once
     let app_w = app.clone();

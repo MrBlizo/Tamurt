@@ -84,18 +84,19 @@ fn in_front(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// Event reminders as notifications of the system, unless Tamurt's window is in front and shows them itself.
-pub fn remind(app: &AppHandle, list: &[crate::remind::Due], now: i64) {
-    if in_front(app) {
-        return;
-    }
+/// Event reminders as notifications of the system with a sound, also while Tamurt's window is open.
+pub fn remind(app: &AppHandle, list: &[crate::remind::Due], now: i64, sound: bool) {
     for d in list {
         let text = crate::remind::line(d, now);
         #[cfg(windows)]
-        if crate::notify::windows_reminder(app, d, &text).is_ok() {
+        if crate::notify::windows_reminder(app, d, &text, sound).is_ok() {
             continue;
         }
-        let _ = app.notification().builder().title(&d.title).body(text).show();
+        let mut n = app.notification().builder().title(&d.title).body(text);
+        if sound {
+            n = n.sound("Default");
+        }
+        let _ = n.show();
     }
 }
 

@@ -59,6 +59,13 @@ object Notifier {
       })
       nm.createNotificationChannel(NotificationChannel(REMINDERS, "Event reminders", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "Events of your calendar that are about to start."
+        // a bell of its own, so an event doesn't sound like an email
+        setSound(
+          Uri.parse("android.resource://${context.packageName}/${R.raw.bell}"),
+          android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+        )
+        enableVibration(true)
+        vibrationPattern = longArrayOf(0, 350, 200, 350)
       })
       // versions before 0.8 had a louder "checking for mail" notice; its channel goes away
       nm.deleteNotificationChannel(CHECKING)
@@ -205,9 +212,6 @@ object Notifier {
 
   // ---------------------------------------------------------------- event reminders
 
-  /** Whether Tamurt is on the screen (MainActivity): its own window shows the reminders then. */
-  @Volatile var onScreen = false
-
   private fun reminderButton(c: Context, key: String, what: String): PendingIntent =
     PendingIntent.getBroadcast(
       c, key.hashCode(),
@@ -216,9 +220,9 @@ object Notifier {
     )
 
   @JvmStatic
-  fun remind(key: String, title: String, text: String, join: String) {
+  fun remind(key: String, title: String, text: String, join: String, sound: Boolean) {
     val c = app ?: return
-    if (onScreen || !allowed(c)) return
+    if (!allowed(c)) return
     val open = PendingIntent.getActivity(
       c, key.hashCode(),
       Intent(c, MainActivity::class.java).setAction(OPEN_CALENDAR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -226,6 +230,7 @@ object Notifier {
     )
     val n = base(c, REMINDERS).setCategory(NotificationCompat.CATEGORY_REMINDER).setContentTitle(title).setContentText(text).setContentIntent(open)
       .setDeleteIntent(reminderButton(c, key, "dismiss"))
+      .setSilent(!sound)
     if (join.startsWith("https://")) {
       val go = PendingIntent.getActivity(c, key.hashCode() + 1, Intent(Intent.ACTION_VIEW, Uri.parse(join)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       n.addAction(NotificationCompat.Action.Builder(0, "Join", go).build())

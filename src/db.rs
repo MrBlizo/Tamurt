@@ -771,6 +771,41 @@ pub fn fill_body(conn: &Connection, id: i64, m: &NewMessage) -> R<()> {
     tx.commit().map_err(err)
 }
 
+/// Signed and encrypted emails (S/MIME) that came in before Tamurt could read them show a file
+/// smime.p7s or smime.p7m. Those whose source is here are read again; the others download again
+/// when their turn comes. Runs once.
+pub fn read_smime_again(conn: &Connection) -> R<usize> {
+    if get_setting(conn, "smime.reread").is_some() {
+        return Ok(0);
+    }
+    let rows: Vec<(i64, i64, bool, i64)> = {
+        let mut st = conn
+            .prepare(
+                "SELECT m.id, m.account_id, m.raw IS NOT NULL AND length(m.raw)>0, m.remote_uid FROM messages m
+                 WHERE m.security='' AND m.body_state=1 AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id=m.id
+                   AND (lower(a.filename) IN ('smime.p7s','smime.p7m') OR a.mime LIKE '%pkcs7-signature' OR a.mime LIKE '%pkcs7-mime'))",
+            )
+            .map_err(err)?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?.flatten().collect();
+        v
+    };
+    let mut n = 0;
+    for (id, account, here, uid) in rows {
+        if here {
+            let raw: Vec<u8> = conn.query_row("SELECT raw FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+            if let Some(m) = crate::net::parse_raw(&raw, 0, account).filter(|m| !m.security.is_empty()) {
+                fill_body(conn, id, &m)?;
+                n += 1;
+            }
+        } else if uid > 0 {
+            conn.execute("UPDATE messages SET body_state=0 WHERE id=?1", [id]).map_err(err)?;
+            n += 1;
+        }
+    }
+    set_setting(conn, "smime.reread", &serde_json::json!(true))?;
+    Ok(n)
+}
+
 /// Puts every copy of a message and every reply into one conversation again.
 /// Before 0.3 each Gmail copy (Inbox, Sent, All Mail) started its own conversation.
 /// A subject without the reply and forward marks mail programs add in many languages

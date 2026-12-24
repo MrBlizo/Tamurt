@@ -366,6 +366,10 @@ fn on(c: &Connection) -> bool {
     db::setting_bool(c, "cal.alarmPopups", true)
 }
 
+fn sound(c: &Connection) -> bool {
+    db::setting_bool(c, "cal.reminderSound", true)
+}
+
 /// Reminders to show now, and when the next one comes (looking eight days ahead).
 pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
     if !on(c) {
@@ -469,7 +473,7 @@ pub fn tick(app: &tauri::AppHandle, c: &Connection) {
         return;
     }
     let _ = app.emit("reminders", new.len());
-    crate::tray::remind(app, &new, now);
+    crate::tray::remind(app, &new, now, sound(c));
 }
 
 /// Android's alarm or background check, often with Tamurt closed: announces what is due and
@@ -482,7 +486,7 @@ pub fn once(path: &std::path::Path) -> R<()> {
     #[cfg(target_os = "android")]
     {
         for d in &new {
-            crate::android::remind(d, &line(d, now))?;
+            crate::android::remind(d, &line(d, now), sound(&c))?;
         }
         crate::android::alarm_at(next.unwrap_or(0))?;
     }
@@ -490,6 +494,7 @@ pub fn once(path: &std::path::Path) -> R<()> {
     Ok(())
 }
 
+#[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
 /// A reminder's button: "dismiss" or "snooze" (ten minutes). The open window follows.
 pub fn act(c: &Connection, app: Option<&tauri::AppHandle>, key: &str, what: &str) -> R<()> {
     let now = db::now_ms();
@@ -507,12 +512,17 @@ pub fn reminders_due(state: tauri::State<crate::commands::AppState>) -> R<Vec<Du
 }
 
 #[tauri::command]
-pub fn reminders_set(state: tauri::State<crate::commands::AppState>, keys: Vec<String>, until: i64) -> R<()> {
+pub fn reminders_set(app: tauri::AppHandle, state: tauri::State<crate::commands::AppState>, keys: Vec<String>, until: i64) -> R<()> {
     set(&*state.db.lock().map_err(db::err)?, &keys, until, db::now_ms())?;
     #[cfg(target_os = "android")]
     for k in &keys {
         let _ = crate::android::remind_done(k);
     }
+    #[cfg(windows)]
+    for k in &keys {
+        crate::notify::windows_reminder_done(&app, k);
+    }
+    let _ = app;
     Ok(())
 }
 

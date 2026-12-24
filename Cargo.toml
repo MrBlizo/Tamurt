@@ -84,7 +84,7 @@ jni = "0.21"
 webview2-com = "0.39"
 # notifications with buttons (already part of the notification plugin)
 tauri-winrt-notification = "0.8"
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Security_Credentials_UI", "Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
 opt-level = 0

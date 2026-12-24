@@ -885,8 +885,8 @@ export function TodayPane() {
 
 // ---------------------------------------------------------------- reminders
 
-/** Events that are about to start, while Tamurt's window is in front. Rust decides what is due and
- *  sends a notification instead when the window isn't (src/remind.rs). */
+/** Events that are about to start. Rust decides what is due and sends a notification with a sound
+ *  (src/remind.rs); this shows the same reminders inside Tamurt, and answering one answers both. */
 export function ReminderWatcher() {
   const app = useApp();
   const [alarms, setAlarms] = useState<Reminder[]>([]);

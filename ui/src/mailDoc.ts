@@ -7,7 +7,61 @@ function plainToHtml(text: string) {
     .split("\n")
     .map((l) => (/^(&gt;\s?)+/.test(l) ? `<span class="pwq">${l}</span>` : l))
     .join("\n")
-    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>');
+    .replace(ADDRESS_RE, asLink);
+}
+
+// a web address in text; what follows it in a sentence (a full stop, a bracket) isn't part of it
+const ADDRESS_RE = /\b(?:https?:\/\/|www\.)(?:(?!&(?:gt|lt|quot|nbsp|#39|#160);)[^\s<>"'\u00a0])+/gi;
+function asLink(url: string) {
+  if (url.length > 3000) return url;
+  let end = url.replace(/(?:[.,;:!?*]|&amp;)+$/, "");
+  while (/[)\]]$/.test(end) && (end.match(/[)\]]/g) || []).length > (end.match(/[([]/g) || []).length) end = end.slice(0, -1).replace(/[.,;:!?]+$/, "");
+  if (!/^(?:https?:\/\/|www\.)[^/?#]*\.[a-z]{2}/i.test(end) && !/^https?:\/\/(?:localhost|\d)/i.test(end)) return url;
+  return `<a href="${/^www\./i.test(end) ? "https://" : ""}${end}">${end}</a>${url.slice(end.length)}`;
+}
+
+/** Web addresses that the sender's program left as plain text can be clicked too. */
+export function linkAddresses(html: string) {
+  if (!/https?:\/\/|www\./i.test(html)) return html;
+  // read once from start to end: an email made to be slow to read must not be able to
+  const n = html.length, low = html.toLowerCase();
+  let out = "", i = 0, links = 0;
+  while (i < n) {
+    if (html[i] !== "<") {
+      const next = html.indexOf("<", i), end = next < 0 ? n : next, text = html.slice(i, end);
+      out += links ? text : text.replace(ADDRESS_RE, asLink);
+      i = end;
+      continue;
+    }
+    let end = -1;
+    if (html.startsWith("<!--", i)) end = html.indexOf("-->", i + 4) + 3;
+    else {
+      const name = /^<\/?([a-z][a-z0-9:-]{0,30})/.exec(low.slice(i, i + 34))?.[1];
+      if (!name) { out += "<"; i++; continue; }
+      let at = i + 1;
+      while (at < n && html[at] !== ">") {
+        const q = html[at];
+        if ((q === '"' || q === "'") && html[at - 1] === "=") { at = html.indexOf(q, at + 1); if (at < 0) break; }
+        at++;
+      }
+      if (at < 0 || at >= n) break;
+      end = at + 1;
+      if (name === "a") links = html[i + 1] === "/" ? Math.max(0, links - 1) : links + 1;
+      else if (/^(?:style|script|title|textarea)$/.test(name) && html[i + 1] !== "/") { const shut = low.indexOf(`</${name}`, end); if (shut < 0) break; end = shut; }
+    }
+    if (end < 3) break; // never closed: a browser shows nothing after it
+    out += html.slice(i, end);
+    i = end;
+  }
+  return out + html.slice(i);
+}
+
+/** An email in Arabic, Hebrew, Persian or Urdu whose program didn't say that it runs from right to left. */
+export function runsRight(html: string) {
+  if (/\sdir\s*=|direction\s*:/i.test(html)) return false;
+  const text = html.replace(/<blockquote[\s\S]*$/i, "").replace(/<(style|script)[\s\S]*?<\/\1>|<[^>]*>|&\w+;/gi, " ");
+  const right = (text.match(/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/g) || []).length, left = (text.match(/[A-Za-z\u00c0-\u024f]/g) || []).length;
+  return right > left;
 }
 
 function simpleHtml(html: string) {
@@ -64,7 +118,9 @@ export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remo
     inner = opts.bodyAs === "simple" ? simpleHtml(m.bodyHtml) : m.bodyHtml;
     inner = fillInlineImages(steadyHeights(inner), opts.cids || {});
     if (!opts.remote) inner = blockRemoteImages(inner);
+    inner = linkAddresses(inner);
   }
+  const dir = opts.bodyAs !== "plain" && m.bodyHtml && runsRight(m.bodyHtml) ? ' dir="rtl"' : "";
   const csp = opts.remote
     ? "default-src 'none'; img-src * data: blob:; style-src 'unsafe-inline' *; font-src * data:; media-src *"
     : "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:";
@@ -91,5 +147,5 @@ a{color:${dark ? "#6cc7f0" : "#1660c6"}}
 table.pw-fwd th{text-align:right;padding-right:6px;color:#667}
 .pw-signature{color:${dark ? "#98a1b0" : "#5d6777"}}
 ::selection{background:#bde4e2}
-</style></head><body>${inner}</body></html>`;
+</style></head><body${dir}>${inner}</body></html>`;
 }

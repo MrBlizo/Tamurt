@@ -217,7 +217,9 @@ def run(browser, url, mock, check, shot):
     w.wait_for_timeout(300)
     if not w.locator(".dialog").count():
         w.locator(".agenda >> text=Team meeting").nth(1).dblclick()
-    w.wait_for_selector(".dialog", timeout=3000)
+    w.wait_for_selector(".dialog.event-view", timeout=3000)
+    w.locator(".dialog-footer button", has_text="Edit").click()
+    w.wait_for_selector(".dialog input", timeout=3000)
     w.locator(".dialog input").first.fill("Team meeting (moved)")
     w.locator(".dialog .btn.primary").last.click()
     w.wait_for_selector(".scope-list", timeout=3000)

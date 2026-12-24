@@ -67,16 +67,16 @@ export function FilterEditor({ accountId, filter, recId, onClose, onSaved }: { a
   const swap = <T,>(l: T[], i: number, ...now: T[]) => [...l.slice(0, i), ...now, ...l.slice(i + 1)];
   const setAct = (i: number, patch: any) => setF({ ...f, actions: f.actions.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const save = async () => {
-    if (!f.name.trim()) { app.toast("Please name the filter", "error"); return; }
+    if (!f.name.trim()) { app.toast("Please name the rule", "error"); return; }
     await api.saveRecord({ id: recId || 0, kind: "filter", parentId: accountId, data: { ...f, order: f.order ?? Date.now() } });
     onSaved?.();
     onClose();
-    app.toast("Filter saved", "ok");
+    app.toast("Rule saved", "ok");
   };
   return (
-    <Dialog title="Filter Rules" onClose={onClose} width={760}
+    <Dialog title="Rule" onClose={onClose} width={760}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>OK</button></>}>
-      <Field label="Filter name"><input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+      <Field label="Name of the rule"><input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
       <fieldset className="box">
         <legend>Apply filter when</legend>
         <Toggle checked={f.manual} onChange={(v) => setF({ ...f, manual: v })} label="Manually run" />
@@ -147,15 +147,15 @@ export function FiltersDialog({ accountId: initialAcc, onClose }: { accountId?: 
 
   return (
     <>
-      <Dialog title="Message Filters" onClose={onClose} width={680} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
+      <Dialog title="Rules" onClose={onClose} width={680} footer={<button className="btn primary" onClick={onClose}>Close</button>}>
         <div className="filters-top">
-          <Field label="Filters for"><select value={accountId} onChange={(e) => setAccountId(Number(e.target.value))}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
-          <input placeholder="Search filters by name..." value={q} onChange={(e) => setQ(e.target.value)} />
+          <Field label="Rules for"><select value={accountId} onChange={(e) => setAccountId(Number(e.target.value))}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+          <input placeholder="Search rules by name..." value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="filters-body">
           <div className="filter-list">
             <div className="filter-head"><span>Filter Name</span><span>Enabled</span></div>
-            {shown.length === 0 && <div className="empty-note">No filters yet. Filters sort, tag and clean up mail automatically.</div>}
+            {shown.length === 0 && <div className="empty-note">No rules yet. Rules sort, tag and clean up new mail by themselves.</div>}
             {shown.map((r) => (
               <div key={r.id} className={"filter-row" + (sel === r.id ? " selected" : "")} onClick={() => setSel(r.id)} onDoubleClick={() => setEditing({ rec: r, data: r.data })}>
                 <span>{r.data.name}</span>
@@ -178,7 +178,7 @@ export function FiltersDialog({ accountId: initialAcc, onClose }: { accountId?: 
           <FolderPicker value={runFolder} onChange={setRunFolder} accountId={accountId} />
           <button className="btn" disabled={!runFolder} onClick={async () => {
             if (!runFolder) return;
-            try { const n = await api.runFilters(runFolder, sel); app.toast(`Filters matched ${n} message${n === 1 ? "" : "s"}`, "ok"); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); }
+            try { const n = await api.runFilters(runFolder, sel); app.toast(`${n} email${n === 1 ? "" : "s"} matched a rule`, "ok"); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); }
           }}>Run Now</button>
         </div>
       </Dialog>

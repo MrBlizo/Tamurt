@@ -107,15 +107,15 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_checkMail(mut env: JNIEnv,
         .unwrap_or(-1)
 }
 
-/// An event reminder with its buttons (Join, Snooze, Dismiss). Not shown while Tamurt is on the screen.
-pub fn remind(d: &crate::remind::Due, text: &str) -> Result<(), String> {
+/// An event reminder with its buttons (Join, Snooze, Dismiss) and its sound.
+pub fn remind(d: &crate::remind::Due, text: &str, sound: bool) -> Result<(), String> {
     with_notifier(|env, class| {
         let (key, title, text, join) = (env.new_string(&d.key)?, env.new_string(&d.title)?, env.new_string(text)?, env.new_string(&d.join)?);
         env.call_static_method(
             class,
             "remind",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-            &[JValue::Object(&key), JValue::Object(&title), JValue::Object(&text), JValue::Object(&join)],
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+            &[JValue::Object(&key), JValue::Object(&title), JValue::Object(&text), JValue::Object(&join), JValue::Bool(sound as u8)],
         )?;
         Ok(())
     })

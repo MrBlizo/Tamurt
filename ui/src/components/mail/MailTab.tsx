@@ -270,10 +270,11 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   const quick = useQuickSteps();
   const blocker = useBlock();
+  const mine = new Set([...app.accounts.map((a) => a.email.toLowerCase()), ...app.identities.map((i) => (i.data.email || "").toLowerCase())]);
   const noteOn = (m: MsgHeader) => { if (!showMsgPane && !phone) app.setSetting("view.messagePane", true); setTimeout(() => editNote(m.id), selected.has(m.id) ? 0 : 250); };
-  const blockItem = (m: MsgHeader): MenuItem => blocker.isBlocked(m.fromAddr)
+  const blockItem = (m: MsgHeader): MenuItem[] => (mine.has(m.fromAddr.toLowerCase()) ? [] : [blocker.isBlocked(m.fromAddr)
     ? { label: `Unblock ${m.fromAddr}`, onClick: () => blocker.rulesFor(m.fromAddr).forEach((a) => blocker.unblock(a)) }
-    : { label: `Block ${m.fromAddr}`, shortcut: "Shift+B", onClick: () => blocker.block(m.fromAddr) };
+    : { label: `Block ${m.fromAddr}`, shortcut: "Shift+B", onClick: () => blocker.block(m.fromAddr) }]);
 
   const toggleThread = (r: Row) => setCollapsed((c) => { const n = new Set(c); if (n.has(r.m.threadId)) n.delete(r.m.threadId); else n.add(r.m.threadId); return n; });
 
@@ -306,7 +307,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: m.muted ? "Unmute Conversation" : "Mute Conversation", onClick: () => actions.mute(hs, !m.muted), shortcut: "Shift+M" },
       { label: "Note...", onClick: () => noteOn(m), shortcut: "E" },
       { label: "Quick Steps", submenu: () => quick.menu(hs) },
-      blockItem(m),
+      ...blockItem(m),
       ...(m.unsub ? [{ label: "Unsubscribe", onClick: () => unsubscribe(m.id, m.fromName || m.fromAddr) }] : []),
       { label: "Tag", submenu: () => tagItems(hs) },
       { label: "Mark", submenu: [
@@ -329,7 +330,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Copy To", submenu: () => folderMenuItems(app, (fid) => actions.move(hs, fid, true)) },
       { label: "Delete", onClick: () => actions.del(hs), shortcut: "Del" },
       { separator: true },
-      { label: "Create Filter From Message...", onClick: () => actions.createFilterFrom(m) },
+      { label: "New rule from this email...", onClick: () => actions.createFilterFrom(m) },
       { label: "Save As...", onClick: () => actions.saveAs(m), shortcut: "Ctrl+S" },
       { label: "Save as PDF", onClick: () => actions.savePdf(m), shortcut: "Ctrl+Shift+P" },
       { label: "Print...", onClick: () => actions.print(m), shortcut: "Ctrl+P" },
@@ -481,8 +482,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Folder Pane", checked: showFolderPane, onClick: () => setFolder(!showFolderPane) },
       { label: "Message Pane", checked: showMsgPane, shortcut: "F8", onClick: does.pane },
     ] },
-    { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: folder?.accountId }) },
-    { label: "Run Filters on Folder", disabled: !folder, onClick: async () => { if (folder) { const n = await api.runFilters(folder.id, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } } },
+    { label: "Rules...", onClick: () => app.openDialog("filters", { accountId: folder?.accountId }) },
+    { label: "Run rules on this folder", disabled: !folder, onClick: async () => { if (folder) { const n = await api.runFilters(folder.id, null); app.toast(`${n} email${n === 1 ? "" : "s"} matched a rule`); app.invalidate(); } } },
   ];
 
   const allPicked = rows.length > 0 && rows.every((r) => selected.has(r.m.id));
@@ -700,7 +701,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                     { label: "New event from this email", onClick: () => actions.plan("event", single.id) },
                     { label: "New task from this email", onClick: () => actions.plan("task", single.id) },
                     { label: "Quick steps", submenu: () => quick.menu([single]) },
-                    blockItem(single),
+                    ...blockItem(single),
                     { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },
                     { label: "Print or save as PDF", onClick: () => actions.savePdf(single) },
                   ])}><MoreVertical size={21} /></button>

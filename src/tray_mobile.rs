@@ -39,16 +39,16 @@ pub fn announce(items: &[NewMailItem], ch: &crate::notify::Choice) {
     let _ = shown;
 }
 
-/// Event reminders, with their own notification. While Tamurt is on the screen its own window shows them.
-pub fn remind(_app: &AppHandle, list: &[crate::remind::Due], now: i64) {
+/// Event reminders, each with a notification of its own and a sound, also while Tamurt is open.
+pub fn remind(_app: &AppHandle, list: &[crate::remind::Due], now: i64, sound: bool) {
     #[cfg(target_os = "android")]
     for d in list {
-        if let Err(e) = crate::android::remind(d, &crate::remind::line(d, now)) {
+        if let Err(e) = crate::android::remind(d, &crate::remind::line(d, now), sound) {
             eprintln!("reminder: {e}");
         }
     }
     #[cfg(not(target_os = "android"))]
-    let _ = (list, now);
+    let _ = (list, now, sound);
 }
 
 /// Settings > "Keep checking for new mail when Tamurt is closed".

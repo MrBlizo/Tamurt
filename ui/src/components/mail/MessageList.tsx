@@ -346,7 +346,7 @@ export function MessageList(props: {
         return m.hasAttachments ? <Paperclip size={14} className="cell-icon" /> : null;
       case "subject":
         return (
-          <span className="subject-cell" style={{ paddingLeft: threaded ? r.depth * 16 : 0 }}>
+          <span className="subject-cell" style={{ paddingLeft: threaded ? Math.min(r.depth, 3) * 16 : 0 }}>
             {m.replied && <Reply size={12} className="status-icon" />}
             {m.forwarded && <Forward size={12} className="status-icon" />}
             {marks(m)}
@@ -475,7 +475,7 @@ export function MessageList(props: {
             const rowEl = (
                 <div data-id={m.id} draggable={!ph} onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
                   className={"card-row" + (compact && !ph ? " one-line" : "") + (sel && (!ph || ph.picking) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
-                  style={{ height: cardH, paddingLeft: (ph ? 14 : 10) + (threaded ? r.depth * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
+                  style={{ height: cardH, paddingLeft: (ph ? 14 : 10) + (threaded ? Math.min(r.depth, 3) * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
                   onClick={(e) => { origin.rect = ph ? e.currentTarget.getBoundingClientRect() : null; props.onRowClick(r, e); }} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
                   <div className="ol-pick">
                     {picked
@@ -538,7 +538,7 @@ export function MessageList(props: {
         <div className="th icon-col sel-col" />
         {cols.map((c) => (
           <div key={c.key} className={"th" + (c.flex ? " flex" : "") + (c.icon ? " icon-col" : "") + (sortKey === c.sortKey ? " sorted" : "")}
-            style={c.flex ? { minWidth: 120 } : { width: widths[c.key] || c.width }}
+            style={c.flex ? { minWidth: 120 } : { width: widths[c.key] || c.width, minWidth: c.key === "date" ? 124 : c.icon ? undefined : 48 }}
             onClick={() => (c.key === "thread" ? app.setSetting("view.threaded", !threaded) : sortBy(c.sortKey))}
             onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, pickerMenu()); }}
             title={c.key === "thread" ? "Toggle threads" : `Sort by ${c.label}`}>
@@ -569,7 +569,7 @@ export function MessageList(props: {
               onClick={(e) => props.onRowClick(r, e)} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
               <div className="td icon-col sel-col">{rowBox(r)}</div>
               {cols.map((c) => (
-                <div key={c.key} className={"td" + (c.flex ? " flex" : "") + (c.icon ? " icon-col" : "") + (color && c.key === "subject" ? " tagged" : "")} style={c.flex ? { minWidth: 120 } : { width: widths[c.key] || c.width }}>
+                <div key={c.key} className={"td" + (c.flex ? " flex" : "") + (c.icon ? " icon-col" : "") + (color && c.key === "subject" ? " tagged" : "")} style={c.flex ? { minWidth: 120 } : { width: widths[c.key] || c.width, minWidth: c.key === "date" ? 124 : c.icon ? undefined : 48 }}>
                   {cell(c, r)}
                 </div>
               ))}

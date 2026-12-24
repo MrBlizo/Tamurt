@@ -397,7 +397,8 @@ export function SettingsTab({ params }: { params?: any }) {
             </div>
             <Field label="Default event length (minutes)"><input type="number" min={5} step={5} className="tiny-input" value={s("cal.defaultLength")} onChange={(e) => set("cal.defaultLength", Number(e.target.value))} /></Field>
             <h3>Reminders</h3>
-            <Toggle checked={s("cal.alarmPopups")} onChange={(v) => set("cal.alarmPopups", v)} label="Show reminder pop-ups" />
+            <Toggle checked={s("cal.alarmPopups")} onChange={(v) => set("cal.alarmPopups", v)} label={isAndroid ? "Remind me of events" : "Remind me of events (a Windows notification)"} />
+            {s("cal.alarmPopups") && <Toggle checked={s("cal.reminderSound") !== false} onChange={(v) => set("cal.reminderSound", v)} label="With a sound" />}
             <Field label="Default reminder"><select value={s("cal.defaultReminder")} onChange={(e) => set("cal.defaultReminder", Number(e.target.value))}>{[[0, "At start"], [5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [1440, "1 day"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           </section>
     ),

@@ -83,7 +83,7 @@ pub fn bootstrap(state: State<AppState>) -> R<Boot> {
         screenshot: state.screenshot.is_some(),
         open_on_start: state.open_on_start.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
-        data_dir: state.db_path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        data_dir: state.db_path.parent().map(shown_folder).unwrap_or_default(),
         oauth_built_in: serde_json::json!({
             "google": net::built_in_keys("google").is_some(),
             "microsoft": net::built_in_keys("microsoft").is_some(),
@@ -182,7 +182,7 @@ pub async fn get_message(app: tauri::AppHandle, state: State<'_, AppState>, id: 
         if body_state == 0 {
             if let Ok(acc) = db::account(&c, acc_id) {
                 if acc.kind == "imap" {
-                    if let Err(e) = net::fetch_body_now(&c, &acc, id, &|done, all| told(&app, id, done, all)) {
+                    if let Err(e) = net::fetch_body_now(&c, &acc, id, std::rc::Rc::new(move |done, all| told(&app, id, done, all))) {
                         let mut m = db::full_message(&c, id)?;
                         if m.body_html.is_empty() && m.body_text.is_empty() {
                             m.body_text = format!("This message hasn't been downloaded yet, and Tamurt couldn't reach the mail server just now.\n\n{e}");
@@ -447,6 +447,26 @@ pub(crate) fn flag_everywhere(c: &Connection, ids: &[i64], op: &'static str) {
     if let Some(p) = db_file(c) {
         push_items(p, remote_items(c, ids), op);
     }
+}
+
+/// Where Tamurt's data really is. Windows keeps the files of an app from the Store in a folder of
+/// the package's own while the app itself sees the usual one.
+fn shown_folder(dir: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        // SAFETY: the buffer and its length are ours and stay alive for the call
+        let r = unsafe { GetCurrentPackageFamilyName(&mut len, Some(windows::core::PWSTR(buf.as_mut_ptr()))) };
+        if let (true, Some(local), Some(name)) = (r.0 == 0 && len > 1, std::env::var_os("LOCALAPPDATA"), dir.file_name()) {
+            let own = std::path::Path::new(&local).join("Packages").join(String::from_utf16_lossy(&buf[..len as usize - 1])).join("LocalCache").join("Roaming").join(name);
+            if own.is_dir() {
+                return own.display().to_string();
+            }
+        }
+    }
+    dir.display().to_string()
 }
 
 /// Moves one message to a local folder and keeps its id, so Undo still finds it. When that

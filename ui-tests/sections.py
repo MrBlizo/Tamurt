@@ -318,12 +318,15 @@ def calendar(app, ctx):
         app.ok(f"T.click('.cal-toolbar .seg button', '{v}'); await T.sleep(400); return T.all('.cal-toolbar .seg button.on', '{v}').length === 1", f"{v} view")
     app.ok("T.click('.cal-toolbar button', 'New Event'); await T.wait('.dialog', 'New Event'); " + FIELD + """ f('Title', 'Visit StudentLodge office');
               T.click('.dialog-footer button', 'Save and Close'); await T.sleep(1000); return !!T.all('.ev-chip', 'Visit StudentLodge').length""", "New Event")
-    app.ok("T.click('.ev-chip', 'Visit StudentLodge'); await T.wait('.dialog', 'Edit Event'); " + FIELD + """ f('Location', 'Bolligen');
+    app.ok("T.click('.ev-chip', 'Visit StudentLodge'); await T.wait('.dialog.event-view', 'Visit StudentLodge'); T.click('.dialog-footer button', 'Edit'); await T.wait('.dialog', 'Edit Event'); " + FIELD + """ f('Location', 'Bolligen');
               T.click('.dialog-footer button', 'Save and Close'); await T.sleep(800); return T.all('.ev-chip', 'Visit StudentLodge')[0].title.includes('Bolligen')""", "editing an event")
     app.ok("T.click('.cal-toolbar button[title=Next]'); await T.sleep(300); T.click('.cal-toolbar button[title=Previous]'); await T.sleep(300); T.click('.cal-toolbar button', 'Today'); return true", "Previous / Next / Today")
     app.ok("""for (let i = 0; i < 3 && !T.all('.ev-chip', 'Group meeting').length; i++) { T.click('.cal-toolbar button[title=Next]'); await T.sleep(400); }
               const ok = !!T.all('.ev-chip', 'Group meeting').length; T.click('.cal-toolbar button', 'Today'); return ok""", "the invitation added from the email is in the calendar (January 2027)")
     app.ok("T.set('.cal-toolbar input[placeholder=\"Search events\"]', 'StudentLodge'); await T.sleep(500); const ok = T.text().includes('Visit StudentLodge'); T.set('.cal-toolbar input[placeholder=\"Search events\"]', ''); return ok", "searching events")
+    app.ok("""const n = Date.now(); await T.invoke('save_record', { rec: { id: 0, kind: 'event', parentId: 1, data: { title: 'Call Beatrice', start: n + 9 * 60000, end: n + 40 * 60000, allDay: false, repeat: 'none', reminder: 15, location: 'Zoom', description: 'https://uni.zoom.us/j/1' } } });
+              await T.wait('.alarm-row', 'Call Beatrice', 80000); const join = T.all('.alarm-row button', 'Join').length; T.click('.alarm-row button', 'Dismiss'); await T.sleep(600);
+              const due = await T.invoke('reminders_due', {}); return join === 1 && !due.length && !T.all('.alarm-row').length""", "the engine rings a reminder with its Join button, and Dismiss ends it")
     app.ok("""T.rclick('.ev-chip', 'Visit StudentLodge'); await T.menu('Delete'); await T.sleep(400); if (T.all('.dialog').length) T.click(T.all('.dialog-footer .btn', 'Delete')[0]); await T.sleep(800);
               return !T.all('.ev-chip', 'Visit StudentLodge').length""", "deleting an event")
     app.ok("""T.click('.cal-side button[title="New Calendar"]'); await T.menu('New calendar'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'PhD'); T.click('.dialog-footer .btn.primary'); await T.sleep(800); return T.all('.cal-side', 'PhD').length > 0""", "New Calendar")
@@ -369,7 +372,7 @@ def settings(app, ctx):
 
 def account_tools(app, ctx):
     check = ctx["check"]
-    app.ok("T.key('1', {ctrlKey: true}, document.body); await T.sleep(400); T.rclick('.folder-row.account-row', '@test.example'); await T.menu('Message Filters'); await T.wait('.dialog', 'Message Filters'); return true", "Message Filters opens")
+    app.ok("T.key('1', {ctrlKey: true}, document.body); await T.sleep(400); T.rclick('.folder-row.account-row', '@test.example'); await T.menu('Rules'); await T.wait('.dialog', 'Rules'); return true", "the rules open")
     app.ok("""T.click(T.all('.dialog button', 'New')[0]); await T.sleep(500); const dlg = T.all('.dialog').pop();
               const inputs = () => [...dlg.querySelectorAll('input')]; T.set(inputs()[0], 'Ahmad to Projects');
               const selects = () => [...dlg.querySelectorAll('select')];
@@ -379,7 +382,7 @@ def account_tools(app, ctx):
               const folderSel = selects().find((s) => [...s.options].some((o) => o.text.includes('Projects')));
               T.set(folderSel, [...folderSel.options].find((o) => o.text.includes('Projects')).value); await T.sleep(150);
               T.click(dlg.querySelector('.dialog-footer .btn.primary')); await T.sleep(800); return T.text().includes('Ahmad to Projects')""", "creating a filter")
-    app.ok("T.click(T.all('.dialog-footer button', 'Close')[0]); await T.sleep(400); T.rclick('.folder-row', 'Inbox'); await T.menu('Run Filters on Folder'); await T.sleep(5000); return !T.all('.card-row', 'Lab notes 20').length", "Run Filters on Folder moves Ahmad's emails")
+    app.ok("T.click(T.all('.dialog-footer button', 'Close')[0]); await T.sleep(400); T.rclick('.folder-row', 'Inbox'); await T.menu('Run rules on this folder'); await T.sleep(5000); return !T.all('.card-row', 'Lab notes 20').length", "Run rules on this folder moves Ahmad's emails")
     check(on_server(ctx, "Projects", "Lab notes 20"), "the filter's moves reach the server")
     app.ok("T.rclick('.folder-row.account-row', '@test.example'); await T.menu('Account Settings'); await T.sleep(800); T.click(" + "T.all('.account-tabs button', 'Server and sign-in')[0]" + "); await T.sleep(600); return T.all('input').some((i) => i.value === '127.0.0.1')", "Account Settings show the server")
     app.ok("T.key('1', {ctrlKey: true}, document.body); await T.sleep(300); T.key('k', {ctrlKey: true}, document.body); await T.wait('.command-palette'); T.set('.cp-input input', 'Thunderbird'); await T.wait('.cp-item', 'Import from Thunderbird'); T.key('Enter', {}, T.one('.cp-input input')); await T.wait('.dialog'); await T.sleep(1500); return /thunderbird/i.test(T.all('.dialog')[0].innerText)", "Import from Thunderbird opens")

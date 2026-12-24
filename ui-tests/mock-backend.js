@@ -193,6 +193,9 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     autoreply_write: ({ accountId, reply }) => { (window.__away = window.__away || {})[accountId] = { way: "sieve", reply, error: "" }; },
     autoreply_running: () => Object.entries(window.__away || {}).filter(([, v]) => v.reply.on).map(([k]) => Number(k)),
     pause_account: ({ id, paused }) => { settings["account.prefs"] = { ...(settings["account.prefs"] || {}), [id]: { ...(settings["account.prefs"]?.[id] || {}), paused } }; return settings["account.prefs"]; },
+    reminders_due: () => window.__reminders || [],
+    reminders_set: ({ keys, until }) => { (window.__answered = window.__answered || []).push([keys, until]); window.__reminders = (window.__reminders || []).filter((r) => !keys.includes(r.key)); return null; },
+    open_external: ({ url }) => { (window.__opened = window.__opened || []).push(url); return null; },
     // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
     take_shared: () => {
       if (window.__mailLinks?.length) return { to: [], cc: [], bcc: [], subject: "", text: "", files: [], skipped: [], ...window.__mailLinks.shift() };

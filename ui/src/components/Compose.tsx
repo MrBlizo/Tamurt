@@ -1,3 +1,4 @@
+import { LEVEL, useBack } from "../back";
 import { hint, hit, keysOf } from "../shortcuts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Lock, LockOpen, PenLine } from "lucide-react";
@@ -185,6 +186,23 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     }
   }, [data.isHtml]);
 
+  // an answer starts in the text, above the quoted email (or under it, where the person writes there)
+  useEffect(() => {
+    if (win.minimized || !data.to.length || !data.subject) return;
+    const t = setTimeout(() => {
+      const el = editor.current;
+      if (!el) { const b = plainBox.current; b?.focus(); if (b && app.setting<string>("compose.replyPosition") !== "below") b.setSelectionRange(0, 0); return; }
+      const quoted = ".pw-quote-header,blockquote,.pw-signature,.pw-fwd-header,.pw-fwd";
+      const line = [...el.children].find((e) => !e.matches(quoted) && !e.textContent!.trim()) || el.firstElementChild;
+      el.focus({ preventScroll: false });
+      if (!line) return;
+      const r = document.createRange(), s = window.getSelection();
+      r.setStart(line, 0); r.collapse(true);
+      s?.removeAllRanges(); s?.addRange(r);
+    }, phone ? 260 : 30);
+    return () => clearTimeout(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const update = (patch: Partial<ComposeData>) => { setData((d) => ({ ...d, ...patch })); setDirty(true); };
 
   const allIdentities = app.identities
@@ -250,7 +268,8 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     const words = app.setting<string>("compose.attachKeywords").split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
     const body = (data.isHtml ? editor.current?.innerText || "" : data.bodyText).toLowerCase().split(/\n(on .* wrote:|----- forwarded)/)[0];
     // like Thunderbird: only the text you wrote counts, not the subject or the quoted message
-    return words.find((w) => new RegExp(`\\b${w}\\b`).test(body)) || null;
+    // whole words, in any alphabet
+    return words.find((w) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(body)) || null;
   };
 
   const checkReminder = () => { if (!reminderOff) setReminder(keywordsFound()); };
@@ -407,6 +426,22 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   const tryClose = () => { if (dirty) setConfirmClose(true); else app.closeCompose(win.id); };
   // in a window of its own, the window's close button asks here first
   const closing = useRef(tryClose); closing.current = tryClose;
+  useBack(!win.minimized, tryClose, LEVEL.compose);
+  useBack(confirmClose, () => setConfirmClose(false), LEVEL.dialog);
+  const addLink = () => {
+    keepPlace();
+    const at = place.current;
+    app.openDialog("prompt", { title: "Add a link", label: "Web address", initial: "https://", okLabel: "Add", onOk: (u: string) => setTimeout(() => {
+      const el = editor.current, url = /^[a-z][\w+.-]*:/i.test(u) ? u : `https://${u}`;
+      if (!el || url === "https://") return;
+      el.focus();
+      const s = window.getSelection();
+      if (at && s) { s.removeAllRanges(); s.addRange(at); }
+      // without marked words the address itself is written
+      if (s?.isCollapsed) exec("insertHTML", `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>&nbsp;`); else exec("createLink", url);
+      setDirty(true);
+    }, 60) });
+  };
   useEffect(() => {
     if (!app.own) return;
     const off = listen("own-close", () => closing.current());
@@ -422,7 +457,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && (e.target === editor.current || e.target === plainBox.current) && expand()) { e.preventDefault(); e.stopPropagation(); return; }
     const does: Record<string, () => void> = {
       send: () => send(false), sendLater: () => send(true), saveDraft: () => saveDraft(), attach: () => attach(), closeDraft: () => tryClose(), sidebar: () => setSidebar((s) => !s),
-      ...(data.isHtml ? { link: () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); } } : {}),
+      ...(data.isHtml ? { link: addLink } : {}),
     };
     const run = does[hit(e.nativeEvent, "Writing")];
     if (run) { e.preventDefault(); run(); }
@@ -609,7 +644,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
               {tbtn(<PilcrowRight size={15} />, "Left to right", () => editor.current && turnSelection(editor.current, "ltr"))}
               {tbtn(<PilcrowLeft size={15} />, "Right to left", () => editor.current && turnSelection(editor.current, "rtl"))}
               <span className="fmt-sep" />
-              {tbtn(<Link size={15} />, "Insert link" + hint("link"), () => { const u = prompt("Link address", "https://"); if (u) exec("createLink", u); })}
+              {tbtn(<Link size={15} />, "Insert link" + hint("link"), addLink)}
               {tbtn(<ImageIcon size={15} />, "Insert image", insertImage)}
               {tbtn(<Minus size={15} />, "Horizontal line", () => exec("insertHorizontalRule"))}
               {tbtn(<RemoveFormatting size={15} />, "Remove formatting", () => exec("removeFormat"))}
@@ -651,12 +686,12 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       {merge && <OnTop><MergeDialog compose={merge} onClose={() => setMerge(null)} onSent={mergeSent} /></OnTop>}
       {confirmClose && (
         <div className="compose-confirm">
-          <div className="dialog small">
-            <div className="dialog-title"><span>Save Message</span></div>
-            <div className="dialog-body"><p>Save this message to your Drafts folder before closing?</p></div>
+          <div className="dialog small sheet">
+            <div className="dialog-title"><span>Keep this email?</span></div>
+            <div className="dialog-body"><p>It can wait in your Drafts folder until you finish it.</p></div>
             <div className="dialog-footer">
               <button className="btn" onClick={() => setConfirmClose(false)}>Cancel</button>
-              <button className="btn" onClick={() => app.closeCompose(win.id)}>Don't Save</button>
+              <button className="btn danger" onClick={() => app.closeCompose(win.id)}>Don't Save</button>
               <button className="btn primary" autoFocus onClick={async () => { if (await saveDraft()) app.closeCompose(win.id); }}>Save</button>
             </div>
           </div>

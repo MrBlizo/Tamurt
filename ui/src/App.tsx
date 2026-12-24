@@ -91,7 +91,7 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
           {people.length > 0 && <div className="gs-label">People</div>}
           {people.map((p) => <div key={p.email} className="gs-item" onMouseDown={() => go(p.email)}><BookUser size={13} /> {p.name} <span className="muted small">{p.email}</span></div>)}
           {msgs.length > 0 && <div className="gs-label">Messages</div>}
-          {msgs.map((m) => <div key={m.id} className="gs-item" onMouseDown={() => { app.openTab({ kind: "message", title: m.subject, params: { id: m.id } }); setQ(""); }}><Mail size={13} /> <span className="ellipsis"><Marked text={m.subject} words={plainWords(q)} /></span> <span className="muted small">{m.fromName}</span></div>)}
+          {msgs.map((m) => <div key={m.id} className="gs-item" onMouseDown={() => { app.openTab({ kind: "message", title: m.subject || "(no subject)", params: { id: m.id } }); setQ(""); }}><Mail size={13} /> <span className="ellipsis"><Marked text={m.subject || "(no subject)"} words={plainWords(q)} /></span> <span className="muted small">{m.fromName}</span></div>)}
         </div>
       )}
     </div>
@@ -172,7 +172,7 @@ function MailAlerts() {
           {preview && a.items.slice(0, 3).map((m) => (
             <div key={m.id} className="ma-item" onClick={() => { app.focusMessage(m.folderId, m.id); app.dismissAlert(a.id); }}>
               <div className="ma-from">{m.from}</div>
-              <div className="ma-subject ellipsis">{m.subject}</div>
+              <div className="ma-subject ellipsis">{m.subject || "(no subject)"}</div>
               <div className="ma-snippet ellipsis muted">{m.snippet}</div>
             </div>
           ))}
@@ -454,7 +454,7 @@ export default function App() {
       { label: "Archive", shortcut: "A", disabled: !sel().length, onClick: () => actions.archive(sel()) },
       { label: "Delete Message", shortcut: "Del", disabled: !sel().length, onClick: () => actions.del(sel()) },
       { separator: true },
-      { label: "Create Filter From Message...", disabled: !one(), onClick: () => one() && actions.createFilterFrom(one()!) },
+      { label: "New rule from this email...", disabled: !one(), onClick: () => one() && actions.createFilterFrom(one()!) },
     ]],
     ["Events and Tasks", () => [
       { label: "New Event...", shortcut: "Ctrl+I", onClick: () => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }) },
@@ -473,8 +473,8 @@ export default function App() {
       ...(app.setting<boolean>("lock.enabled") ? [{ label: "Lock Tamurt", onClick: () => window.dispatchEvent(new Event("tamurt-lock")) }] : []),
       { separator: true },
       { label: "Address Book", shortcut: "Ctrl+Shift+B", onClick: () => openSpace("addressbook") },
-      { label: "Message Filters...", onClick: () => app.openDialog("filters", { accountId: sel()[0]?.accountId }) },
-      { label: "Run Filters on Folder", disabled: !current.folderIds.length, onClick: async () => { let n = 0; for (const f of current.folderIds) n += await api.runFilters(f, null); app.toast(`Filters matched ${n} message(s)`); app.invalidate(); } },
+      { label: "Rules...", onClick: () => app.openDialog("filters", { accountId: sel()[0]?.accountId }) },
+      { label: "Run rules on this folder", disabled: !current.folderIds.length, onClick: async () => { let n = 0; for (const f of current.folderIds) n += await api.runFilters(f, null); app.toast(`${n} email${n === 1 ? "" : "s"} matched a rule`); app.invalidate(); } },
       { label: "Run Junk Mail Controls on Folder", disabled: !current.folderIds.length, onClick: async () => { let n = 0; for (const f of current.folderIds) n += await api.runJunk(f); app.toast(`${n} junk message(s) found`); app.invalidate(); } },
       { label: "Delete Mail Marked as Junk in Folder", disabled: !current.folderIds.length, onClick: async () => {
         const list = (await api.messages(current.folderIds)).filter((m) => m.junk);
@@ -589,6 +589,7 @@ export default function App() {
       c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
       c("backup", "Actions", "Make a backup", () => app.openDialog("backup"), ic(<DatabaseBackup size={14} />)),
       c("snippets", "Actions", "Snippets", () => app.openDialog("snippets"), ic(<TextQuote size={14} />)),
+      c("rules", "Actions", "Rules (filters for new mail)", () => app.openDialog("filters"), ic(<ListTodo size={14} />)),
       c("quick", "Actions", "Quick steps", () => app.openDialog("quickSteps"), ic(<Zap size={14} />)),
       c("keys", "Help", "Keyboard shortcuts", () => openSettings("shortcuts"), ic(<Info size={14} />), "F1"),
     ];
@@ -607,7 +608,7 @@ export default function App() {
     ...menus.map(([l, f]) => ({ label: l, submenu: f })),
     { separator: true },
     { label: "Settings", onClick: () => openSpace("settings") },
-    { label: "Message Filters...", onClick: () => app.openDialog("filters") },
+    { label: "Rules...", onClick: () => app.openDialog("filters") },
     { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
     { separator: true },
     { label: "Keyboard Shortcuts", shortcut: "F1", onClick: () => openSettings("shortcuts") },
