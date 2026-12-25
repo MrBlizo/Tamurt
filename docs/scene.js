@@ -18,8 +18,9 @@
     [20.2, "#0a1f31", "#1d3a52", "#4a5a70", "#0f2a3a", 0.6, 0.85],
     [23.5, "#06161f", "#0c2b38", "#1d4a50", "#0a2430", 0.68, 1],
   ].map((k) => k.map((v) => (typeof v === "string" ? rgb(v) : v)));
+  const wrap = (h) => ((h % 24) + 24) % 24;
   function at(hour) {
-    const h = clamp(hour, DAY[0][0], DAY[DAY.length - 1][0]);
+    const h = clamp(wrap(hour), DAY[0][0], DAY[DAY.length - 1][0]);
     let i = 0;
     while (i < DAY.length - 2 && DAY[i + 1][0] < h) i++;
     const a = DAY[i], b = DAY[i + 1], t = (h - a[0]) / (b[0] - a[0]);
@@ -27,14 +28,12 @@
   }
   const SET = 19.2, RISE = 5;
 
-  /** Where the sun or the moon stands. `box` is the part of the sky it may use. */
-  function light(hour, box) {
-    const u = clamp((hour - RISE) / (23.5 - RISE));
-    const x = box.x + box.w * u;
-    if (hour <= SET) { const d = clamp((hour - RISE) / (SET - RISE)); return { x, y: box.base - Math.sin(Math.PI * d) * box.h + 26 * (1 - Math.sin(Math.PI * d)), moon: false }; }
-    const d = (hour - SET) / (23.5 - SET);
-    return { x, y: box.base + 26 - Math.sin((Math.PI / 2) * d) * box.h * 0.92, moon: true };
-  }
+  /* The sun and the moon sit across from each other on one dial that turns once a day: half a turn from sunrise to
+     sunset, half a turn back. Turn 0: the sun comes up on the left; a quarter: it is at the top. */
+  const turn = (hour) => { const u = wrap(hour - RISE), day = SET - RISE; return Math.PI * (u < day ? u / day : 1 + (u - day) / (24 - day)); };
+  const hourAt = (t) => { const u = (((t / Math.PI) % 2) + 2) % 2, day = SET - RISE; return wrap(RISE + (u < 1 ? u * day : day + (u - 1) * (24 - day))); };
+  /** A place on the dial. `box` is the part of the sky it uses; the lower half dips behind the land. */
+  const onDial = (t, box) => { const up = Math.sin(t); return { x: box.x + (box.w / 2) * (1 - Math.cos(t)), y: box.base + 26 - up * (up > 0 ? box.h + 26 : box.h * 1.5 + 60), up }; };
 
   // valleys and peaks of the ridge, left to right: x and height as parts of the scene
   const RIDGE = [[-0.08, 0.2], [0.06, 0.5], [0.17, 0.27], [0.27, 0.42], [0.39, 0.22], [0.53, 0.58], [0.63, 0.38], [0.79, 1], [0.93, 0.4], [1.03, 0.68], [1.14, 0.3]];
@@ -74,12 +73,17 @@
       for (let i = 0; i < n; i++) { g.globalAlpha = night * (0.25 + hash(i, 5) * 0.7); const r = 0.5 + hash(i, 9) * 1.1; g.beginPath(); g.arc(hash(i, 1) * w, hash(i, 2) * base * 0.86, r, 0, 7); g.fill(); }
       g.globalAlpha = 1;
     }
-    const s = light(hour, o.sky), r = o.sun;
-    const glow = g.createRadialGradient(s.x, s.y, r * 0.4, s.x, s.y, r * (s.moon ? 5 : 9));
-    glow.addColorStop(0, s.moon ? "rgba(214,232,232,.34)" : "rgba(255,206,128,.62)"); glow.addColorStop(1, s.moon ? "rgba(214,232,232,0)" : "rgba(255,176,90,0)");
-    g.fillStyle = glow; g.fillRect(0, 0, w, h);
-    if (s.moon) { g.fillStyle = "#eef0e4"; g.beginPath(); g.arc(s.x, s.y, r * 0.82, 0, 7); g.fill(); g.fillStyle = "rgba(160,182,182,.45)"; [[-0.28, -0.2, 0.2], [0.24, 0.12, 0.27], [-0.1, 0.4, 0.13]].forEach(([x, y, k]) => { g.beginPath(); g.arc(s.x + x * r, s.y + y * r, k * r, 0, 7); g.fill(); }); }
-    else { g.fillStyle = "#f9b04e"; g.beginPath(); g.arc(s.x, s.y, r, 0, 7); g.fill(); g.fillStyle = "#ffd98c"; g.beginPath(); g.arc(s.x - r * 0.1, s.y - r * 0.1, r * 0.76, 0, 7); g.fill(); }
+    const t = turn(hour), sun = onDial(t, o.sky), moon = onDial(t + Math.PI, o.sky), r = o.sun;
+    const seen = (s) => clamp((s.up + 0.3) / 0.2); // gone by the time it is well below the land
+    const shine = (s, far, inner, outer) => {
+      const a = clamp((s.up + 0.4) / 0.55); if (!a) return;
+      const glow = g.createRadialGradient(s.x, s.y, r * 0.4, s.x, s.y, r * far); glow.addColorStop(0, inner); glow.addColorStop(1, outer);
+      g.globalAlpha = a; g.fillStyle = glow; g.fillRect(0, 0, w, h); g.globalAlpha = 1;
+    };
+    shine(moon, 5, "rgba(214,232,232,.34)", "rgba(214,232,232,0)"); shine(sun, 9, "rgba(255,206,128,.62)", "rgba(255,176,90,0)");
+    { const s = moon; g.globalAlpha = seen(s); g.fillStyle = "#eef0e4"; g.beginPath(); g.arc(s.x, s.y, r * 0.82, 0, 7); g.fill(); g.fillStyle = "rgba(160,182,182,.45)"; [[-0.28, -0.2, 0.2], [0.24, 0.12, 0.27], [-0.1, 0.4, 0.13]].forEach(([x, y, k]) => { g.beginPath(); g.arc(s.x + x * r, s.y + y * r, k * r, 0, 7); g.fill(); }); }
+    { const s = sun; g.globalAlpha = seen(s); g.fillStyle = "#f9b04e"; g.beginPath(); g.arc(s.x, s.y, r, 0, 7); g.fill(); g.fillStyle = "#ffd98c"; g.beginPath(); g.arc(s.x - r * 0.1, s.y - r * 0.1, r * 0.76, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
     // far ridges melt into the low sky
     [[0.62, 0.55, 3, 11], [0.42, 0.42, 7, 9]].forEach(([fade, tall, seed, n]) => {
       g.fillStyle = css(mix(mix(rgb("#1c5a55"), cast, amount), low, fade)); g.beginPath(); g.moveTo(-20, base);
@@ -87,8 +91,8 @@
       g.lineTo(w + 20, base); g.closePath(); g.fill();
     });
     const pts = RIDGE.map(([x, y]) => [x * w, base - y * size]);
-    const order = [1, 3, 5, 9, 7];
-    order.forEach((i) => peak(g, pts[i - 1], pts[i], pts[i + 1], base + 2, s.x, c));
+    const order = [1, 3, 5, 9, 7], from = moon.x + (sun.x - moon.x) * ease(0.5 + sun.up / 0.7); // the side the light comes from
+    order.forEach((i) => peak(g, pts[i - 1], pts[i], pts[i + 1], base + 2, from, c));
     // the logo's dunes: lit sand on one side, ember on the other
     const tint = (hex) => css(mix(rgb(hex), cast, amount * 0.92));
     const dune = (pts2, a, b, x0, x1) => { const f = g.createLinearGradient(x0, 0, x1, 0); f.addColorStop(0, tint(a)); f.addColorStop(1, tint(b)); g.fillStyle = f; g.beginPath(); g.moveTo(pts2[0], pts2[1]); for (let i = 2; i < pts2.length; i += 6) g.bezierCurveTo(...pts2.slice(i, i + 6)); g.lineTo(w + 40, h + 40); g.lineTo(-40, h + 40); g.closePath(); g.fill(); };
@@ -96,7 +100,7 @@
     dune([-40, base - D * 0.1, w * 0.2, base - D * 0.62, w * 0.34, base + D * 0.1, w * 0.55, base - D * 0.05, w * 0.74, base - D * 0.22, w * 0.86, base - D * 0.8, w + 40, base - D * 0.86], "#f4a043", "#e06e1e", 0, w);
     dune([-40, base + D * 0.8, w * 0.3, base + D * 0.9, w * 0.52, base + D * 0.62, w * 0.62, base + D * 0.16, w * 0.72, base - D * 0.3, w * 0.86, base - D * 0.5, w + 40, base - D * 0.46], "#cc5a1c", "#8a300f", w * 0.4, w);
     dune([-40, base + D * 0.22, w * 0.2, base - D * 0.18, w * 0.42, base + D * 0.16, w * 0.62, base + D * 0.52, w * 0.78, base + D * 0.82, w * 0.92, base + D * 0.9, w + 40, base + D * 0.72], "#f3d9a8", "#e2b877", 0, w);
-    return { light: s, night };
+    return { sun, moon };
   }
 
   /** A letter that flies like a bird: the open flap is its wings. */
@@ -130,5 +134,5 @@
     return p;
   }
 
-  window.Scene = { land, letter, light, sized, tiles, clamp, ease, hash, RISE, LAST: 23.5 };
+  window.Scene = { land, letter, sized, tiles, clamp, ease, hash, turn, hourAt, wrap, RISE };
 })();

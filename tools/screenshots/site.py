@@ -8,11 +8,12 @@ import io
 import json
 import sys
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
 import take
 
+ROBOTO = "/usr/share/fonts/truetype/google-fonts/ofl/roboto/Roboto[wdth,wght].ttf"
 OUT = take.ROOT / "docs" / "img"
 FILES = take.ROOT / "tests" / "files"
 # (name shown, file, email it hangs on, words the sample search finds in it)
@@ -118,6 +119,35 @@ def privacy(g, phone):
         g.locator(".settings-nav").get_by_text("Privacy", exact=False).first.click()
 
 
+def as_on_a_phone(pic):
+    """The screen with the status bar above and the gesture bar below that Android draws around an app."""
+    w, k = pic.width, pic.width / 412
+    top, low = round(30 * k), round(20 * k)
+    sky, floor = pic.getpixel((3, 3)), pic.getpixel((3, pic.height - 3))
+    out = Image.new("RGB", (w, pic.height + top + low), sky)
+    out.paste(floor, (0, top + pic.height, w, out.height))
+    out.paste(pic, (0, top))
+    big = 4
+    for area, back in (((0, 0, w, top), sky), ((0, out.height - low, w, out.height), floor)):
+        ink = (238, 243, 241) if sum(back) < 384 else (22, 36, 34)
+        bar = Image.new("RGB", (w * big, (area[3] - area[1]) * big), back)
+        d, u = ImageDraw.Draw(bar), k * big
+        if area[1] == 0:
+            y = 17 * u
+            font = ImageFont.truetype(ROBOTO, round(13.5 * u))
+            font.set_variation_by_axes([500, 100])
+            d.text((26 * u, y), "09:42", font=font, fill=ink, anchor="lm")
+            d.ellipse((206 * u - 6.5 * u, y - 6.5 * u, 206 * u + 6.5 * u, y + 6.5 * u), fill=(8, 14, 14))
+            d.polygon([(352 * u, y + 5 * u), (363 * u, y + 5 * u), (363 * u, y - 6 * u)], fill=ink)
+            d.rounded_rectangle((371 * u, y - 5.5 * u, 379 * u, y + 5.5 * u), radius=1.6 * u, fill=ink)
+            d.rectangle((373.4 * u, y - 7 * u, 376.6 * u, y - 5 * u), fill=ink)
+        else:
+            y = 9 * u
+            d.rounded_rectangle((146 * u, y - 2 * u, 266 * u, y + 2 * u), radius=2 * u, fill=ink)
+        out.paste(bar.resize((w, area[3] - area[1]), Image.LANCZOS), area[:2])
+    return out
+
+
 SCENES = {f.__name__: f for f in (mail, read, calendar, event, tasks, view, search, write, privacy)}
 
 
@@ -150,7 +180,7 @@ def main():
                     to = OUT / f"{'phone' if phone else 'pc'}-{name}-{theme}.webp"
                     pic = Image.open(io.BytesIO(g.screenshot())).convert("RGB")
                     if phone:
-                        pic = pic.resize((660, round(660 * pic.height / pic.width)), Image.LANCZOS)
+                        pic = as_on_a_phone(pic.resize((660, round(660 * pic.height / pic.width)), Image.LANCZOS))
                     pic.save(to, quality=82, method=6)
                     ctx.close()
         browser.close()

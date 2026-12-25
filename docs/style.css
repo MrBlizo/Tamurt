@@ -70,8 +70,8 @@ button { font: inherit; color: inherit; }
 .sun span { position: absolute; left: 50%; top: 88px; transform: translateX(-50%); white-space: nowrap; background: rgba(6, 30, 32, .78); color: #fff; font-size: 15px; line-height: 1; padding: 8px 11px; border-radius: 6px; }
 
 /* picture of a phone */
-.hand { border-radius: 9.5% / 4.4%; border: 5px solid #0a1f1f; background: #0a1f1f; box-shadow: 0 24px 50px rgba(3, 24, 24, .42); overflow: hidden; aspect-ratio: 412 / 892; position: relative; }
-.hand img { width: 100%; height: 100%; object-fit: cover; }
+.hand { border-radius: 9.5% / 4.4%; border: 5px solid #0a1f1f; background: #0a1f1f; box-shadow: 0 24px 50px rgba(3, 24, 24, .42); overflow: hidden; position: relative; }
+.hand img { display: block; width: 100%; height: auto; }
 
 /* rooms: the tabs */
 .tabs { position: relative; display: flex; gap: 4px; margin-top: 44px; border-bottom: 2px solid var(--line); overflow-x: auto; scrollbar-width: none; }
@@ -91,6 +91,7 @@ button { font: inherit; color: inherit; }
 .looks button { width: 100%; text-align: left; background: none; border: 0; padding: 14px 0 14px 34px; cursor: pointer; line-height: 1.4; position: relative; }
 .looks button::before { content: ""; position: absolute; left: 4px; top: 19px; width: 13px; height: 13px; background: var(--line); transform: rotate(45deg); transition: background-color .2s, transform .3s; }
 .looks button:hover::before { background: var(--amber); }
+.looks button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .looks button[aria-pressed="true"]::before { background: var(--dune); transform: rotate(45deg) scale(1.25); }
 .looks button[aria-pressed="true"] { font-weight: 650; }
 .stage { position: relative; margin: 0; padding: 0 6% 46px 0; }
@@ -237,7 +238,7 @@ article code { font-size: .92em; background: var(--raise); border: 1px solid var
   .window { width: 62vw; max-width: 280px; margin: 150px auto 56px; } .window .glass { display: none; } .window .hand { position: relative; right: auto; bottom: auto; width: 100%; }
   .front { height: 80px; }
   .stage { padding: 0; justify-self: center; width: min(66vw, 270px); } .stage .pc { display: none; } .stage .hand { position: relative; width: 100%; } .stage canvas { display: none; }
-  .looks button { cursor: default; } .looks button::before { background: var(--dune); }
+  .zoom { display: none; } .looks button { cursor: default; } .looks button::before { background: var(--dune); }
   .tabs { margin-inline: calc(-1 * var(--pad)); padding-inline: calc(var(--pad) - 14px); }
   .facts { grid-template-columns: 1fr; gap: 26px; } .route .lie { display: none; } .route .stand { display: block; max-width: 330px; margin-inline: auto; } .sun span { top: auto; bottom: 86px; }
   .mail .do { display: none; }

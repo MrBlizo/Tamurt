@@ -5,19 +5,40 @@
   const ua = navigator.userAgent, android = /Android/i.test(ua);
   const NIGHT = (h) => h < 6.5 || h >= 18.6;
   const keep = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch { return null; } };
-  const localHour = () => { const d = new Date(); return S.clamp(d.getHours() + d.getMinutes() / 60, S.RISE, S.LAST); };
-  let hour = Number(keep("hour")) || localHour();
+  const localHour = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+  let hour = keep("hour") ? Number(keep("hour")) : localHour();
+
+  /* ---- pictures of the app are fetched before they are shown, so nothing flashes */
+  const small = matchMedia("(max-width: 680px)"), ready = new Map();
+  const now = () => (root.dataset.sky === "night" ? "dark" : "light");
+  const url = (shot) => `img/${shot}-${now()}.webp`;
+  const bring = (shot) => { const u = url(shot); if (!ready.has(u)) { const i = new Image(); i.src = u; ready.set(u, i); } return ready.get(u); };
+  const there = (i) => i.complete || new Promise((ok) => { i.addEventListener("load", ok, { once: true }); i.addEventListener("error", ok, { once: true }); });
+  let warm = false;
+  const bringAll = () => { warm = true; $$("#rooms [data-shot]").forEach((e) => { if (!(small.matches && e.dataset.shot.startsWith("pc-"))) bring(e.dataset.shot); }); };
+  /** Changes a picture once the new one is here; until then the old one stays. */
+  async function show(img, shot) {
+    const u = url(shot);
+    img.dataset.shot = shot;
+    if (img.getAttribute("src") === u) return true;
+    if (warm) { const p = bring(shot); if (!p.complete) await there(p); }
+    if (img.dataset.shot !== shot || url(shot) !== u) return false;
+    img.src = u; return true;
+  }
 
   /* ---- the hour sets the theme of the whole site, and of the pictures of the app */
   function dress(h) {
     const sky = NIGHT(h) ? "night" : "day";
     if (root.dataset.sky === sky && root.dataset.dressed) return;
     root.dataset.sky = sky; root.dataset.dressed = "1";
-    $$("img[data-shot]").forEach((i) => { const src = `img/${i.dataset.shot}-${sky === "night" ? "dark" : "light"}.webp`; if (i.getAttribute("src") !== src) i.src = src; });
+    if (warm) bringAll();
+    $$("img[data-shot]").forEach((i) => show(i, i.dataset.shot));
   }
   dress(hour);
 
   const onView = (el, fn, margin = "0px") => { if (!el) return; new IntersectionObserver((es) => es.forEach((e) => fn(e.isIntersecting, e)), { rootMargin: margin }).observe(el); };
+
+  onView($("#rooms"), (v) => { if (v && !warm && !navigator.connection?.saveData) bringAll(); }, "1200px");
 
   /* ---- top bar */
   const bar = $(".bar");
@@ -35,8 +56,8 @@
       const winTop = win.offsetTop, base = winTop + (small ? 260 : Math.min(340, win.offsetHeight * 0.55));
       const size = small ? 330 : Math.min(620, w * 0.44);
       const text = $(".gets", hero), textEnd = text.offsetTop + text.offsetHeight;
-      const lead = $(".lead", hero), clear = Math.max(w * 0.56, lead.offsetLeft + lead.offsetWidth + 70);
-      const sky = small ? { x: 48, w: w - 96, base: winTop - 40, h: 62 } : { x: clear, w: w * 0.95 - clear, base: winTop - 70, h: winTop - 70 - 150 };
+      const lead = $(".lead", hero), clear = Math.max(w * 0.56, lead.offsetLeft + lead.offsetWidth + 104);
+      const sky = small ? { x: 48, w: w - 116, base: winTop - 40, h: 62 } : { x: clear, w: w * 0.92 - clear, base: winTop - 70, h: winTop - 70 - 150 };
       geo = { w, h, d, small, base, size, sky, sun: small ? 21 : 34, dune: small ? 90 : 170, calm: S.clamp((textEnd - 20) / base, 0.3, 0.8), under: $(".fine", hero).offsetTop + $(".fine", hero).offsetHeight, aim: { x: w / 2, y: winTop + (small ? 60 : 40) } };
       drawn = -1;
     }
@@ -44,7 +65,9 @@
       back.width = cv.width; back.height = cv.height;
       const g = back.getContext("2d"); g.setTransform(geo.d, 0, 0, geo.d, 0, 0);
       const out = S.land(g, geo.w, geo.h, hour, geo);
-      sun.style.transform = `translate(${out.light.x}px, ${out.light.y}px)`;
+      const moon = out.sun.up < 0, on = moon ? out.moon : out.sun;
+      sun.style.transform = `translate(${on.x}px, ${on.y}px)`;
+      if (!used) tag.textContent = moon ? "Drag the moon" : "Drag the sun";
       sun.setAttribute("aria-valuenow", hour.toFixed(2)); sun.setAttribute("aria-valuetext", `${clock(hour)}, ${NIGHT(hour) ? "night" : "day"}`);
       if (used) tag.textContent = clock(hour);
       night.style.opacity = hand.style.opacity = NIGHT(hour) ? 1 : 0;
@@ -68,22 +91,34 @@
       if (!calm.matches) raf = requestAnimationFrame(frame);
     }
     const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
-    const set = (h, byHand) => { hour = S.clamp(h, S.RISE, S.LAST); if (byHand) { used = true; keep("sun", "1"); keep("hour", hour); } kick(); };
+    const set = (h, byHand) => { hour = S.wrap(h); if (byHand) { used = true; keep("sun", "1"); keep("hour", hour); } kick(); };
     measure(); addEventListener("resize", () => { measure(); kick(); });
     document.fonts?.ready.then(() => { measure(); kick(); });
     onView(hero, (v) => { shown = v; if (v) kick(); });
     // the day begins, and stops at the visitor's own hour
     let intro = !calm.matches && !keep("hour");
     if (intro) {
-      const to = hour, from = S.RISE, t0 = performance.now(); hour = from;
+      const to = hour < S.RISE ? hour + 24 : hour, from = S.RISE, t0 = performance.now(); hour = from;
       const run = (n) => { if (!intro) return; const k = S.clamp((n - t0) / 2600); set(from + (to - from) * S.ease(k)); if (k < 1) requestAnimationFrame(run); else intro = false; };
       requestAnimationFrame(run);
     }
-    const drag = (e) => { const x = e.clientX - hero.getBoundingClientRect().left - grab; set(S.RISE + ((x - geo.sky.x) / geo.sky.w) * (S.LAST - S.RISE), true); };
-    let grab = 0;
-    sun.addEventListener("pointerdown", (e) => { intro = false; e.preventDefault(); sun.focus({ preventScroll: true }); sun.setPointerCapture(e.pointerId); grab = e.clientX - hero.getBoundingClientRect().left - (geo.sky.x + geo.sky.w * (hour - S.RISE) / (S.LAST - S.RISE)); sun.onpointermove = drag; });
+    /* The hand turns the dial. Across the sky the sun stays under the pointer; past the edge, or down at the edge, it goes
+       behind the land, and the moon comes up on the other side. */
+    let held = null;
+    const angle = (x, y) => {
+      const { sky } = geo, nx = (x - sky.x - sky.w / 2) / (sky.w / 2), below = Math.max(0, (y - sky.base - 26) / (sky.h + 26));
+      const past = Math.max(0, Math.abs(nx) - 1) * 1.6 + below * S.clamp((Math.abs(nx) - 0.6) / 0.4) * 1.1;
+      return Math.acos(-S.clamp(nx, -1, 1)) + Math.sign(nx) * Math.min(past, Math.PI * 0.9);
+    };
+    const at = (e) => { const b = hero.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    const drag = (e) => { const [x, y] = at(e); set(S.hourAt(angle(x - held.dx, y - held.dy) + held.moon), true); };
+    sun.addEventListener("pointerdown", (e) => {
+      intro = false; e.preventDefault(); sun.focus({ preventScroll: true }); sun.setPointerCapture(e.pointerId);
+      const t = S.turn(hour), moon = t > Math.PI ? Math.PI : 0, a = t - moon, { sky } = geo, [x, y] = at(e);
+      held = { moon, dx: x - (sky.x + (sky.w / 2) * (1 - Math.cos(a))), dy: y - (sky.base + 26 - Math.sin(a) * (sky.h + 26)) }; sun.onpointermove = drag;
+    });
     const stop = () => { sun.onpointermove = null; }; sun.addEventListener("pointerup", stop); sun.addEventListener("pointercancel", stop);
-    sun.addEventListener("keydown", (e) => { const step = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, ArrowDown: -0.5, PageUp: 3, PageDown: -3, Home: -30, End: 30 }[e.key]; if (step) { intro = false; e.preventDefault(); set(hour + step, true); } });
+    sun.addEventListener("keydown", (e) => { const step = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, ArrowDown: -0.5, PageUp: 3, PageDown: -3, Home: "sunrise", End: "night" }[e.key]; if (step) { intro = false; e.preventDefault(); set(step === "sunrise" ? S.RISE + 2 : step === "night" ? 23.5 : hour + step, true); } });
   }
 
   /* ---- tabs, for the rooms and for the downloads */
@@ -95,11 +130,16 @@
       const old = tabs.find((x) => x.getAttribute("aria-selected") === "true");
       if (focus) t.focus();
       if (old === t) return;
-      const from = $(".stage", panel(old));
       tabs.forEach((x) => { const on = x === t; x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1; });
-      const was = from && { pc: $(".pc img", from), ph: $(".hand img", from) };
-      panel(old).hidden = true; panel(t).hidden = false;
-      const to = $(".stage", panel(t)); if (to && was) { look(panel(t), null); wipe(to, was.pc); }
+      const open = () => {
+        const shown = tabs.map(panel).find((p) => !p.hidden), from = $(".stage", shown), was = from && $(".pc img", from);
+        if (t.getAttribute("aria-selected") !== "true" || shown === panel(t)) return;
+        if (from) look(panel(t), null);
+        shown.hidden = true; panel(t).hidden = false;
+        if (was) wipe($(".stage", panel(t)), was);
+      };
+      const pics = $$("img[data-shot]", panel(t)).filter((i) => !(small.matches && i.dataset.shot.startsWith("pc-"))).map((i) => bring(i.dataset.home || i.dataset.shot));
+      if (pics.every((i) => i.complete)) open(); else Promise.race([Promise.all(pics.map(there)), new Promise((ok) => setTimeout(ok, 900))]).then(open);
       mark();
       if (list.scrollWidth > list.clientWidth) list.scrollTo({ left: t.offsetLeft - list.clientWidth / 2 + t.offsetWidth / 2, behavior: calm.matches ? "auto" : "smooth" });
     }
@@ -139,7 +179,7 @@
     $$(".looks button", room).forEach((b) => b.setAttribute("aria-pressed", b === btn));
     const shot = btn?.dataset.shot || img.dataset.home || img.dataset.shot;
     img.dataset.home ||= img.dataset.shot;
-    if (shot !== img.dataset.shot) { const ghost = img.cloneNode(); ghost.dataset.now = img.dataset.now || ""; if (!ghost.dataset.now) delete ghost.dataset.now; img.dataset.shot = shot; img.src = `img/${shot}-${root.dataset.sky === "night" ? "dark" : "light"}.webp`; if (ghost.complete) wipe(stage, ghost); }
+    if (shot !== img.dataset.shot) { if (img.complete && !room.hidden) wipe(stage, img); show(img, shot); }
     if (!btn?.dataset.at) { img.style.transform = ""; img.dataset.now = "1 0 0"; stage.classList.remove("near"); return; }
     const [x, y, z] = btn.dataset.at.split(" ").map(Number);
     const tx = S.clamp(0.5 - (x / 1440) * z, 1 - z, 0), ty = S.clamp(0.5 - (y / 860) * z, 1 - z, 0);
@@ -203,7 +243,7 @@
   /* ---- the logo puts itself together once; the footer's night */
   const build = $(".build"); onView(build, (v) => v && build.classList.add("on"), "-22% 0px");
   const foot = $(".foot canvas");
-  if (foot) { const p = () => { const { g, w, h } = S.sized(foot); S.land(g, w, h, 21.6, { base: h - 70, size: Math.min(300, h * 0.62), sky: { x: w * 0.1, w: w * 0.8, base: h * 0.7, h: h * 0.62 }, sun: w < 680 ? 16 : 24, dune: w < 680 ? 50 : 90, calm: 0.3 }); }; onView(foot, (v) => v && p(), "300px"); addEventListener("resize", p); }
+  if (foot) { const p = () => { const { g, w, h } = S.sized(foot); S.land(g, w, h, 1.2, { base: h - 70, size: Math.min(300, h * 0.62), sky: { x: w * 0.1, w: w * 0.8, base: h * 0.7, h: h * 0.62 }, sun: w < 680 ? 16 : 24, dune: w < 680 ? 50 : 90, calm: 0.3 }); }; onView(foot, (v) => v && p(), "300px"); addEventListener("resize", p); }
 
   /* ---- versions: where you are */
   $$(".versions section").forEach((s) => onView(s, (v) => { if (v) $$(".versions aside a").forEach((a) => a.classList.toggle("on", a.hash === "#" + s.id)); }, "-20% 0px -70% 0px"));
