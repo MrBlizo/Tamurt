@@ -302,6 +302,38 @@ fn changes_made_in_tamurt_reach_the_server() {
 }
 
 #[test]
+fn the_link_of_a_task_finds_its_email_after_a_move() {
+    let (c, acc) = need_server!("tasklink");
+    let mut a = admin(&c, &acc);
+    for n in 1..=3 {
+        append(&mut a, "INBOX", &mail(n, &format!("Link {n}")));
+    }
+    sync_until_done(&c, &acc);
+    let mid = |s: &str| -> String { c.query_row("SELECT message_id FROM messages WHERE subject=?1", [s], |r| r.get(0)).unwrap() };
+    let now = |m: &str| -> Option<(String, String)> {
+        let (f, id) = crate::commands::where_is(&c, m).unwrap()?;
+        Some(c.query_row("SELECT f.name, m.subject FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.id=?1 AND m.id=?2", params![f, id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap())
+    };
+    let ids: Vec<String> = (1..=3).map(|n| mid(&format!("Link {n}"))).collect();
+    assert!(ids.iter().all(|m| m.len() > 3), "every email has its own ID: {ids:?}");
+    // moved on another device, moved twice, and thrown away
+    a.select("INBOX").unwrap();
+    let uid = |s: &str| uid_of(&c, &acc, s).1.to_string();
+    a.uid_mv(uid("Link 1"), "Archive").unwrap();
+    a.uid_mv(uid("Link 2"), "Archive").unwrap();
+    a.uid_mv(uid("Link 3"), "Trash").unwrap();
+    sync_until_done(&c, &acc);
+    assert_eq!(now(&ids[0]), Some(("Archive".into(), "Link 1".into())));
+    assert_eq!(now(&ids[2]), Some(("Trash".into(), "Link 3".into())));
+    a.create("Clients").unwrap();
+    a.select("Archive").unwrap();
+    let u = a.uid_search("SUBJECT \"Link 2\"").unwrap().into_iter().next().unwrap();
+    a.uid_mv(u.to_string(), "Clients").unwrap();
+    sync_until_done(&c, &acc);
+    assert_eq!(now(&ids[1]), Some(("Clients".into(), "Link 2".into())), "a folder that did not exist when the task was made");
+}
+
+#[test]
 fn moved_by_tamurt_is_not_duplicated() {
     let (c, acc) = need_server!("nodup");
     let mut a = admin(&c, &acc);
