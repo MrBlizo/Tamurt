@@ -530,7 +530,7 @@ function NoteTile({ n, onOpen, onHold }: { n: Note; onOpen: (r: DOMRect) => void
   const text = n.title.trim() ? prose : prose.split("\n").slice(1).join("\n");
   const end = () => clearTimeout(press.current.t);
   return (
-    <motion.button layout="position" className="note-tile" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }} transition={SPRING}
+    <motion.button layout="position" className="note-tile" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.12 } }} transition={SPRING}
       onPointerDown={() => { press.current.held = false; end(); press.current.t = setTimeout(() => { press.current.held = true; try { navigator.vibrate?.(14); } catch { /* no vibrator */ } onHold(); }, 460); }} onPointerUp={end} onPointerCancel={end} onPointerLeave={end}
       onContextMenu={(e) => { e.preventDefault(); if (!press.current.held) onHold(); }}
       onClick={(e) => { if (press.current.held) { press.current.held = false; return; } onOpen(e.currentTarget.getBoundingClientRect()); }}>

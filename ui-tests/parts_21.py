@@ -185,7 +185,7 @@ def run(browser, url, mock, check, shot):
     shot(m, "65-phone-notes")
     check(m.locator(".note-colm").count() == 2 and m.locator(".note-tile").count() == 8, "on a phone the notes are cards in two columns")
     m.locator(".m3-chip", has_text="Home").click()
-    m.wait_for_timeout(400)
+    settle(m, 3)
     check(m.locator(".note-tile").count() == 3, "a tag shows only its notes")
     m.locator(".m3-chip", has_text="All").first.click()
     m.wait_for_timeout(300)
@@ -207,7 +207,7 @@ def run(browser, url, mock, check, shot):
     m.wait_for_timeout(500)
     check(m.evaluate("window.__pages.size") == 8, "a new note with nothing in it is not kept")
     m.locator(".m3-headrow input").fill("chickpeas")
-    m.wait_for_timeout(900)
+    settle(m, 1)
     check(m.locator(".note-tile").count() == 1, "the search finds words inside notes")
     # Share > Note in Tamurt
     s = window("window.__share = { to: [], subject: 'Good bakery', text: 'https://bakery.example.org/bern', files: [], skipped: [], note: true };", mk_share(), w=390, h=844, phone=True, wait=".note-page")
@@ -261,6 +261,14 @@ def run(browser, url, mock, check, shot):
     shot(b, "71-phone-survey-thanks")
     check(b.locator(".survey-end h1").inner_text() == "That's fine, we won't ask again" and b.evaluate("window.__lastSent || null") is None, "No thanks sends nothing")
     check(not errors, f"no page errors in the 2.1 checks: {errors}")
+
+
+def settle(p, n):
+    """Cards that don't fit any more fade out first; a slow machine takes longer."""
+    try:
+        p.wait_for_function(f"document.querySelectorAll('.note-tile').length === {n}", timeout=5000)
+    except Exception:
+        pass
 
 
 def re_bold(h):

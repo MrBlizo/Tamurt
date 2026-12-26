@@ -151,3 +151,10 @@ jobs:
             python3 -c "from PIL import Image; im=Image.open('shot.png').convert('RGB'); im.thumbnail((360,800)); im.save('s.jpg', quality=60)" 2>/dev/null || (pip install pillow -q && python3 -c "from PIL import Image; im=Image.open('shot.png').convert('RGB'); im.thumbnail((360,800)); im.save('s.jpg', quality=60)")
             echo "== screenshot (base64 jpeg):"; base64 -w0 s.jpg; echo; echo "== end screenshot"
             adb shell pidof com.mrblizo.tamurt.test
+            echo "== Share > Note in Tamurt:"; adb shell am start -W -n com.mrblizo.tamurt.test/com.mrblizo.tamurt.NoteShare -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT Bakery --es android.intent.extra.TEXT https://bakery.example.org/bern
+            sleep 12
+            adb exec-out screencap -p > shot2.png
+            python3 -c "from PIL import Image; im=Image.open('shot2.png').convert('RGB'); im.thumbnail((360,800)); im.save('s2.jpg', quality=60)"
+            echo "== note screenshot (base64 jpeg):"; base64 -w0 s2.jpg; echo; echo "== end note screenshot"
+            adb logcat -d -b crash | tail -20
+            adb shell pidof com.mrblizo.tamurt.test
