@@ -1267,6 +1267,17 @@ mod tests {
                         let base = n["rev"].as_i64().unwrap_or(0);
                         crate::notes::save(&dev[i], n, base, now + skew[i]).unwrap();
                     }
+                    3 if joined == [true; 3] => {
+                        // two devices look at the same moment, and both write
+                        let j = (i + 1) % 3;
+                        let mut both = box_.clone();
+                        look(i, &mut both, &mut joined, now, false);
+                        let mut other = box_.clone();
+                        look(j, &mut other, &mut joined, now + 1, false);
+                        both.extend(other);
+                        both.dedup();
+                        box_ = both;
+                    }
                     _ => { let late = r.gen_bool(0.3); look(i, &mut box_, &mut joined, now, late); }
                 }
             }
