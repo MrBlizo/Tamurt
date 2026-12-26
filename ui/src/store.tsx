@@ -3,7 +3,7 @@ import { calm } from "./motion";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
 import { isAndroid } from "./util";
-import { playSound, QUIET } from "./sounds";
+import { QUIET } from "./sounds";
 import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
 
 export const DEFAULTS: Record<string, any> = {
@@ -46,7 +46,6 @@ export const DEFAULTS: Record<string, any> = {
   "read.closeOnMove": false,
   "notify.alert": true,
   "notify.sound": false,
-  "notify.seconds": 6,
   "notify.showPreview": true,
   "compose.html": true,
   "compose.font": "Segoe UI",
@@ -92,13 +91,12 @@ export const DEFAULTS: Record<string, any> = {
   "phone.tabs": ["mail", "calendar", "addressbook", "tasks"],
 };
 
-export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "subscriptions" | "files" | "person" | "space";
+export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "waiting" | "subscriptions" | "files" | "person" | "space";
 export interface Tab { id: string; kind: TabKind; title: string; params?: any }
 export interface Toast { id: number; text: string; kind?: "info" | "error" | "ok"; action?: { label: string; run: () => void } }
 export interface Dialog { kind: string; props?: any }
 export interface ComposeWin { id: number; init: Partial<Compose> & { quoteHtml?: string; sigAdded?: boolean }; minimized: boolean; dirty?: boolean }
 export interface UndoEntry { label: string; run: () => Promise<void> }
-export interface Alert { id: number; items: NewMailItem[] }
 
 interface Ctx {
   /** this is an email or a draft in a window of its own */
@@ -141,8 +139,6 @@ interface Ctx {
   setStatus: (s: string) => void;
   pushUndo: (u: UndoEntry) => void;
   undo: () => void;
-  alerts: Alert[];
-  dismissAlert: (id: number) => void;
   focusMessage: (folderId: number, msgId: number) => void;
   focusRequest: { folderId: number; msgId: number; n: number } | null;
   folderName: (id: number) => string;
@@ -184,7 +180,6 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   const [status, setStatus] = useState("");
   const accountsRef = useRef<Account[]>([]);
   accountsRef.current = accounts;
-  const [alerts, setAlerts] = useState<Alert[]>([]);
   const [focusRequest, setFocusRequest] = useState<Ctx["focusRequest"]>(null);
   const undoStack = useRef<UndoEntry[]>([]);
   const settingsRef = useRef(settings);
@@ -274,7 +269,6 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   const closeCompose = useCallback((id: number) => { if (own) leave(); else setComposes((c) => c.filter((x) => x.id !== id)); }, []);
   const setComposeMin = useCallback((id: number, min: boolean) => setComposes((c) => c.map((x) => (x.id === id ? { ...x, minimized: min } : min ? x : { ...x, minimized: true }))), []);
 
-  const dismissAlert = useCallback((id: number) => setAlerts((a) => a.filter((x) => x.id !== id)), []);
 
   // coming back to Tamurt after a while (or after the computer slept): check mail now
   useEffect(() => {
@@ -296,19 +290,6 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     return () => { clearInterval(beat); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
   }, []);
 
-  /** The window's own alert, and each account's sound once. */
-  const announce = useCallback((fresh: NewMailItem[]) => {
-    if (!fresh.length) return;
-    if (settingsRef.current["notify.alert"] !== false) {
-      const id = toastSeq++;
-      setAlerts((a) => [...a, { id, items: fresh }]);
-      const secs = settingsRef.current["notify.seconds"] ?? DEFAULTS["notify.seconds"];
-      setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), secs * 1000);
-    }
-    // out of sight, the notification of Windows or Android plays the sound instead
-    if (settingsRef.current["notify.sound"] && !isAndroid && document.hasFocus()) playSound(fresh.find((m) => m.sound && m.sound !== "none")?.sound || fresh[0].sound);
-  }, []);
-
   const getNewMail = useCallback(async (accountId: number | null = null) => {
     setChecking(true);
     setStatus("Checking for new messages...");
@@ -317,7 +298,6 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
       r.errors.forEach((e) => toast(e, "error"));
       const got = r.newMail.filter((m) => !m.junk);
       setStatus(got.length ? `${got.length} new message${got.length > 1 ? "s" : ""} received` : "No new messages");
-      announce(got.filter((m) => !m.silent));
       invalidate();
     } catch (e) {
       toast(errText(e), "error");
@@ -325,7 +305,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     } finally {
       setChecking(false);
     }
-  }, [invalidate, toast, announce]);
+  }, [invalidate, toast]);
 
   const pushUndo = useCallback((u: UndoEntry) => {
     undoStack.current.push(u);
@@ -359,16 +339,11 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   const space = useCallback(() => tabs.find((t) => t.id === active)?.kind || "mail", [tabs, active]);
 
   // the background engine syncs IMAP accounts by itself and tells us what changed
+  // (the notification is the system's own: src/tray.rs)
   const showNewMail = useCallback((items: NewMailItem[]) => {
-    const notJunk = items.filter((m) => !m.junk);
-    if (!notJunk.length) return;
-    setStatus(`${notJunk.length} new message${notJunk.length > 1 ? "s" : ""} received`);
-    // by default only real mail pops up; promotions, social, updates and forums arrive quietly
-    const primaryOnly = settingsRef.current["notify.primaryOnly"] ?? DEFAULTS["notify.primaryOnly"];
-    const heard = notJunk.filter((m) => !m.muted && !m.silent);
-    const fresh = primaryOnly ? heard.filter((m) => !m.category || m.category === "primary" || m.category === "focused") : heard;
-    announce(fresh);
-  }, [announce]);
+    const n = items.filter((m) => !m.junk).length;
+    if (n) setStatus(`${n} new message${n > 1 ? "s" : ""} received`);
+  }, []);
   useEffect(() => {
     if (!boot || boot.screenshot) return;
     let pending: ReturnType<typeof setTimeout> | null = null;
@@ -426,7 +401,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
     tabs, active, openTab, closeTab, selectTab: setActive, updateTab, toasts, toast, dismissToast, dialog,
     openDialog: (kind, props) => setDialog({ kind, props }), closeDialog: () => setDialog(null),
     composes, openCompose, personalSent, closeCompose, setComposeMin, getNewMail, checking, status, setStatus, pushUndo, undo,
-    alerts, dismissAlert, focusMessage, focusRequest, folderName, accountOf, identitiesFor, space,
+    focusMessage, focusRequest, folderName, accountOf, identitiesFor, space,
   };
   return <C.Provider value={value}>{children}</C.Provider>;
 }

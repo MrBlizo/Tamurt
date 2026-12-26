@@ -41,13 +41,13 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 - A junk filter that learns, one-click unsubscribe, blocked senders and a space cleaner
 
 **Writing**
-- Undo send, scheduled send and "remind me if nobody replies"
+- Undo send, scheduled send and "remind me if nobody replies" by the day you choose, with a list of what is still unanswered
 - Snippets with fields to fill in, one personal email to each of many people, automatic replies
 - Signatures with pictures, several identities, right-to-left text, drafts and an outbox that work offline
 
 **Calendar, contacts and tasks**
 - Kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars
-- Event reminders as notifications with a sound and a Join button for online meetings
+- Event reminders as notifications of Windows and Android, with a sound, Snooze and a Join button for online meetings
 - Agenda, sub-tasks, repeating events, and a page for each person with every email and file
 
 **Search and files**

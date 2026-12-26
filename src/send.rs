@@ -414,6 +414,8 @@ pub struct Compose {
     pub calendar: String,
     /// remind me if nobody replies within this many days (0 = no reminder)
     pub follow_up_days: i64,
+    /// remind me if nobody has replied by then (ms)
+    pub follow_up_at: Option<i64>,
     /// one of many personal emails that were sent together
     #[serde(skip_serializing_if = "String::is_empty")]
     pub group: String,
@@ -635,11 +637,11 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
         c.execute("UPDATE messages SET forwarded=1 WHERE id=?1", [f]).map_err(err)?;
     }
     collect_addresses(c, m)?;
-    if m.follow_up_days > 0 {
-        db::save_record(c, &Record { id: 0, kind: "followup".into(), parent_id: acc.id, data: json!({
-            "messageId": nm.message_id, "sentId": sent_id, "subject": m.subject, "to": m.to.join(", "),
-            "from": m.from_addr, "due": db::now_ms() + m.follow_up_days * 86_400_000, "done": false
-        })})?;
+    let now = db::now_ms();
+    let by = m.follow_up_at.filter(|t| *t > 0).or((m.follow_up_days > 0).then_some(now + m.follow_up_days * 86_400_000));
+    if let Some(due) = by {
+        // an email that was scheduled for after that day waits one day
+        crate::waiting::start(c, acc.id, &nm.message_id, &m.subject, &m.to.join(", "), now, if due > now { due } else { now + 86_400_000 })?;
     }
     filters::run_for_message(c, acc.id, sent_id, "afterSend")?;
     if acc.kind == "imap" {
@@ -979,7 +981,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
 }
 
 #[tauri::command]
-pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -> R<GetMailResult> {
+pub async fn get_new_mail(app: tauri::AppHandle, state: State<'_, AppState>, account_id: Option<i64>) -> R<GetMailResult> {
     // the background connections reconnect too (they may be dead after sleep)
     net::wake_all();
     let path = state.db_path.clone();
@@ -1028,6 +1030,7 @@ pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -
                 }
             }
         }
+        crate::tray::notify_new_mail(&app, &res.new_mail);
         Ok(res)
     })
     .await

@@ -1672,6 +1672,8 @@ pub struct Shared {
     /// a notification was tapped: show this email instead of starting one
     #[serde(rename = "openMessage")]
     pub open_message: i64,
+    /// ... and start an answer to it
+    pub reply: bool,
     /// an event reminder was tapped: show the calendar
     #[serde(rename = "openCalendar")]
     pub open_calendar: bool,
@@ -1694,7 +1696,7 @@ fn read_shared(json: &str) -> Shared {
     use base64::Engine;
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let strs = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
+    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), reply: v["reply"].as_bool().unwrap_or(false), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
     for f in v["files"].as_array().into_iter().flatten() {
         let (path, name) = (f["path"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file").to_string());
         match std::fs::read(path) {

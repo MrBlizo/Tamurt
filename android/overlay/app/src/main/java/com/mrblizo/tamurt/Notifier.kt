@@ -43,8 +43,10 @@ object Notifier {
   const val WHAT = "what"
   const val TYPED = "typed"
   const val KEY = "key"
+  const val REPLY = "reply"
   const val OPEN_CALENDAR = "com.mrblizo.tamurt.OPEN_CALENDAR"
   private const val REMINDERS = "reminders"
+  private const val UPDATES = "updates"
   private const val WORK = "tamurt-mail-check"
   private const val PREFS = "tamurt.background"
   private const val TAMURT_GREEN = 0xFF1B6E63.toInt()
@@ -57,8 +59,8 @@ object Notifier {
       nm.createNotificationChannel(NotificationChannel(MAIL, "New mail", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "An alert for each new email (Primary or Focused only, unless you change it in Tamurt's settings)."
       })
-      nm.createNotificationChannel(NotificationChannel(REMINDERS, "Event reminders", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "Events of your calendar that are about to start."
+      nm.createNotificationChannel(NotificationChannel(REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "Events that are about to start, and emails you sent that nobody has answered."
         // a bell of its own, so an event doesn't sound like an email
         setSound(
           Uri.parse("android.resource://${context.packageName}/${R.raw.bell}"),
@@ -66,6 +68,10 @@ object Notifier {
         )
         enableVibration(true)
         vibrationPattern = longArrayOf(0, 350, 200, 350)
+      })
+      nm.createNotificationChannel(NotificationChannel(UPDATES, "New versions of Tamurt", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        description = "Tells you when a new version of Tamurt is out."
+        setSound(null, null)
       })
       // versions before 0.8 had a louder "checking for mail" notice; its channel goes away
       nm.deleteNotificationChannel(CHECKING)
@@ -210,7 +216,7 @@ object Notifier {
     }, 400)
   }
 
-  // ---------------------------------------------------------------- event reminders
+  // ---------------------------------------------------------------- reminders
 
   private fun reminderButton(c: Context, key: String, what: String): PendingIntent =
     PendingIntent.getBroadcast(
@@ -219,29 +225,56 @@ object Notifier {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+  /** An event that is about to start, or a sent email nobody has answered (`waiting`, with its id). */
   @JvmStatic
-  fun remind(key: String, title: String, text: String, join: String, sound: Boolean) {
+  fun remind(key: String, title: String, text: String, join: String, buttons: String, mail: Int, waiting: Boolean, sound: Boolean) {
     val c = app ?: return
     if (!allowed(c)) return
-    val open = PendingIntent.getActivity(
-      c, key.hashCode(),
-      Intent(c, MainActivity::class.java).setAction(OPEN_CALENDAR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
-    val n = base(c, REMINDERS).setCategory(NotificationCompat.CATEGORY_REMINDER).setContentTitle(title).setContentText(text).setContentIntent(open)
-      .setDeleteIntent(reminderButton(c, key, "dismiss"))
-      .setSilent(!sound)
-    if (join.startsWith("https://")) {
-      val go = PendingIntent.getActivity(c, key.hashCode() + 1, Intent(Intent.ACTION_VIEW, Uri.parse(join)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-      n.addAction(NotificationCompat.Action.Builder(0, "Join", go).build())
+    val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    fun open(reply: Boolean): PendingIntent {
+      val i = Intent(c, MainActivity::class.java).putExtra(KEY, key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      if (waiting) i.setAction(OPEN_MAIL).putExtra(MESSAGE, mail).putExtra(REPLY, reply) else i.setAction(OPEN_CALENDAR)
+      return PendingIntent.getActivity(c, if (reply) key.hashCode() + 1 else key.hashCode(), i, flags)
     }
-    n.addAction(NotificationCompat.Action.Builder(0, "Snooze 10 min", reminderButton(c, key, "snooze")).build())
-    n.addAction(NotificationCompat.Action.Builder(0, "Dismiss", reminderButton(c, key, "dismiss")).build())
+    val n = base(c, REMINDERS).setCategory(NotificationCompat.CATEGORY_REMINDER).setContentTitle(title).setContentText(text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open(false))
+      .setSilent(!sound)
+    // swiped away: an event is over with, an email goes on waiting in Tamurt's list
+    if (!waiting) n.setDeleteIntent(reminderButton(c, key, "dismiss"))
+    val list = JSONArray(buttons)
+    for (k in 0 until list.length()) {
+      val label = list.getJSONArray(k).getString(0)
+      val what = list.getJSONArray(k).getString(1)
+      val go = when (what) {
+        "reply" -> open(true)
+        "join" -> if (join.startsWith("https://")) PendingIntent.getActivity(c, key.hashCode() + 2, Intent(Intent.ACTION_VIEW, Uri.parse(join)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags) else continue
+        else -> reminderButton(c, key, what)
+      }
+      n.addAction(NotificationCompat.Action.Builder(0, label, go).build())
+    }
     try {
       NotificationManagerCompat.from(c).notify(REMINDERS, key.hashCode(), n.build())
     } catch (_: SecurityException) {
     }
   }
+
+  /** A new version is out. The button (or a tap) downloads it in the browser, as in Settings. */
+  @JvmStatic
+  fun updateOut(version: String, url: String) {
+    val c = app ?: return
+    if (!allowed(c) || !url.startsWith("https://github.com/MrBlizo/Tamurt/releases/download/")) return
+    val get = PendingIntent.getActivity(c, 2, Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val n = base(c, UPDATES).setCategory(NotificationCompat.CATEGORY_RECOMMENDATION).setPriority(NotificationCompat.PRIORITY_DEFAULT)
+      .setContentTitle("Tamurt $version is out").setContentText("Tap to download it, then open the download to install it.")
+      .setContentIntent(get).addAction(NotificationCompat.Action.Builder(0, "Download", get).build())
+    try {
+      NotificationManagerCompat.from(c).notify(UPDATES, 1, n.build())
+    } catch (_: SecurityException) {
+    }
+  }
+
+  @JvmStatic
+  fun notificationsOn(): Boolean = app?.let { NotificationManagerCompat.from(it).areNotificationsEnabled() } ?: true
 
   @JvmStatic
   fun remindDone(key: String) {
@@ -339,12 +372,15 @@ object Notifier {
       .setContentIntent(PendingIntent.getActivity(c, 1, noticeSettings(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
       .build()
 
-  /** Android settings pages for Tamurt: "notice" (hide the connection notice), "battery". */
+  /** Android settings pages for Tamurt: "notice" (hide the connection notice), "battery", "notifications". */
   @JvmStatic
   fun openSettings(which: String) {
     val c = app ?: return
     val i = when (which) {
       "battery" -> Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      "notifications" ->
+        if (Build.VERSION.SDK_INT >= 26) Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.packageName)
+        else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName))
       else -> noticeSettings(c)
     }
     try {
@@ -426,7 +462,9 @@ object Notifier {
     if (i == null) return
     val act = i.action ?: return
     if (act == OPEN_MAIL) {
-      shared = JSONObject().put("openMessage", i.getIntExtra(MESSAGE, 0)).toString()
+      // a button that opens Tamurt leaves its notification there; a tap on it doesn't
+      i.getStringExtra(KEY)?.let { remindDone(it) }
+      shared = JSONObject().put("openMessage", i.getIntExtra(MESSAGE, 0)).put("reply", i.getBooleanExtra(REPLY, false)).toString()
       return
     }
     if (act != Intent.ACTION_SEND && act != Intent.ACTION_SEND_MULTIPLE && act != Intent.ACTION_SENDTO && act != Intent.ACTION_VIEW) return

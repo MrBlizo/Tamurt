@@ -5,6 +5,8 @@ the test then looks at the server itself (IMAP) or at what the SMTP server recei
 """
 import email
 import email.policy
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 import time
 
 
@@ -258,14 +260,28 @@ def sending(app, ctx):
     check(smtp_got(ctx, lambda m, to: m["Subject"] == "E2E from the Outbox") is not None, "the Outbox email is sent")
 
     app.ok("T.key('n', {ctrlKey: true}, document.body); " + write_compose(me, "E2E scheduled", "Sent at a set time.") + """
-      T.click(T.all('.compose-win .tb-btn', 'Remind')[0]); await T.menu('If no reply in 3 days');
+      T.click(T.all('.compose-win .tb-btn', 'Remind')[0]); await T.menu('In a week');
       T.click(T.all('.compose-win .split-arrow')[0]); await T.menu('pick a date and time'); await T.wait('.pick-time');
       const t = new Date(Date.now() + 75000); const p = (n) => String(n).padStart(2, '0');
       T.set('.pick-time input', `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:${p(t.getMinutes())}`);
       await T.sleep(200); T.click('.pick-time .btn.primary'); await T.wait('.toast', 'Scheduled'); return true""", "Schedule an email for a minute from now, with a reminder")
     app.ok(go_folder("Outbox") + "await T.sleep(600); return T.all('.card-row', 'E2E scheduled').some((r) => /today at|Goes out/.test(r.innerText))", "the Outbox shows when it goes out")
     check(smtp_got(ctx, lambda m, to: m["Subject"] == "E2E scheduled", wait=160) is not None, "the scheduled email goes out at its time")
-    app.ok("const r = await T.invoke('list_records', {kind: 'followup'}); return r.some((x) => x.data.subject === 'E2E scheduled' && !x.data.done)", "its follow-up reminder is waiting")
+    app.ok("let r = []; for (let i = 0; i < 20 && !r.length; i++) { await T.sleep(300); r = await T.invoke('waiting_list', {}); } return r.some((x) => x.subject === 'E2E scheduled' && x.due > Date.now()) || JSON.stringify([r, await T.invoke('list_records', {kind: 'followup'})])", "its reminder waits for a reply, and my own copy of the email is no reply")
+    app.ok("T.key('1', {ctrlKey: true}, document.body); await T.sleep(500); T.click('.view-row', 'Waiting for a reply'); await T.wait('.waiting-row', 'E2E scheduled'); return true", "Waiting for a reply lists it")
+    sent = smtp_got(ctx, lambda m, to: m["Subject"] == "E2E scheduled", wait=5)
+    for auto in (True, False):
+        r = EmailMessage()
+        r["From"], r["To"], r["Subject"] = "Nadia Benali <nadia@reply.example>", me, "Automatic reply: E2E scheduled" if auto else "Re: E2E scheduled"
+        r["Date"], r["Message-ID"], r["In-Reply-To"] = formatdate(), make_msgid(domain="reply.example"), sent["Message-ID"]
+        r.set_content("I am away." if auto else "Yes, fine.")
+        c = ctx["imap"]()
+        c.append("INBOX", "", None, r.as_bytes())
+        c.logout()
+        if auto:
+            app.ok("await T.sleep(5000); return T.all('.waiting-row', 'E2E scheduled').length === 1", "an automatic reply doesn't end the wait")
+        else:
+            app.ok("for (let i = 0; i < 30 && T.all('.waiting-row', 'E2E scheduled').length; i++) await T.sleep(500); return !T.all('.waiting-row', 'E2E scheduled').length", "a real reply takes the email off the list")
 
 
 # ---------------------------------------------------------------- 9. snooze, unsubscribe, files
@@ -325,8 +341,7 @@ def calendar(app, ctx):
               const ok = !!T.all('.ev-chip', 'Group meeting').length; T.click('.cal-toolbar button', 'Today'); return ok""", "the invitation added from the email is in the calendar (January 2027)")
     app.ok("T.set('.cal-toolbar input[placeholder=\"Search events\"]', 'StudentLodge'); await T.sleep(500); const ok = T.text().includes('Visit StudentLodge'); T.set('.cal-toolbar input[placeholder=\"Search events\"]', ''); return ok", "searching events")
     app.ok("""const n = Date.now(); await T.invoke('save_record', { rec: { id: 0, kind: 'event', parentId: 1, data: { title: 'Call Beatrice', start: n + 9 * 60000, end: n + 40 * 60000, allDay: false, repeat: 'none', reminder: 15, location: 'Zoom', description: 'https://uni.zoom.us/j/1' } } });
-              await T.wait('.alarm-row', 'Call Beatrice', 80000); const join = T.all('.alarm-row button', 'Join').length; T.click('.alarm-row button', 'Dismiss'); await T.sleep(600);
-              const due = await T.invoke('reminders_due', {}); return join === 1 && !due.length && !T.all('.alarm-row').length""", "the engine rings a reminder with its Join button, and Dismiss ends it")
+              for (let i = 0; i < 80; i++) { await T.sleep(1000); const due = await T.invoke('reminders_due', {}); if (due.length) { await T.sleep(3000); return due[0].join.includes('zoom.us') && !T.all('.dialog').length; } } return 'no reminder'""", "the engine finds a reminder with its meeting link, and nothing opens in the window")
     app.ok("""T.rclick('.ev-chip', 'Visit StudentLodge'); await T.menu('Delete'); await T.sleep(400); if (T.all('.dialog').length) T.click(T.all('.dialog-footer .btn', 'Delete')[0]); await T.sleep(800);
               return !T.all('.ev-chip', 'Visit StudentLodge').length""", "deleting an event")
     app.ok("""T.click('.cal-side button[title="New Calendar"]'); await T.menu('New calendar'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'PhD'); T.click('.dialog-footer .btn.primary'); await T.sleep(800); return T.all('.cal-side', 'PhD').length > 0""", "New Calendar")

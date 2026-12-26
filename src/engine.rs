@@ -285,7 +285,6 @@ fn announce(app: &AppHandle, c: &rusqlite::Connection, acc: &db::Account, ids: V
         }
     }
     if !fresh.is_empty() {
-        // a Windows notification when Tamurt is in the tray or in the background
         crate::tray::notify_new_mail(app, &fresh);
         let _ = app.emit("mail-new", fresh);
     }

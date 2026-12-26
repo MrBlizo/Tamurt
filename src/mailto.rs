@@ -107,19 +107,23 @@ pub fn default_mail_app() -> String {
 pub fn open_default_apps() -> Result<(), String> {
     #[cfg(windows)]
     {
-        use windows::core::{w, HSTRING, PCWSTR};
-        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
         let page = match store_family() {
             Some(family) => format!("ms-settings:defaultapps?registeredAUMID={family}%21Tamurt"),
             None => "ms-settings:defaultapps?registeredAppUser=Tamurt".into(),
         };
-        let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(page), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-        // by its contract, anything above 32 means it worked
-        if r.0 as isize <= 32 {
-            return Err("Windows Settings did not open. Open it yourself: Apps > Default apps > Tamurt.".into());
-        }
+        open_settings_page(&page).map_err(|_| "Windows Settings did not open. Open it yourself: Apps > Default apps > Tamurt.".to_string())?;
     }
     Ok(())
+}
+
+/// Opens one page of Windows Settings.
+#[cfg(windows)]
+pub fn open_settings_page(page: &str) -> Result<(), ()> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(page), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // by its contract, anything above 32 means it worked
+    if r.0 as isize > 32 { Ok(()) } else { Err(()) }
 }
 
 #[cfg(test)]

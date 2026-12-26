@@ -48,6 +48,7 @@ mod remind;
 mod own_windows;
 mod saves;
 mod vault;
+mod waiting;
 #[cfg(desktop)]
 mod selftest;
 mod zones;
@@ -328,6 +329,7 @@ pub fn run() {
             tray::set_instant_mail,
             tray::open_android_settings,
             apk_update::apk_update_check,
+            apk_update::update_notice,
             apk_update::apk_update_install,
             hello::hello_available,
             hello::hello_verify,
@@ -423,7 +425,10 @@ pub fn run() {
             vault::move_read,
             everyday::set_pinned,
             remind::reminders_due,
-            remind::reminders_set,
+            waiting::waiting_list,
+            waiting::waiting_set,
+            remind::notification_test,
+            remind::open_notification_settings,
             everyday::set_muted,
             everyday::block_sender,
             everyday::unblock_sender,

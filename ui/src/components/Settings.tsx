@@ -112,6 +112,18 @@ function AccountSounds() {
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** One reminder now, so you see and hear what it is like; or the way to switch notifications on. */
+function TestNotification() {
+  const app = useApp();
+  const [blocked, setBlocked] = useState(false);
+  const fail = (e: unknown) => app.toast(errText(e), "error");
+  const test = () => api.notificationTest().then(() => setBlocked(false)).catch((e) => (errText(e) === "blocked" ? setBlocked(true) : fail(e)));
+  return <>
+    <button className="btn" onClick={test}><Bell size={15} /> Show a test notification</button>
+    {blocked && <p className="error-text" role="alert">{isAndroid ? "Your phone" : "Windows"} hides Tamurt's notifications. <button className="link-btn" onClick={() => api.openNotificationSettings().catch(fail)}>Turn them on</button></p>}
+  </>;
+}
+
 /** Hours without alerts and sounds; mail still arrives. */
 function QuietHours() {
   const app = useApp();
@@ -282,13 +294,16 @@ export function SettingsTab({ params }: { params?: any }) {
         <h2>Notifications</h2>
         <h3>New mail</h3>
         {isAndroid && <><InstantMail /><BackgroundToggle /></>}
-        <Toggle checked={s("notify.alert")} onChange={(v) => set("notify.alert", v)} label="Show an alert when new messages arrive" />
-        {s("notify.alert") && <Row label="Show the alert for"><select value={s("notify.seconds")} onChange={(e) => set("notify.seconds", Number(e.target.value))}>{[...new Set([3, 6, 10, 20, 60, Number(s("notify.seconds"))])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} seconds</option>)}</select></Row>}
-        <Toggle checked={s("notify.showPreview")} onChange={(v) => set("notify.showPreview", v)} label="Show sender, subject and a preview in the alert" />
+        <Toggle checked={s("notify.alert")} onChange={(v) => set("notify.alert", v)} label="Show a notification when new mail arrives" />
+        <Toggle checked={s("notify.showPreview")} onChange={(v) => set("notify.showPreview", v)} label="Show sender, subject and a preview in the notification" />
         {!isAndroid && <Toggle checked={s("notify.sound")} onChange={(v) => set("notify.sound", v)} label="Play a sound" />}
         <AccountSounds />
         <Toggle checked={s("notify.primaryOnly")} onChange={(v) => set("notify.primaryOnly", v)} label="Only for real mail: promotions, social, updates and forums arrive quietly" />
         <QuietHours />
+        <h3>Reminders</h3>
+        <p className="muted small">For events that are about to start, and emails you sent that nobody has answered. {isAndroid ? "" : "They stay on the screen until you answer them. "}Choose when in Settings &gt; Calendar and tasks.</p>
+        <Toggle checked={s("cal.reminderSound") !== false} onChange={(v) => set("cal.reminderSound", v)} label="Play a sound with a reminder" />
+        <TestNotification />
         {!isAndroid && <><h3>Starting Tamurt</h3><AutostartToggle /><DefaultMail /></>}
         <h3>Network</h3>
         <Toggle checked={s("app.offline")} onChange={(v) => set("app.offline", v)} label="Work offline (messages you send wait in the Outbox)" />
@@ -397,8 +412,7 @@ export function SettingsTab({ params }: { params?: any }) {
             </div>
             <Field label="Default event length (minutes)"><input type="number" min={5} step={5} className="tiny-input" value={s("cal.defaultLength")} onChange={(e) => set("cal.defaultLength", Number(e.target.value))} /></Field>
             <h3>Reminders</h3>
-            <Toggle checked={s("cal.alarmPopups")} onChange={(v) => set("cal.alarmPopups", v)} label={isAndroid ? "Remind me of events" : "Remind me of events (a Windows notification)"} />
-            {s("cal.alarmPopups") && <Toggle checked={s("cal.reminderSound") !== false} onChange={(v) => set("cal.reminderSound", v)} label="With a sound" />}
+            <Toggle checked={s("cal.alarmPopups")} onChange={(v) => set("cal.alarmPopups", v)} label="Remind me of events" />
             <Field label="Default reminder"><select value={s("cal.defaultReminder")} onChange={(e) => set("cal.defaultReminder", Number(e.target.value))}>{[[0, "At start"], [5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [1440, "1 day"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           </section>
     ),

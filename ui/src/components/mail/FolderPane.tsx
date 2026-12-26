@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   Archive, ChevronDown, ChevronRight, FileText, Folder as FolderIcon, Inbox, MoreHorizontal, Pencil, Send, ShieldAlert,
-  CirclePause, Star, Trash2, Upload, HardDrive, Mail, LayoutTemplate, Layers, AlarmClock, MailMinus, Paperclip,
+  CirclePause, Star, Trash2, Upload, HardDrive, Mail, LayoutTemplate, Layers, AlarmClock, Hourglass, MailMinus, Paperclip,
   type LucideIcon,
 } from "lucide-react";
 import { api, errText, Folder } from "../../api";
@@ -10,6 +10,7 @@ import { MenuItem, menuAt, showMenu } from "../Menu";
 import { pauseAccount, useMailActions } from "../../mailActions";
 import { AccountPref } from "../../sounds";
 import { hint } from "../../shortcuts";
+import { useWaiting } from "../Productivity";
 import { isAndroid, accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, pickColour } from "../../util";
 
 export const ROLE_ICON: Record<string, LucideIcon> = {
@@ -58,6 +59,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [dropOn, setDropOn] = useState<string | null>(null);
   const mode = app.setting<string>("view.folderMode");
+  const { list: waiting } = useWaiting();
 
   const byParent = useMemo(() => {
     const m = new Map<string, Folder[]>();
@@ -230,10 +232,10 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
         </div>
       </div>
     ) : null;
-    const view = (k: "snoozed" | "subscriptions" | "files" | "space", l: string, ic: React.ReactNode) => (
+    const view = (k: "snoozed" | "waiting" | "subscriptions" | "files" | "space", l: string, ic: React.ReactNode) => (
       <div key={k} className="folder-row view-row" style={{ paddingLeft: 10 }} onClick={() => app.openTab({ id: k, kind: k, title: l })}><span className="twisty" />{ic}<span className="folder-name">{l}</span></div>
     );
-    const tops = mailAccounts.length ? <div key="tops" className="account-block">{view("snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />)}{view("files", "Files", <Paperclip size={16} className="folder-icon" />)}</div> : null;
+    const tops = mailAccounts.length ? <div key="tops" className="account-block">{view("snoozed", "Snoozed", <AlarmClock size={16} className="folder-icon" />)}{!!waiting?.length && view("waiting", "Waiting for a reply", <Hourglass size={16} className="folder-icon" />)}{view("files", "Files", <Paperclip size={16} className="folder-icon" />)}</div> : null;
     const views = mailAccounts.length ? <div key="views" className="account-block views-block">{view("subscriptions", "Subscriptions", <MailMinus size={16} className="folder-icon" />)}{view("space", "Free up space", <HardDrive size={16} className="folder-icon" />)}</div> : null;
     body = [unifiedTop, tops, ...accounts.map((a) => {
       const k = `a:${a.id}`;

@@ -56,18 +56,60 @@ pub async fn apk_update_check(app: AppHandle) -> R<Option<ApkUpdate>> {
         return Ok(None);
     }
     let current = app.package_info().version.to_string();
-    tauri::async_runtime::spawn_blocking(move || {
-        let resp = crate::net::agent()?
-            .get(LATEST)
-            .set("User-Agent", "Tamurt")
-            .set("Accept", "application/vnd.github+json")
-            .call()
-            .map_err(|e| format!("Couldn't reach GitHub to look for updates: {e}"))?;
-        let json: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
-        Ok(from_release(&json, &current))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || latest(&current)).await.map_err(|e| e.to_string())?
+}
+
+fn latest(current: &str) -> R<Option<ApkUpdate>> {
+    let resp = crate::net::agent()?
+        .get(LATEST)
+        .set("User-Agent", "Tamurt")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("Couldn't reach GitHub to look for updates: {e}"))?;
+    let json: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    Ok(from_release(&json, current))
+}
+
+/// Whether to tell about this version now: once, and again each day until it is installed.
+pub fn worth_telling(c: &rusqlite::Connection, version: &str, now: i64) -> R<bool> {
+    const TOLD: &str = "update.told";
+    let told = crate::db::get_setting(c, TOLD).unwrap_or_default();
+    if told["version"].as_str() == Some(version) && now - told["at"].as_i64().unwrap_or(0) < 23 * 3_600_000 {
+        return Ok(false);
+    }
+    crate::db::set_setting(c, TOLD, &serde_json::json!({ "version": version, "at": now }))?;
+    Ok(true)
+}
+
+/// A new version is ready (Windows: downloaded; Android: `url` is its APK): the system's own
+/// notification says so.
+#[tauri::command]
+pub fn update_notice(app: AppHandle, state: tauri::State<crate::commands::AppState>, version: String, url: String) -> R<()> {
+    if crate::tray::blocked(&app) {
+        return Err("blocked".into());
+    }
+    if worth_telling(&*state.db.lock().map_err(|e| e.to_string())?, &version, crate::db::now_ms())? {
+        crate::tray::notify_update(&app, &version, &url)?;
+    }
+    Ok(())
+}
+
+/// Android's background work, with Tamurt closed: looks for a new version once a day.
+#[cfg(target_os = "android")]
+pub fn look_once_a_day(path: &std::path::Path) -> R<()> {
+    const LOOKED: &str = "update.looked";
+    let (c, now) = (crate::db::open(path)?, crate::db::now_ms());
+    let last = crate::db::get_setting(&c, LOOKED).and_then(|v| v.as_i64()).unwrap_or(0);
+    if now - last < 24 * 3_600_000 || !crate::db::setting_bool(&c, "app.autoUpdate", true) || crate::db::setting_bool(&c, "app.offline", false) {
+        return Ok(());
+    }
+    crate::db::set_setting(&c, LOOKED, &serde_json::json!(now))?;
+    if let Some(u) = latest(env!("CARGO_PKG_VERSION"))? {
+        if worth_telling(&c, &u.version, now)? {
+            crate::android::update_notice(&u.version, &u.url)?;
+        }
+    }
+    Ok(())
 }
 
 /// Downloads the new APK (progress as "apk-update-progress" events, 0 to 100),
@@ -90,6 +132,17 @@ pub async fn apk_update_install(app: AppHandle, url: String) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_version_is_told_once_a_day() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        let h = 3_600_000;
+        assert!(worth_telling(&c, "2.0.1", 100 * h).unwrap());
+        assert!(!worth_telling(&c, "2.0.1", 106 * h).unwrap(), "the next check stays quiet");
+        assert!(worth_telling(&c, "2.0.2", 107 * h).unwrap(), "a newer one is news");
+        assert!(worth_telling(&c, "2.0.2", 131 * h).unwrap(), "still not installed a day later");
+    }
 
     #[test]
     fn versions_compare_as_numbers() {

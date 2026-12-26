@@ -296,8 +296,64 @@ pub fn windows_toast(app: &tauri::AppHandle, m: &NewMailItem, ch: &Choice) -> Re
     .map_err(|e| e.to_string())
 }
 
-/// An event reminder, with a sound. It stays on the screen until it is answered, as Windows does
-/// for calendars, and it goes when the reminder is answered inside Tamurt.
+/// Many new emails at once: one notification that opens Tamurt.
+#[cfg(windows)]
+pub fn windows_summary(app: &tauri::AppHandle, title: &str, body: &str, sound: bool) -> Result<(), String> {
+    use tauri_winrt_notification::{Sound, Toast};
+    let handle = app.clone();
+    toasts_shown();
+    Toast::new(&app_id(app))
+        .title(title)
+        .text1(body)
+        .sound(sound.then_some(Sound::Default))
+        .on_activated(move |_| {
+            crate::tray::show(&handle);
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// A new version was downloaded: restart now, or later. The window does the work, because it
+/// knows whether an email is being written.
+#[cfg(windows)]
+pub fn windows_update(app: &tauri::AppHandle, version: &str) -> Result<(), String> {
+    use tauri::Emitter;
+    use tauri_winrt_notification::Toast;
+    let handle = app.clone();
+    toasts_shown();
+    Toast::new(&app_id(app))
+        .title(&format!("Tamurt {version} is ready"))
+        .text1("Restart Tamurt to use it. This takes a few seconds.")
+        .sound(None)
+        .add_button("Restart now", "restart")
+        .add_button("Later", "later")
+        .on_activated(move |button| {
+            match button.as_deref() {
+                Some("later") => stay_away(),
+                what => {
+                    crate::tray::show(&handle);
+                    let _ = handle.emit(if what == Some("restart") { "update-install" } else { "open-updates" }, ());
+                }
+            }
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// Whether Tamurt's notifications are switched off in Windows Settings.
+#[cfg(windows)]
+pub fn windows_blocked(app: &tauri::AppHandle) -> bool {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::{NotificationSetting, ToastNotificationManager};
+    // an error means that Windows doesn't know Tamurt yet: it hasn't shown a notification
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id(app))).and_then(|n| n.Setting()).is_ok_and(|s| s != NotificationSetting::Enabled)
+}
+
+/// A reminder, with a sound: an event that is about to start, or a sent email that nobody has
+/// answered. It stays on the screen until a button or its close button is pressed, as Windows
+/// does for calendars.
 #[cfg(windows)]
 pub fn windows_reminder(app: &tauri::AppHandle, d: &crate::remind::Due, text: &str, sound: bool) -> Result<(), String> {
     use tauri::{Emitter, Manager};
@@ -306,11 +362,10 @@ pub fn windows_reminder(app: &tauri::AppHandle, d: &crate::remind::Due, text: &s
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager};
     let safe = |s: &str| html_escape(&s.chars().filter(|c| !c.is_control()).collect::<String>());
-    let join = if d.join.is_empty() { "" } else { "<action content=\"Join\" arguments=\"join\"/>" };
     let audio = if sound { "<audio src=\"ms-winsoundevent:Notification.Reminder\"/>" } else { "<audio silent=\"true\"/>" };
+    let actions: String = crate::remind::buttons(d).iter().map(|(label, _, what)| format!("<action content=\"{label}\" arguments=\"{what}\"/>")).collect();
     let xml = format!(
-        "<toast scenario=\"reminder\" launch=\"open\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{audio}<actions>{join}\
-         <action content=\"Snooze 10 min\" arguments=\"snooze\"/><action content=\"Dismiss\" arguments=\"dismiss\"/></actions></toast>",
+        "<toast scenario=\"reminder\" launch=\"open\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{audio}<actions>{actions}</actions></toast>",
         safe(&d.title),
         safe(text)
     );
@@ -320,24 +375,28 @@ pub fn windows_reminder(app: &tauri::AppHandle, d: &crate::remind::Due, text: &s
         let toast = ToastNotification::CreateToastNotification(&doc)?;
         toast.SetTag(&HSTRING::from(toast_tag(&d.key)))?;
         toast.SetGroup(&HSTRING::from(REMINDERS))?;
-        let (handle, key, join) = (app.clone(), d.key.clone(), d.join.clone());
+        let (handle, d) = (app.clone(), d.clone());
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, args| {
             let what = args.as_ref().and_then(|a| a.cast::<ToastActivatedEventArgs>().ok()).and_then(|a| a.Arguments().ok()).map(|s| s.to_string()).unwrap_or_default();
-            if !matches!(what.as_str(), "join" | "snooze" | "dismiss") {
+            if matches!(what.as_str(), "" | "open" | "reply") {
                 crate::tray::show(&handle);
-                let _ = handle.emit("open-calendar", ());
+                let _ = match (d.kind, d.mail) {
+                    ("mail", 0) => handle.emit("open-waiting", ()),
+                    ("mail", id) => handle.emit("notification-open", serde_json::json!({ "id": id, "folderId": d.folder_id, "reply": what == "reply" })),
+                    _ => handle.emit("open-calendar", ()),
+                };
                 return Ok(());
             }
             stay_away();
-            let (h, key, join) = (handle.clone(), key.clone(), join.clone());
+            let (h, d) = (handle.clone(), d.clone());
             std::thread::spawn(move || {
                 if what == "join" {
-                    if let Err(e) = crate::commands::open_external(join) {
+                    if let Err(e) = crate::commands::open_external(d.join.clone()) {
                         eprintln!("join: {e}");
                     }
                 }
                 let Some(path) = h.try_state::<crate::commands::AppState>().map(|s| s.db_path.clone()) else { return };
-                if let Err(e) = db::open(&path).and_then(|c| crate::remind::act(&c, Some(&h), &key, &what)) {
+                if let Err(e) = db::open(&path).and_then(|c| crate::remind::act(&c, Some(&h), &d.key, &what)) {
                     eprintln!("reminder button: {e}");
                 }
             });

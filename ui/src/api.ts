@@ -36,7 +36,7 @@ export interface Compose {
   draftId?: number | null; accountId: number; fromName: string; fromAddr: string; to: string[]; cc: string[]; bcc: string[];
   replyTo: string; subject: string; bodyHtml: string; bodyText: string; isHtml: boolean; attachments: ComposeAttachment[];
   inReplyTo: string; references: string; priority: number; receipt: boolean; replyOfId?: number | null; forwardOfId?: number | null;
-  pgpSign?: boolean; pgpEncrypt?: boolean; sendAt?: number | null; followUpDays?: number;
+  pgpSign?: boolean; pgpEncrypt?: boolean; sendAt?: number | null; followUpDays?: number; followUpAt?: number | null;
   /** an answer to an invitation (iCalendar) */
   calendar?: string;
 }
@@ -77,8 +77,8 @@ export interface SenderCheck { verdict: "" | "good" | "bad" | "open"; domain: st
 export interface Cert { id: number; own: boolean; email: string; name: string; issuer: string; until: number; fingerprint: string }
 export interface Copies { keep: number; extra: number[]; folderId: number; from: string; subject: string; date: number; size: number }
 
-/** An event that asks for attention now (src/remind.rs). */
-export interface Reminder { key: string; title: string; start: number; end: number; allDay: boolean; location: string; join: string }
+/** A sent email that waits for an answer (src/waiting.rs). `mail` is 0 when it isn't here any more. */
+export interface Waiting { key: string; mail: number; folderId: number; messageId: string; subject: string; to: string; sent: number; due: number }
 
 export const api = {
   smimeList: () => invoke<Cert[]>("smime_list"),
@@ -174,10 +174,15 @@ export const api = {
   defaultMailApp: () => invoke<string>("default_mail_app"),
   openDefaultApps: () => invoke("open_default_apps"),
   pauseAccount: (id: number, paused: boolean) => invoke<Record<string, any>>("pause_account", { id, paused }),
-  remindersDue: () => invoke<Reminder[]>("reminders_due"),
+  waiting: () => invoke<Waiting[]>("waiting_list"),
+  /** `due` 0 stops waiting */
+  waitingSet: (ids: number[], due: number) => invoke("waiting_set", { ids, key: null, due }),
+  waitingMove: (key: string, due: number) => invoke("waiting_set", { ids: [], key, due }),
+  updateNotice: (version: string, url: string) => invoke("update_notice", { version, url }),
+  notificationTest: () => invoke("notification_test"),
+  openNotificationSettings: () => invoke("open_notification_settings"),
   /** until: when they come back; below 0 they are dismissed. */
-  remindersSet: (keys: string[], until: number) => invoke<void>("reminders_set", { keys, until }),
-  takeShared: () => invoke<{ openMessage?: number; openCalendar?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
+  takeShared: () => invoke<{ openMessage?: number; reply?: boolean; openCalendar?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),

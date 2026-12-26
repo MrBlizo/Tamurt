@@ -16,6 +16,19 @@
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
 
+### New in 2.0.1
+**Notifications are your system's own**
+- New mail, reminders and updates of Tamurt come as notifications of Windows and Android, also while Tamurt is open. The cards and windows inside the app are gone.
+- Snooze a reminder for 1, 5 or 15 minutes, right on the notification. On Windows it stays on the screen until you answer it.
+- A snoozed email that comes back is announced like a new one.
+- **Show a test notification** in Settings > Notifications tells you whether your system lets Tamurt through.
+
+**Remind me if nobody replies**
+- Pick the day: tomorrow, any day of the coming week, or a date and time of your own.
+- Also for emails you already sent: right-click one, or open its menu on the phone.
+- The reminder comes as a notification, on Windows and on Android, with **Follow up** on it.
+- **Waiting for a reply** lists the emails nobody has answered yet. When somebody answers, the email leaves the list by itself; automatic replies don't count.
+
 ### New in 2.0
 **Reminders you can't miss**
 - An event that is about to start comes as a real notification with a sound, on Windows and on Android, also when Tamurt is in the tray or, on the phone, closed.

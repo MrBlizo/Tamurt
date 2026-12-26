@@ -3,7 +3,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, SlidersHorizontal, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, Hourglass, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote } from "lucide-react";
 import { api, errText, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -16,7 +16,7 @@ import { comboOf, doKey, hint, hit, keysOf, setKeys } from "./shortcuts";
 import { accentVars } from "./theme";
 import { AddressBookTab } from "./components/AddressBook";
 import { DavDialog, WebCalendarDialog } from "./components/AddCalendar";
-import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, EventView, ReminderWatcher, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
+import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, EventView, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
 import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialog, RestoreDialog, StartNews } from "./components/Safety";
@@ -27,7 +27,7 @@ import { ExportDialog, FolderPropsDialog, MessageTab, SourceTab, TagEditDialog }
 import { ConfirmDialog, Dialog, PromptDialog } from "./components/Dialog";
 import { Logo } from "./components/Logo";
 import { AwayNote, SnippetsDialog } from "./components/Writing";
-import { ApkUpdateBanner, UpdateBanner } from "./components/UpdateBanner";
+import { UpdateNotice } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { buildReply, current, useMailActions } from "./mailActions";
@@ -37,12 +37,12 @@ import { ArrangeTabs, SPRING, useRipple } from "./components/Phone";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { calm, setMotion, SNAP } from "./motion";
 import { listen } from "@tauri-apps/api/event";
-import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents } from "./components/Productivity";
+import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents, WaitingTab } from "./components/Productivity";
 
 const TAB_ICON: Record<string, React.ReactNode> = {
   mail: <Mail size={15} />, message: <MessageSquare size={15} />, search: <Search size={15} />, addressbook: <BookUser size={15} />,
   calendar: <CalendarDays size={15} />, tasks: <ListTodo size={15} />, settings: <Gear size={15} />, accountSettings: <UserCog size={15} />, source: <FileCode size={15} />,
-  snoozed: <AlarmClock size={15} />, subscriptions: <MailMinus size={15} />, files: <Paperclip size={15} />, person: <UserRound size={15} />, space: <HardDrive size={15} />,
+  snoozed: <AlarmClock size={15} />, waiting: <Hourglass size={15} />, subscriptions: <MailMinus size={15} />, files: <Paperclip size={15} />, person: <UserRound size={15} />, space: <HardDrive size={15} />,
 };
 
 function useSpaces() {
@@ -160,30 +160,6 @@ export function Toasts() {
   );
 }
 
-function MailAlerts() {
-  const app = useApp();
-  const preview = app.setting<boolean>("notify.showPreview");
-  return (
-    <div className="mail-alerts">
-      <AnimatePresence>
-      {app.alerts.map((a) => (
-        <motion.div key={a.id} layout className="mail-alert" role="alert" initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0, transition: { duration: 0.16 } }} transition={SPRING}>
-          <div className="ma-head"><Logo size={18} /> <b>{a.items.length} new message{a.items.length > 1 ? "s" : ""}</b><button className="icon-btn tiny" onClick={() => app.dismissAlert(a.id)}><X size={12} /></button></div>
-          {preview && a.items.slice(0, 3).map((m) => (
-            <div key={m.id} className="ma-item" onClick={() => { app.focusMessage(m.folderId, m.id); app.dismissAlert(a.id); }}>
-              <div className="ma-from">{m.from}</div>
-              <div className="ma-subject ellipsis">{m.subject || "(no subject)"}</div>
-              <div className="ma-snippet ellipsis muted">{m.snippet}</div>
-            </div>
-          ))}
-          {a.items.length > 3 && <div className="muted small">and {a.items.length - 3} more</div>}
-        </motion.div>
-      ))}
-      </AnimatePresence>
-    </div>
-  );
-}
-
 function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
   switch (tab.kind) {
     case "mail": return <MailTab tabId={tab.id} active={active} params={tab.params} />;
@@ -195,6 +171,7 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "settings": return <SettingsTab params={tab.params} />;
     case "source": return <SourceTab params={tab.params} />;
     case "snoozed": return <SnoozedTab />;
+    case "waiting": return <WaitingTab />;
     case "subscriptions": return <SubscriptionsTab />;
     case "person": return <PersonTab params={tab.params} tabId={tab.id} />;
     case "space": return <SpaceTab tabId={tab.id} />;
@@ -229,7 +206,7 @@ export default function App() {
     const take = () => api.takeShared().then((sh) => {
       if (!sh) return;
       if (sh.openCalendar) { openSpace("calendar"); return; }
-      if (sh.openMessage) { api.message(sh.openMessage).then((m) => app.focusMessage(m.folderId, m.id)).catch(() => app.toast("That email isn't here any more. It was moved or deleted on another device.")); return; }
+      if (sh.openMessage) { api.message(sh.openMessage).then((m) => { app.focusMessage(m.folderId, m.id); if (sh.reply) app.openCompose(buildReply(app, m, "reply")); }).catch(() => app.toast("That email isn't here any more. It was moved or deleted on another device.")); return; }
       actions.newMessageWith({ to: sh.to, cc: sh.cc, bcc: sh.bcc, subject: sh.subject, text: sh.text, attachments: sh.files });
       if (sh.skipped.length) app.toast(`Not attached (larger than 25 MB or unreadable): ${sh.skipped.join(", ")}`, "error");
     }).catch(() => {});
@@ -467,6 +444,7 @@ export default function App() {
     ["Tools", () => [
       { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
       { label: "Snoozed", onClick: () => openView("snoozed") },
+      { label: "Waiting for a Reply", onClick: () => openView("waiting") },
       { label: "Subscriptions", onClick: () => openView("subscriptions") },
       { label: "Free Up Space", onClick: () => app.openTab({ id: "space", kind: "space", title: "Free up space" }) },
       { label: "Files", onClick: () => openView("files") },
@@ -544,6 +522,7 @@ export default function App() {
     const offs = [
       listen("tray-write", () => actions.newMessage()),
       listen("tray-check", () => app.getNewMail(null)),
+      listen("open-waiting", () => app.openTab({ id: "waiting", kind: "waiting", title: "Waiting for a reply" })),
       // a click on Windows' notification of a new email, or its Reply button
       listen<{ id: number; folderId: number; reply: boolean }>("notification-open", (e) => {
         app.focusMessage(e.payload.folderId, e.payload.id);
@@ -562,8 +541,8 @@ export default function App() {
     return <div className="splash"><Logo size={64} /><p>Tamurt</p>{app.status && <p className="muted">{app.status}</p>}</div>;
   }
 
-  function openView(kind: "snoozed" | "subscriptions" | "files") {
-    app.openTab({ id: kind, kind, title: { snoozed: "Snoozed", subscriptions: "Subscriptions", files: "Files" }[kind] });
+  function openView(kind: "snoozed" | "waiting" | "subscriptions" | "files") {
+    app.openTab({ id: kind, kind, title: { snoozed: "Snoozed", waiting: "Waiting for a reply", subscriptions: "Subscriptions", files: "Files" }[kind] });
   }
   function paletteCommands() {
     const ic = (n: React.ReactNode) => n;
@@ -572,6 +551,7 @@ export default function App() {
       c("new", "Actions", "Write a new email", () => actions.newMessage(), ic(<PenSquare size={14} />), "Ctrl+N"),
       c("check", "Actions", "Check for new mail", () => app.getNewMail(null), ic(<RefreshCw size={14} />), "F5"),
       c("snoozed", "Go to", "Snoozed", () => openView("snoozed"), ic(<AlarmClock size={14} />)),
+      c("waiting", "Go to", "Waiting for a reply", () => openView("waiting"), ic(<Hourglass size={14} />)),
       c("subs", "Go to", "Subscriptions (unsubscribe)", () => openView("subscriptions"), ic(<MailMinus size={14} />)),
       c("space", "Go to", "Free up space (large emails, old copies)", () => app.openTab({ id: "space", kind: "space", title: "Free up space" }), ic(<HardDrive size={14} />)),
       c("files", "Go to", "Files (all attachments)", () => openView("files"), ic(<Paperclip size={14} />)),
@@ -622,7 +602,7 @@ export default function App() {
     const picked = (app.setting<string[]>("phone.tabs") || []).filter((k) => allTabs.some((t) => t.key === k));
     const barKeys = picked.length >= 3 && picked.includes("mail") ? picked : PHONE_BAR;
     const tabs = barKeys.map((k) => { const t = allTabs.find((x) => x.key === k)!; return [t.key, t.label, t.icon] as [string, string, React.ReactNode]; });
-    const goTab = (k: string) => (k === "files" || k === "snoozed" || k === "subscriptions" ? openView(k) : openSpace(k));
+    const goTab = (k: string) => (k === "files" || k === "snoozed" || k === "waiting" || k === "subscriptions" ? openView(k) : openSpace(k));
     const has = (k: string) => barKeys.includes(k);
     const pr = press.current;
     const pressStart = () => { pr.held = false; clearTimeout(pr.t); pr.t = setTimeout(() => { pr.held = true; try { navigator.vibrate?.(16); } catch {} setArranging(true); }, 480); };
@@ -663,13 +643,11 @@ export default function App() {
         </AnimatePresence>
         <ComposeHost />
         <DialogHost />
-        <ReminderWatcher />
         <TimedEvents />
         <StartNews />
         <ViewerHost />
-        <MailAlerts />
         <Toasts />
-        {isAndroid ? <ApkUpdateBanner /> : <UpdateBanner />}
+        <UpdateNotice />
         {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}
         <MenuHost />
         <AppLock />
@@ -772,14 +750,12 @@ export default function App() {
       )}
       <ComposeHost />
       <DialogHost />
-      <ReminderWatcher />
       <TimedEvents />
         <StartNews />
       {palette && <CommandPalette commands={paletteCommands()} onClose={() => setPalette(false)} />}
       <ViewerHost />
-        <MailAlerts />
       <Toasts />
-      {isAndroid ? <ApkUpdateBanner /> : <UpdateBanner />}
+      <UpdateNotice />
       {app.boot && !app.boot.screenshot && !app.boot.openOnStart && !app.setting<boolean>("app.onboarded") && <Welcome />}
       <MenuHost />
       <AppLock />
@@ -794,6 +770,7 @@ const PHONE_TABS = [
   { key: "calendar", label: "Calendar", icon: <CalendarDays size={22} /> }, { key: "tasks", label: "Tasks", icon: <ListTodo size={22} /> },
   { key: "settings", label: "Settings", icon: <Gear size={22} /> }, { key: "files", label: "Files", icon: <Paperclip size={22} /> },
   { key: "snoozed", label: "Snoozed", icon: <AlarmClock size={22} /> }, { key: "subscriptions", label: "Newsletters", icon: <MailMinus size={22} /> },
+  { key: "waiting", label: "Waiting", icon: <Hourglass size={22} /> },
 ];
 
 export { DEFAULTS, Bell };

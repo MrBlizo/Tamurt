@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image as ImageIcon,
 
-  BadgeCheck, ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff
+  BadgeCheck, AlarmClock, ChevronDown, Download, Flame, Pencil, ShieldAlert, Star, X, Search, ArrowUp, ArrowDown, AlertTriangle, Lock, ShieldCheck, ShieldQuestion, ShieldX, MailMinus, Pin, BellOff
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { listen } from "@tauri-apps/api/event";
 import { api, errText, FullMessage, MsgHeader, Security } from "../../api";
 import { useApp } from "../../store";
-import { useUnsubscribe } from "../Productivity";
+import { useSentByMe, useUnsubscribe, useWaiting, whenText } from "../Productivity";
 import { useMailActions } from "../../mailActions";
 import { isAndroid, avatarColor, b64ToBlob, fmtDate, fmtSize, fmtTime, initials, sameDay, splitAddrs, nameOf, addrOf, usePhone } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
@@ -217,6 +217,10 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
   }, [m]);
   const doc = useMemo(() => (shown ? buildDoc(shown, { remote: remoteOk, cids, ...look }) : ""), [shown, remoteOk, cids, look.bodyAs, look.dark, look.zoom, look.mono, look.page, look.accent]);
   const wide = !!m && isDesigned(m, bodyAs);
+  const sentByMe = useSentByMe();
+  const mine = !!m && sentByMe([m]);
+  const waiting = useWaiting(mine);
+  const waits = mine ? waiting.list?.find((w) => w.mail === m!.id) : undefined;
   const own = useMemo(() => new Set([...app.accounts.map((a) => a.email.toLowerCase()), ...app.identities.map((i) => i.data.email.toLowerCase())]), [app.accounts, app.identities]);
 
   const scam = useMemo(() => {
@@ -278,6 +282,7 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
     ...(app.own || isAndroid ? [] : [{ label: "Open in New Window", onClick: () => actions.openInWindow(m), shortcut: "Shift+Enter" }]),
     { label: "Reply to Sender Only", onClick: () => actions.reply(m.id, "sender") },
     { label: "Forward as Attachment", onClick: () => actions.forward(m.id, "attachment") },
+    ...(mine ? [{ label: "Remind Me if Nobody Replies", submenu: () => waiting.menu([m]) }] : []),
     { label: "Edit as New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
     { label: "New rule from this email...", onClick: () => actions.createFilterFrom(m) },
     ...(own.has(m.fromAddr.toLowerCase()) ? [] : [blocker.isBlocked(m.fromAddr) ? { label: `Unblock ${m.fromAddr}`, onClick: () => blocker.rulesFor(m.fromAddr).forEach((a) => blocker.unblock(a)) } : { label: `Block ${m.fromAddr}`, onClick: () => blocker.block(m.fromAddr), shortcut: "Shift+B" }]),
@@ -421,6 +426,11 @@ export function MessageView({ id, inTab, onClose, targets, thread, onOpen }: {
         return <div className={"sec-banner " + cls} role="status"><Icon size={15} /><span>{parts}</span></div>;
       })()}
           <NoteCard key={m.id} m={m} />
+      {waits && (
+        <div className="notice waiting-bar"><AlarmClock size={16} /> <span>{waits.due <= Date.now() ? "Nobody has replied yet." : <>You'll be reminded <b>{whenText(waits.due)}</b> if nobody has replied.</>}</span>
+          <button className="btn small" onClick={(e) => menuAt(e.currentTarget, waiting.change(waits))}>Change</button>
+        </div>
+      )}
           {phone && (role === "drafts" || role === "outbox") && <div className="notice"><Pencil size={16} /> This is a draft. <button className="btn small" onClick={() => actions.openDraft(m.id)}>Edit</button></div>}
       {m.unsub && !m.junk && (
         <div className="notice unsub-bar"><MailMinus size={16} /> <span>This is a mailing list from <b>{m.fromName || m.fromAddr}</b>.</span>

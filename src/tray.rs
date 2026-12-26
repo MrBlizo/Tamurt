@@ -78,13 +78,7 @@ pub fn set_tray_unread(app: AppHandle, unread: i64) {
     }
 }
 
-fn in_front(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
-        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false))
-        .unwrap_or(false)
-}
-
-/// Event reminders as notifications of the system with a sound, also while Tamurt's window is open.
+/// Reminders as notifications of the system with a sound, whether the window is open or not.
 pub fn remind(app: &AppHandle, list: &[crate::remind::Due], now: i64, sound: bool) {
     for d in list {
         let text = crate::remind::line(d, now);
@@ -100,12 +94,19 @@ pub fn remind(app: &AppHandle, list: &[crate::remind::Due], now: i64, sound: boo
     }
 }
 
-/// New mail while the window is hidden or in the background: a Windows notification
-/// (the window shows its own alert when it is in front).
-pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
-    if in_front(app) {
-        return;
+/// Whether the system hides Tamurt's notifications (switched off in Windows' settings).
+pub fn blocked(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    return crate::notify::windows_blocked(app);
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
     }
+}
+
+/// New mail, always as the system's own notification, whether the window is open or not.
+pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
     let Some(ch) = app.try_state::<AppState>().and_then(|s| s.db.lock().ok().map(|c| crate::notify::choice(&c))) else { return };
     let shown = crate::notify::chosen(items, &ch);
     if shown.is_empty() {
@@ -124,11 +125,23 @@ pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
         ),
         many => (format!("{} new emails", many.len()), "Open Tamurt to read them".into()),
     };
+    #[cfg(windows)]
+    if crate::notify::windows_summary(app, &title, &body, ch.sound).is_ok() {
+        return;
+    }
     let mut n = app.notification().builder().title(title).body(body);
     if ch.sound {
         n = n.sound("Default");
     }
     let _ = n.show();
+}
+
+/// A new version was downloaded and waits for a restart.
+pub fn notify_update(app: &AppHandle, version: &str, _url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    return crate::notify::windows_update(app, version);
+    #[cfg(not(windows))]
+    app.notification().builder().title(format!("Tamurt {version} is ready")).body("Restart Tamurt to use it.").show().map_err(|e| e.to_string())
 }
 
 /// Phones only (a background service on Android); desktops keep running in the tray.

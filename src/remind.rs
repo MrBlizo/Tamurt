@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 const MIN: i64 = 60_000;
 const DAY: i64 = 86_400_000;
@@ -281,9 +282,14 @@ pub struct Due {
     pub location: String,
     /// the page of an online meeting, when the event has one
     pub join: String,
+    /// the sent email nobody has answered (waiting.rs), and its folder; 0 for an event
+    pub mail: i64,
+    pub folder_id: i64,
     /// when it asked for attention (the reminder's time, or the end of a snooze)
     #[serde(skip)]
     pub at: i64,
+    /// "event", or "mail" for a sent email that waits for an answer
+    pub kind: &'static str,
 }
 
 const MEETINGS: [&str; 10] = ["zoom.us", "zoom.com", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "whereby.com", "meet.jit.si", "gotomeeting.com", "bigbluebutton.org"];
@@ -349,7 +355,10 @@ fn upcoming(c: &Connection, now: i64, to: i64) -> R<Vec<Due>> {
                 all_day: d["allDay"].as_bool().unwrap_or(false),
                 location: place.to_string(),
                 join: join_link(&[place, text, d["url"].as_str().unwrap_or("")]).unwrap_or_default(),
+                mail: 0,
+                folder_id: 0,
                 at: s - before * MIN,
+                kind: "event",
             };
             match out.get(&due.key) {
                 Some(have) if have.at <= due.at => {}
@@ -372,8 +381,18 @@ fn sound(c: &Connection) -> bool {
 
 /// Reminders to show now, and when the next one comes (looking eight days ahead).
 pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
+    let (mut list, mut next): (Vec<Due>, Option<i64>) = (vec![], None);
+    // sent emails without an answer: they stay due until they are dismissed, however late it is
+    for w in crate::waiting::list(c)? {
+        if w.due > now {
+            next = Some(next.map_or(w.due, |n| n.min(w.due)));
+            continue;
+        }
+        let title = if w.to.is_empty() { "No reply yet".to_string() } else { format!("No reply from {}", w.to) };
+        list.push(Due { key: w.key, title, start: w.sent, end: w.sent, all_day: false, location: w.subject, join: String::new(), mail: w.mail, folder_id: w.folder_id, at: w.due, kind: "mail" });
+    }
     if !on(c) {
-        return Ok((vec![], None));
+        return Ok((list, next));
     }
     let mut st = state(c);
     if st["since"].as_i64().is_none() {
@@ -382,7 +401,6 @@ pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
         db::set_setting(c, STATE, &st)?;
     }
     let since = st["since"].as_i64().unwrap_or(0) - 10 * MIN;
-    let (mut list, mut next): (Vec<Due>, Option<i64>) = (vec![], None);
     for mut d in upcoming(c, now, now + 8 * DAY)? {
         match st["until"][&d.key].as_i64() {
             Some(u) if u < 0 => continue,
@@ -401,6 +419,13 @@ pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
 
 /// Dismisses reminders (`until` below 0) or brings them back at a later time.
 pub fn set(c: &Connection, keys: &[String], until: i64, now: i64) -> R<()> {
+    let mut rest = vec![];
+    for k in keys {
+        if !crate::waiting::answer(c, k, until)? {
+            rest.push(k.clone());
+        }
+    }
+    let keys = &rest[..];
     let mut st = state(c);
     if !st.is_object() {
         st = json!({ "since": now });
@@ -434,8 +459,12 @@ pub fn fresh(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
     Ok((new, next))
 }
 
-/// "13:00 to 14:00, Zoom", with the day when it isn't today.
+/// "13:00 – 14:00, Zoom", with the day when it isn't today.
 pub fn line(d: &Due, now: i64) -> String {
+    if d.kind == "mail" {
+        let subject = if d.location.trim().is_empty() { "(no subject)" } else { d.location.trim() };
+        return format!("{subject}, sent {}", wall(d.start, None).format("%a %-d %b"));
+    }
     let (s, e, n) = (wall(d.start, None), wall(d.end, None), wall(now, None));
     let day = match (s.date() - n.date()).num_days() {
         0 => String::new(),
@@ -445,7 +474,7 @@ pub fn line(d: &Due, now: i64) -> String {
     let time = if d.all_day {
         if day.is_empty() { "Today, all day".into() } else { format!("{day}all day") }
     } else if s.date() == e.date() && e > s {
-        format!("{day}{} to {}", s.format("%H:%M"), e.format("%H:%M"))
+        format!("{day}{} – {}", s.format("%H:%M"), e.format("%H:%M"))
     } else {
         format!("{day}{}", s.format("%H:%M"))
     };
@@ -454,11 +483,33 @@ pub fn line(d: &Due, now: i64) -> String {
 
 // ---------------------------------------------------------------- telling the person
 
+/// The buttons of a reminder's notification: (long text, short text for a phone, what it does).
+#[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
+pub fn buttons(d: &Due) -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut v = vec![];
+    if d.kind == "mail" {
+        if d.mail > 0 {
+            v.push(("Follow up", "Follow up", "reply"));
+        }
+        v.extend([("Remind me tomorrow", "Tomorrow", "tomorrow"), ("Remind me next week", "Next week", "week")]);
+    } else if d.join.is_empty() {
+        v.extend([("Snooze for 1 minute", "Snooze 1 min", "snooze-1"), ("Snooze for 5 minutes", "5 min", "snooze-5"), ("Snooze for 15 minutes", "15 min", "snooze-15")]);
+    } else {
+        v.extend([("Join", "Join", "join"), ("Snooze for 5 minutes", "Snooze 5 min", "snooze-5"), ("Snooze for 15 minutes", "15 min", "snooze-15")]);
+    }
+    v
+}
+
+static LOOK_AT: AtomicI64 = AtomicI64::new(0);
+
+/// A reminder changed: look again at once.
+pub fn look_now() {
+    LOOK_AT.store(0, Ordering::Relaxed);
+}
+
 /// Looks for reminders that came due; the scheduler calls it every few seconds.
 pub fn tick(app: &tauri::AppHandle, c: &Connection) {
-    use std::sync::atomic::{AtomicI64, Ordering};
     use tauri::Emitter;
-    static LOOK_AT: AtomicI64 = AtomicI64::new(0);
     let now = db::now_ms();
     // the calendar is read once a minute, and at the moment a reminder comes due
     let planned = LOOK_AT.load(Ordering::Relaxed);
@@ -469,10 +520,19 @@ pub fn tick(app: &tauri::AppHandle, c: &Connection) {
     LOOK_AT.store(next.unwrap_or(i64::MAX).min(now + MIN), Ordering::Relaxed);
     #[cfg(target_os = "android")]
     let _ = crate::android::alarm_at(next.unwrap_or(0));
+    let answered = crate::waiting::gone();
+    if !answered.is_empty() {
+        take_away(app, &answered);
+        let _ = app.emit("reminders", 0);
+    }
     if new.is_empty() {
         return;
     }
     let _ = app.emit("reminders", new.len());
+    if crate::tray::blocked(app) {
+        // the system hides Tamurt's notifications: the window is the only place left to say so
+        let _ = app.emit("notifications-blocked", new.iter().map(|d| d.title.as_str()).collect::<Vec<_>>().join(", "));
+    }
     crate::tray::remind(app, &new, now, sound(c));
 }
 
@@ -485,6 +545,9 @@ pub fn once(path: &std::path::Path) -> R<()> {
     let (new, next) = fresh(&c, now)?;
     #[cfg(target_os = "android")]
     {
+        for k in crate::waiting::gone() {
+            let _ = crate::android::remind_done(&k);
+        }
         for d in &new {
             crate::android::remind(d, &line(d, now), sound(&c))?;
         }
@@ -495,10 +558,16 @@ pub fn once(path: &std::path::Path) -> R<()> {
 }
 
 #[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
-/// A reminder's button: "dismiss" or "snooze" (ten minutes). The open window follows.
+/// A reminder's button (see `buttons`), or "dismiss". The open window follows.
 pub fn act(c: &Connection, app: Option<&tauri::AppHandle>, key: &str, what: &str) -> R<()> {
     let now = db::now_ms();
-    set(c, &[key.to_string()], if what == "snooze" { now + 10 * MIN } else { -1 }, now)?;
+    let until = match what {
+        "tomorrow" => crate::waiting::morning(now, 1),
+        "week" => crate::waiting::morning(now, 7),
+        _ => what.strip_prefix("snooze-").and_then(|m| m.parse::<i64>().ok()).map_or(-1, |m| now + m * MIN),
+    };
+    set(c, &[key.to_string()], until, now)?;
+    look_now();
     if let Some(a) = app {
         use tauri::Emitter;
         let _ = a.emit("reminders", 0);
@@ -511,19 +580,41 @@ pub fn reminders_due(state: tauri::State<crate::commands::AppState>) -> R<Vec<Du
     Ok(due(&*state.db.lock().map_err(db::err)?, db::now_ms())?.0)
 }
 
+/// Settings > "Show a test notification".
 #[tauri::command]
-pub fn reminders_set(app: tauri::AppHandle, state: tauri::State<crate::commands::AppState>, keys: Vec<String>, until: i64) -> R<()> {
-    set(&*state.db.lock().map_err(db::err)?, &keys, until, db::now_ms())?;
+pub fn notification_test(app: tauri::AppHandle, state: tauri::State<crate::commands::AppState>) -> R<()> {
+    if crate::tray::blocked(&app) {
+        return Err("blocked".into());
+    }
+    let loud = sound(&*state.db.lock().map_err(db::err)?);
+    let now = db::now_ms();
+    let d = Due { key: "0|test".into(), title: "Test reminder".into(), start: now, end: now + 45 * MIN, all_day: false, location: String::new(), join: String::new(), mail: 0, folder_id: 0, at: now, kind: "event" };
+    crate::tray::remind(&app, &[d], now, loud);
+    Ok(())
+}
+
+/// Opens the page of the system's settings where Tamurt's notifications are switched on.
+#[tauri::command]
+pub fn open_notification_settings() -> R<()> {
     #[cfg(target_os = "android")]
-    for k in &keys {
+    return crate::android::open_settings("notifications");
+    #[cfg(windows)]
+    return crate::mailto::open_settings_page("ms-settings:notifications").map_err(|_| "Windows Settings did not open. Open it yourself: System > Notifications > Tamurt.".into());
+    #[cfg(not(any(windows, target_os = "android")))]
+    Ok(())
+}
+
+/// Takes the notifications of these reminders away.
+pub fn take_away(app: &tauri::AppHandle, keys: &[String]) {
+    #[cfg(target_os = "android")]
+    for k in keys {
         let _ = crate::android::remind_done(k);
     }
     #[cfg(windows)]
-    for k in &keys {
-        crate::notify::windows_reminder_done(&app, k);
+    for k in keys {
+        crate::notify::windows_reminder_done(app, k);
     }
-    let _ = app;
-    Ok(())
+    let _ = (app, keys);
 }
 
 #[cfg(test)]
@@ -570,7 +661,7 @@ mod tests {
         let (new, _) = fresh(&c, t - 15 * MIN).unwrap();
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].join, "https://ucph.zoom.us/j/662?pwd=a&x=1");
-        assert_eq!(line(&new[0], t - 15 * MIN), "13:00 to 14:00, Zoom");
+        assert_eq!(line(&new[0], t - 15 * MIN), "13:00 – 14:00, Zoom");
         assert!(fresh(&c, t - 14 * MIN).unwrap().0.is_empty(), "announced once");
         assert_eq!(due(&c, t - 14 * MIN).unwrap().0.len(), 1, "but still open");
         // snoozed for ten minutes, then it rings again

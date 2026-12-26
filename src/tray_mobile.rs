@@ -51,6 +51,25 @@ pub fn remind(_app: &AppHandle, list: &[crate::remind::Due], now: i64, sound: bo
     let _ = (list, now, sound);
 }
 
+/// A new version is out; its button fetches it.
+pub fn notify_update(_app: &AppHandle, version: &str, url: &str) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return crate::android::update_notice(version, url);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (version, url);
+        Ok(())
+    }
+}
+
+/// Whether the phone hides Tamurt's notifications.
+pub fn blocked(_app: &AppHandle) -> bool {
+    #[cfg(target_os = "android")]
+    return !crate::android::notifications_on();
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
 /// Settings > "Keep checking for new mail when Tamurt is closed".
 #[tauri::command]
 pub fn set_background_checks(on: bool) -> Result<(), String> {

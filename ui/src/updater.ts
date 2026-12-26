@@ -15,7 +15,6 @@ export type UpdateState =
 
 let state: UpdateState = { phase: "idle" };
 let pending: Update | null = null;
-let bannerHidden = false;
 const listeners = new Set<() => void>();
 
 function setState(next: UpdateState) {
@@ -30,15 +29,6 @@ function subscribe(f: () => void) {
 
 export function useUpdate(): UpdateState {
   return useSyncExternalStore(subscribe, () => state);
-}
-
-export function useBannerHidden(): boolean {
-  return useSyncExternalStore(subscribe, () => bannerHidden);
-}
-
-export function hideBanner() {
-  bannerHidden = true;
-  listeners.forEach((f) => f());
 }
 
 /** Looks for a newer release and downloads it in the background. */
@@ -63,7 +53,6 @@ export async function checkForUpdate(manual = false) {
         if (state.phase === "downloading" && percent !== state.percent) setState({ phase: "downloading", version: update.version, percent });
       }
     });
-    bannerHidden = false;
     setState({ phase: "ready", version: update.version, notes: update.body ?? "" });
   } catch (e) {
     pending = null;
@@ -72,16 +61,19 @@ export async function checkForUpdate(manual = false) {
   }
 }
 
-/** Runs the downloaded installer; Tamurt closes, updates and starts again. */
-export async function installAndRestart() {
-  if (!pending || state.phase !== "ready") return;
+/** Runs the downloaded installer; Tamurt closes, updates and starts again. Says what went wrong. */
+export async function installAndRestart(): Promise<string> {
+  if (!pending || state.phase !== "ready") return "";
   const version = state.version;
   setState({ phase: "installing", version });
   try {
     await pending.install();
     await relaunch();
+    return "";
   } catch (e) {
-    setState({ phase: "error", message: describe(e) });
+    const message = describe(e);
+    setState({ phase: "error", message });
+    return message;
   }
 }
 

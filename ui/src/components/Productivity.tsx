@@ -4,9 +4,9 @@ import { isAndroid } from "../util";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
-  AlarmClock, ArrowLeft, BellOff, MoreVertical, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, Fingerprint, ScanFace, ShieldCheck, Undo2,
+  AlarmClock, Hourglass, ArrowLeft, BellOff, MoreVertical, Command, FileText, Image as ImageIcon, Lock, MailMinus, Paperclip, Search, Fingerprint, ScanFace, ShieldCheck, Undo2,
 } from "lucide-react";
-import { api, errText, FileRow, MsgHeader, Subscription } from "../api";
+import { api, errText, FileRow, MsgHeader, Subscription, Waiting } from "../api";
 import { FileGlyph, openFiles } from "./Viewer";
 import { tell, useApp } from "../store";
 import { useMailActions } from "../mailActions";
@@ -111,6 +111,87 @@ export function SnoozedTab() {
               <button className="btn small" onClick={() => actions.openInTab(m)}>Open</button>
               <button className="btn small" onClick={(e) => menuAt(e.currentTarget, menu([m]))}>Change</button>
               <button className="btn small" onClick={async () => { await api.snooze([m.id], 0); app.invalidate(); }}>Back now</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ "remind me if nobody replies"
+
+/** Nine in the morning, on each of the coming days. */
+function dayChoices(now = new Date()): { label: string; at: number }[] {
+  return [1, 2, 3, 4, 5, 6, 7].map((n) => {
+    const d = addDays(now, n);
+    return { label: n === 1 ? "Tomorrow" : n === 7 ? "In a week" : d.toLocaleDateString(undefined, { weekday: "long" }), at: at(d, 9) };
+  });
+}
+
+/** The days to choose from, a date of your own and, when one is set, no reminder. */
+export function useReplyDays() {
+  const app = useApp();
+  return (current: number, pick: (t: number) => void): MenuItem[] => [
+    ...(current ? [{ label: "No reminder", onClick: () => pick(0) }, { separator: true }] : []),
+    ...dayChoices().map((c) => ({ label: c.label, checked: current ? c.at === current : undefined, shortcut: new Date(c.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }), onClick: () => pick(c.at) })),
+    { separator: true },
+    { label: "Pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Remind me if nobody has replied by", okLabel: "Remind me", onPick: pick }) },
+  ];
+}
+
+/** Sent emails that wait for an answer; the list follows what comes in. */
+export function useWaiting(on = true) {
+  const app = useApp();
+  const days = useReplyDays();
+  const [list, setList] = useState<Waiting[] | null>(null);
+  useEffect(() => {
+    if (!on || !app.boot || app.boot.screenshot) return;
+    const load = () => { api.waiting().then((w) => setList(w || [])).catch(() => setList([])); };
+    load();
+    const off = listen("reminders", load);
+    return () => { off.then((f) => f()).catch(() => {}); };
+  }, [on, app.boot, app.dataVersion]);
+  const say = (t: number) => app.toast(t ? `You'll be reminded ${whenText(t)} if nobody has replied` : "No reminder for this email any more", "ok");
+  const run = async (f: () => Promise<unknown>, t: number) => { try { await f(); say(t); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } };
+  /** for emails you sent */
+  const menu = (hs: MsgHeader[]): MenuItem[] => days(list?.find((w) => hs.length === 1 && w.mail === hs[0].id)?.due || 0, (t) => run(() => api.waitingSet(hs.map((h) => h.id), t), t));
+  /** for one that waits already */
+  const change = (w: Waiting): MenuItem[] => days(w.due, (t) => run(() => api.waitingMove(w.key, t), t));
+  const stop = (w: Waiting) => run(() => api.waitingMove(w.key, 0), 0);
+  return { list, menu, change, stop };
+}
+
+/** Whether every one of these emails is one you sent, so somebody could answer it. */
+export function useSentByMe() {
+  const app = useApp();
+  const own = useMemo(() => new Set([...app.accounts.map((a) => a.email.toLowerCase()), ...app.identities.map((i) => i.data.email.toLowerCase())]), [app.accounts, app.identities]);
+  return (hs: MsgHeader[]) => hs.length > 0 && hs.every((h) => own.has(h.fromAddr.toLowerCase()) && !["drafts", "outbox", "templates"].includes(app.folders.find((f) => f.id === h.folderId)?.role || ""));
+}
+
+export function WaitingTab() {
+  const app = useApp();
+  const actions = useMailActions();
+  const { list, change, stop } = useWaiting();
+  const phone = usePhone();
+  const open = (w: Waiting) => (w.mail ? actions.openInTab({ id: w.mail, subject: w.subject } as MsgHeader) : app.toast("That email isn't here any more. It was deleted.", "error"));
+  return (
+    <div className="tool-page">
+      <div className="tool-head"><ToolBack icon={<Hourglass size={20} />} /><h2>Waiting for a reply</h2><span className="muted">Emails you sent with a reminder. An email leaves this list by itself when somebody answers.</span></div>
+      {list === null ? <div className="muted pad">Loading...</div> : !list.length ? (
+        <div className="empty-state"><Hourglass size={34} /><div>No email is waiting for a reply.</div><div className="muted small">{phone ? "Open an email you sent and choose Remind me if nobody replies in its menu." : "Press Remind when you write an email, or right-click one you sent."}</div></div>
+      ) : (
+        <div className="tool-list" role="list">
+          {list.map((w) => (
+            <div key={w.key} className="tool-row snoozed-row waiting-row" role="listitem" onDoubleClick={() => open(w)}>
+              <div className="grow ellipsis">
+                <div className="ellipsis"><b>{w.to || "Nobody"}</b> <span className="muted">sent {fmtDate(w.sent)}</span></div>
+                <div className="ellipsis">{w.subject || "(no subject)"}</div>
+              </div>
+              <span className={"snooze-when" + (w.due <= Date.now() ? " late" : "")} title={new Date(w.due).toLocaleString()}>{w.due <= Date.now() ? "No reply yet" : <><AlarmClock size={13} /> {whenText(w.due)}</>}</span>
+              {w.mail > 0 && <button className="btn small" onClick={() => actions.reply(w.mail)}>Follow up</button>}
+              <button className="btn small" onClick={(e) => menuAt(e.currentTarget, change(w))}>Change</button>
+              {!phone && <button className="btn small" onClick={() => stop(w)}>Remove</button>}
             </div>
           ))}
         </div>
@@ -518,7 +599,6 @@ function HelloToggle() {
 
 export function TimedEvents() {
   const app = useApp();
-  const actions = useMailActions();
   useEffect(() => {
     if (!app.boot || app.boot.screenshot) return;
     const offs: Promise<UnlistenFn>[] = [
@@ -531,14 +611,9 @@ export function TimedEvents() {
         app.invalidate();
         const n = e.payload.length;
         app.setStatus(n === 1 ? `Back from snooze: ${e.payload[0].subject}` : `${n} snoozed emails are back`);
-        if (n) app.toast(n === 1 ? `Back from snooze: "${e.payload[0].subject || "(no subject)"}" from ${e.payload[0].from}` : `${n} snoozed emails are back in your Inbox`, "info",
-          n === 1 ? { label: "Open", run: () => actions.openInTab({ id: e.payload[0].id, subject: e.payload[0].subject } as MsgHeader) } : undefined);
       }),
-      listen<{ sentId: number; subject: string; to: string }[]>("follow-up", (e) => {
-        for (const f of e.payload) {
-          app.toast(`No reply yet from ${f.to} to "${f.subject || "(no subject)"}".`, "info", { label: "Follow up", run: () => actions.forward(f.sentId, "inline") });
-        }
-      }),
+      // the system hides Tamurt's notifications: this is the only place left to say so
+      listen<string>("notifications-blocked", (e) => app.toast(`${e.payload}. ${isAndroid ? "Your phone" : "Windows"} hides Tamurt's notifications.`, "error", { label: "Turn them on", run: () => { api.openNotificationSettings().catch((x) => app.toast(errText(x), "error")); } }, 60_000)),
     ];
     return () => offs.forEach((p) => p.then((f) => f()));
   }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps

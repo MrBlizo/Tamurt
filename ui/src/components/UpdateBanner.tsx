@@ -1,27 +1,46 @@
-import React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Download, X } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
+import { api, errText } from "../api";
 import { useApp } from "../store";
-import { hideBanner, installAndRestart, useBannerHidden, useUpdate } from "../updater";
+import { isAndroid } from "../util";
+import { installAndRestart, useUpdate } from "../updater";
 
-/** Shown once a new version has finished downloading in the background. */
-export function UpdateBanner() {
-  const u = useUpdate();
-  const hidden = useBannerHidden();
-  if (hidden || (u.phase !== "ready" && u.phase !== "installing")) return null;
-  return (
-    <div className="update-banner" role="status">
-      <Download size={16} />
-      <span>{u.phase === "installing" ? `Installing Tamurt ${u.version}…` : `Tamurt ${u.version} is ready to install.`}</span>
-      {u.phase === "ready" && (
-        <>
-          <button className="btn primary small" onClick={() => installAndRestart()}>Restart now</button>
-          <button className="icon-btn tiny" title="Later (it installs when you choose Restart now, or from Settings > About)" onClick={hideBanner}><X size={13} /></button>
-        </>
-      )}
-    </div>
-  );
+/** A new version is announced by a notification of the system (src/apk_update.rs `update_notice`).
+ *  Its buttons end up here. */
+export function UpdateNotice() {
+  const app = useApp();
+  const win = useUpdate(), apk = useApkUpdate();
+  const auto = app.setting<boolean>("app.autoUpdate") !== false;
+  // Android looks here, at start and twice a day; Windows in App.tsx
+  useEffect(() => {
+    if (!isAndroid || !auto) return;
+    const t = setTimeout(() => checkApkUpdate(false), 8000);
+    const i = setInterval(() => checkApkUpdate(false), 12 * 3600_000);
+    return () => { clearTimeout(t); clearInterval(i); };
+  }, [auto]);
+  const version = isAndroid ? (apk.phase === "found" ? apk.update!.version : "") : win.phase === "ready" ? win.version : "";
+  const install = async () => {
+    if (app.composes.length || await api.draftsOpen().catch(() => false)) { app.toast("You are writing an email. Send it, or save and close it, then update in Settings > About and updates.", "error"); return; }
+    app.toast("Installing the new version. Tamurt starts again by itself.", "info");
+    const why = await installAndRestart();
+    if (why) app.toast(why, "error");
+  };
+  const page = () => app.openTab({ id: "settings", kind: "settings", title: "Settings", params: { section: "about", n: Date.now() } });
+  const act = useRef({ install, page });
+  act.current = { install, page };
+  useEffect(() => {
+    if (!version) return;
+    api.updateNotice(version, (isAndroid && apk.update?.url) || "").catch((e) => {
+      // notifications are off: say it here, or nobody would know
+      if (errText(e) === "blocked") app.toast(`Tamurt ${version} is ${isAndroid ? "out" : "ready"}.`, "info", { label: isAndroid ? "Download" : "Restart now", run: () => (isAndroid ? installApkUpdate() : act.current.install()) }, 60_000);
+    });
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const offs = [listen("update-install", () => act.current.install()), listen("open-updates", () => act.current.page())];
+    return () => offs.forEach((p) => p.then((f) => f()).catch(() => {}));
+  }, []);
+  return null;
 }
 
 // ---------------------------------------------------------------- Android: updates from GitHub releases
@@ -63,27 +82,4 @@ export async function installApkUpdate() {
   } catch (e) {
     setApk({ phase: "error", update: u, error: String(e) });
   }
-}
-
-/** Android: checks at start and twice a day; shows progress and the Install button. */
-export function ApkUpdateBanner() {
-  const app = useApp();
-  const s = useApkUpdate();
-  const auto = app.setting<boolean>("app.autoUpdate") !== false;
-  useEffect(() => {
-    if (!auto) return;
-    const t = setTimeout(() => checkApkUpdate(false), 8000);
-    const i = setInterval(() => checkApkUpdate(false), 12 * 3600_000);
-    return () => { clearTimeout(t); clearInterval(i); };
-  }, [auto]);
-  const [hidden, setHidden] = React.useState("");
-  if (!s.update || s.phase !== "found" || hidden === s.update.version) return null;
-  return (
-    <div className="update-banner android" role="status">
-      <Download size={18} />
-      <span>Tamurt {s.update.version} is out</span>
-      <button className="btn small" onClick={() => setHidden(s.update!.version)}>Later</button>
-      <button className="btn primary small" onClick={installApkUpdate}>Get it</button>
-    </div>
-  );
 }

@@ -100,6 +100,11 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_checkMail(mut env: JNIEnv,
         Ok(s) => s.into(),
         Err(_) => return -1,
     };
+    let _ = std::panic::catch_unwind(|| {
+        if let Err(e) = crate::apk_update::look_once_a_day(std::path::Path::new(&p)) {
+            eprintln!("update: {e}");
+        }
+    });
     std::panic::catch_unwind(|| crate::engine::check_once(std::path::Path::new(&p)))
         .ok()
         .and_then(|r| r.map_err(|e| eprintln!("background check: {e}")).ok())
@@ -107,18 +112,34 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_checkMail(mut env: JNIEnv,
         .unwrap_or(-1)
 }
 
-/// An event reminder with its buttons (Join, Snooze, Dismiss) and its sound.
+/// A reminder with its buttons (remind.rs `buttons`) and its sound.
 pub fn remind(d: &crate::remind::Due, text: &str, sound: bool) -> Result<(), String> {
     with_notifier(|env, class| {
+        let list: Vec<[&str; 2]> = crate::remind::buttons(d).into_iter().map(|(_, short, what)| [short, what]).collect();
         let (key, title, text, join) = (env.new_string(&d.key)?, env.new_string(&d.title)?, env.new_string(text)?, env.new_string(&d.join)?);
+        let buttons = env.new_string(serde_json::json!(list).to_string())?;
         env.call_static_method(
             class,
             "remind",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
-            &[JValue::Object(&key), JValue::Object(&title), JValue::Object(&text), JValue::Object(&join), JValue::Bool(sound as u8)],
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZ)V",
+            &[JValue::Object(&key), JValue::Object(&title), JValue::Object(&text), JValue::Object(&join), JValue::Object(&buttons), JValue::Int(d.mail as i32), JValue::Bool((d.kind == "mail") as u8), JValue::Bool(sound as u8)],
         )?;
         Ok(())
     })
+}
+
+/// A new version is out: a notification whose button fetches the APK in the browser.
+pub fn update_notice(version: &str, url: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let (v, u) = (env.new_string(version)?, env.new_string(url)?);
+        env.call_static_method(class, "updateOut", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&v), JValue::Object(&u)])?;
+        Ok(())
+    })
+}
+
+/// Whether the phone shows Tamurt's notifications at all.
+pub fn notifications_on() -> bool {
+    with_notifier(|env, class| env.call_static_method(class, "notificationsOn", "()Z", &[])?.z()).unwrap_or(true)
 }
 
 /// Takes a reminder's notification away (it was answered inside Tamurt).

@@ -1,5 +1,5 @@
 //! Things that happen at a set time: sending (undo send, scheduled send),
-//! snoozed emails coming back, and follow-up reminders.
+//! snoozed emails coming back, and reminders (remind.rs, waiting.rs).
 //! Runs every two seconds; anything that came due while Tamurt was closed
 //! happens at the next start.
 
@@ -29,14 +29,6 @@ pub struct Back {
     pub from: String,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct FollowUp {
-    pub sent_id: i64,
-    pub subject: String,
-    pub to: String,
-}
-
 pub fn start(app: AppHandle, db_path: PathBuf) {
     std::thread::spawn(move || loop {
         if let Ok(c) = db::open(&db_path) {
@@ -59,18 +51,23 @@ fn tick(app: &AppHandle, c: &Connection) {
     if let Ok(back) = wake_snoozed(c, db::now_ms()) {
         if !back.is_empty() {
             changed = true;
+            crate::tray::notify_new_mail(app, &back.iter().filter_map(|b| back_item(c, b)).collect::<Vec<_>>());
             let _ = app.emit("snooze-back", back);
         }
     }
     crate::remind::tick(app, c);
-    if let Ok(due) = due_follow_ups(c, db::now_ms()) {
-        if !due.is_empty() {
-            let _ = app.emit("follow-up", due);
-        }
-    }
     if changed {
         let _ = app.emit("mail-changed", serde_json::json!({ "accountId": 0, "folderIds": [] }));
     }
+}
+
+/// A snoozed email that came back, announced like a new one.
+fn back_item(c: &Connection, b: &Back) -> Option<send::NewMailItem> {
+    let (account_id, folder_id, account): (i64, i64, String) = c
+        .query_row("SELECT m.account_id, m.folder_id, a.email FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=?1", [b.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .ok()?;
+    let sound = crate::notify::account_pref(c, account_id, "sound").as_str().unwrap_or("default").to_string();
+    Some(send::NewMailItem { id: b.id, account_id, account, folder_id, from: b.from.clone(), subject: b.subject.clone(), snippet: "Back from snooze".into(), sound, ..Default::default() })
 }
 
 /// Snoozed emails whose time has come go back to the top of their folder, unread.
@@ -97,42 +94,6 @@ pub fn wake_snoozed(c: &Connection, now: i64) -> R<Vec<Back>> {
     Ok(rows)
 }
 
-/// Sent emails with a "remind me" whose time has come and that nobody answered.
-/// An answer that arrives before then cancels the reminder quietly.
-pub fn due_follow_ups(c: &Connection, now: i64) -> R<Vec<FollowUp>> {
-    let mut out = vec![];
-    for r in db::records(c, "followup")? {
-        if r.data["done"].as_bool().unwrap_or(false) {
-            continue;
-        }
-        let mid = r.data["messageId"].as_str().unwrap_or("").to_string();
-        let me = r.data["from"].as_str().unwrap_or("").to_lowercase();
-        let replied: i64 = c
-            .query_row(
-                "SELECT COUNT(*) FROM messages WHERE account_id=?1 AND lower(from_addr)<>?3 AND (in_reply_to=?2 OR instr(refs, ?2)>0)",
-                params![r.parent_id, mid, me],
-                |x| x.get(0),
-            )
-            .unwrap_or(0);
-        let due = r.data["due"].as_i64().unwrap_or(i64::MAX);
-        if replied == 0 && due > now {
-            continue;
-        }
-        let mut data = r.data.clone();
-        data["done"] = serde_json::json!(true);
-        data["replied"] = serde_json::json!(replied > 0);
-        db::save_record(c, &db::Record { id: r.id, kind: r.kind.clone(), parent_id: r.parent_id, data })?;
-        if replied == 0 {
-            out.push(FollowUp {
-                sent_id: r.data["sentId"].as_i64().unwrap_or(0),
-                subject: r.data["subject"].as_str().unwrap_or("").into(),
-                to: r.data["to"].as_str().unwrap_or("").into(),
-            });
-        }
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,31 +114,12 @@ mod tests {
         assert!(wake_snoozed(&c, 4999).unwrap().is_empty(), "not yet");
         let back = wake_snoozed(&c, 5000).unwrap();
         assert_eq!(back, vec![Back { id: 5, subject: "Later".into(), from: "Ana".into() }]);
+        let item = back_item(&c, &back[0]).unwrap();
+        assert_eq!((item.folder_id, item.account.as_str(), item.snippet.as_str()), (10, "me@work.example", "Back from snooze"));
         let (snooze, resurfaced, read): (i64, i64, i64) =
             c.query_row("SELECT snooze_until, resurfaced, is_read FROM messages WHERE id=5", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!((snooze, resurfaced, read), (0, 5000, 0), "back on top, unread");
         assert!(wake_snoozed(&c, 9999).unwrap().is_empty(), "only once");
-    }
-
-    #[test]
-    fn follow_up_fires_only_without_an_answer() {
-        let c = db();
-        let rec = |mid: &str, due: i64| {
-            db::save_record(&c, &db::Record { id: 0, kind: "followup".into(), parent_id: 2, data: serde_json::json!({
-                "messageId": mid, "sentId": 1, "subject": format!("About {mid}"), "to": "bob@x.example", "from": "me@work.example", "due": due, "done": false
-            })}).unwrap();
-        };
-        rec("<a@me>", 1000);
-        rec("<b@me>", 1000);
-        rec("<c@me>", 9000);
-        // Bob answered b (in a thread that references it); my own follow-up mail does not count
-        c.execute("INSERT INTO messages(folder_id,account_id,from_addr,subject,in_reply_to,refs) VALUES(10,2,'bob@x.example','Re','<z@x>','<b@me> <z@x>')", []).unwrap();
-        c.execute("INSERT INTO messages(folder_id,account_id,from_addr,subject,in_reply_to) VALUES(10,2,'me@work.example','Re','<a@me>')", []).unwrap();
-        let due = due_follow_ups(&c, 2000).unwrap();
-        assert_eq!(due.len(), 1, "a is due and unanswered; b was answered; c is not due yet");
-        assert_eq!(due[0].subject, "About <a@me>");
-        assert!(due_follow_ups(&c, 2000).unwrap().is_empty(), "a reminder fires once");
-        assert_eq!(due_follow_ups(&c, 9000).unwrap().len(), 1, "c fires when its day comes");
     }
 
     #[test]

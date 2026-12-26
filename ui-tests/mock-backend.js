@@ -193,8 +193,17 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     autoreply_write: ({ accountId, reply }) => { (window.__away = window.__away || {})[accountId] = { way: "sieve", reply, error: "" }; },
     autoreply_running: () => Object.entries(window.__away || {}).filter(([, v]) => v.reply.on).map(([k]) => Number(k)),
     pause_account: ({ id, paused }) => { settings["account.prefs"] = { ...(settings["account.prefs"] || {}), [id]: { ...(settings["account.prefs"]?.[id] || {}), paused } }; return settings["account.prefs"]; },
-    reminders_due: () => window.__reminders || [],
-    reminders_set: ({ keys, until }) => { (window.__answered = window.__answered || []).push([keys, until]); window.__reminders = (window.__reminders || []).filter((r) => !keys.includes(r.key)); return null; },
+    waiting_list: () => window.__waiting || [],
+    waiting_set: ({ ids, key, due }) => {
+      (window.__waits = window.__waits || []).push([ids, key, due]);
+      let w = window.__waiting || [];
+      if (key) w = due ? w.map((x) => (x.key === key ? { ...x, due } : x)) : w.filter((x) => x.key !== key);
+      else { w = w.filter((x) => !ids.includes(x.mail)); if (due) ids.forEach((id) => { const m = msgs.find((x) => x.id === id); w = [...w, { key: `k${id}`, mail: id, folderId: m.folderId, messageId: m.messageId, subject: m.subject, to: "Nadia Benali", sent: m.date, due }]; }); }
+      window.__waiting = w; return null;
+    },
+    notification_test: () => { window.__tested = (window.__tested || 0) + 1; if (window.__blocked) throw "blocked"; return null; },
+    open_notification_settings: () => { window.__openedSettings = true; return null; },
+    update_notice: (a) => { window.__update = a; if (window.__blocked) throw "blocked"; return null; },
     open_external: ({ url }) => { (window.__opened = window.__opened || []).push(url); return null; },
     // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
     take_shared: () => {

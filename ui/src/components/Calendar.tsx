@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Cloud, CloudOff, CornerDownRight, Globe, Mail, List, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search, AlignLeft, Copy, Pencil, Video } from "lucide-react";
-import { api, Account, errText, Rec, Reminder } from "../api";
+import { api, Account, errText, Rec } from "../api";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../store";
 import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, weekNumber } from "../util";
@@ -880,54 +880,6 @@ export function TodayPane() {
         ))}
       </div>
     </aside>
-  );
-}
-
-// ---------------------------------------------------------------- reminders
-
-/** Events that are about to start. Rust decides what is due and sends a notification with a sound
- *  (src/remind.rs); this shows the same reminders inside Tamurt, and answering one answers both. */
-export function ReminderWatcher() {
-  const app = useApp();
-  const [alarms, setAlarms] = useState<Reminder[]>([]);
-  useEffect(() => {
-    if (!app.boot || app.boot.screenshot || app.own) return;
-    const load = () => { api.remindersDue().then((r) => setAlarms(r || [])).catch(() => {}); };
-    load();
-    const off = listen("reminders", load);
-    window.addEventListener("focus", load);
-    return () => { off.then((f) => f()).catch(() => {}); window.removeEventListener("focus", load); };
-  }, [app.boot, app.own, app.setting("cal.alarmPopups")]);
-  const set = (list: Reminder[], until: number) => {
-    const keys = list.map((x) => x.key);
-    setAlarms((a) => a.filter((x) => !keys.includes(x.key)));
-    api.remindersSet(keys, until).catch((e) => app.toast(errText(e), "error"));
-  };
-  const later = (list: Reminder[], mins: number) => set(list, Date.now() + mins * 60_000);
-  if (!alarms.length || !app.setting<boolean>("cal.alarmPopups")) return null;
-  const when = (o: Reminder) => {
-    const d = new Date(o.start), today = d.toDateString() === new Date().toDateString();
-    const day = today ? "Today" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-    return o.allDay ? day : `${day}, ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
-  };
-  return (
-    <Dialog title={alarms.length > 1 ? `${alarms.length} reminders` : "Reminder"} onClose={() => later(alarms, 5)} width={480} className="sheet alarms"
-      footer={alarms.length > 1 ? <><button className="btn" onClick={() => later(alarms, 15)}>Snooze all 15 min</button><button className="btn primary" onClick={() => set(alarms, -1)}>Dismiss all</button></> : undefined}>
-      {alarms.map((o) => (
-        <div key={o.key} className="alarm-row">
-          <Bell size={18} className="alarm-icon" />
-          <div className="grow">
-            <b>{o.title}</b>
-            <div className="muted small">{when(o)}{o.location && !o.location.startsWith("http") && ` · ${o.location}`}</div>
-          </div>
-          <div className="alarm-do">
-            {o.join && <button className="btn small primary" onClick={() => { api.openExternal(o.join).catch((e) => app.toast(errText(e), "error")); set([o], -1); }}><Video size={14} /> Join</button>}
-            <button className="btn small" onClick={(e) => menuAt(e.currentTarget, [[5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"], [1440, "1 day"]].map(([m, l]) => ({ label: `In ${l}`, onClick: () => later([o], m as number) })))}>Snooze</button>
-            <button className="btn small" onClick={() => set([o], -1)}>Dismiss</button>
-          </div>
-        </div>
-      ))}
-    </Dialog>
   );
 }
 

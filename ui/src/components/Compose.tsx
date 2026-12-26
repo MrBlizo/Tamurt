@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { cleanHtml, restoreRemote } from "../cleanHtml";
 import { api, Compose as ComposeData, ComposeAttachment, errText, Rec, Snippet } from "../api";
-import { timeChoices, whenText } from "./Productivity";
+import { timeChoices, useReplyDays, whenText } from "./Productivity";
 import { PhoneTopBar } from "./Phone";
 import { usePhone } from "../util";
 import { listen } from "@tauri-apps/api/event";
@@ -204,6 +204,11 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = (patch: Partial<ComposeData>) => { setData((d) => ({ ...d, ...patch })); setDirty(true); };
+  // "remind me if nobody replies"; drafts from before 2.0.1 have a number of days
+  const replyDays = useReplyDays();
+  const remindAt = data.followUpAt || (data.followUpDays ? Date.now() + data.followUpDays * 86_400_000 : 0);
+  const setRemind = (t: number) => update({ followUpAt: t || null, followUpDays: 0 });
+  const shortDay = (t: number) => new Date(t).toLocaleDateString(undefined, t - Date.now() < 6.5 * 86_400_000 ? { weekday: "short" } : { day: "numeric", month: "short" });
 
   const allIdentities = app.identities
     .map((r) => ({ r, acc: app.accountOf(r.parentId) }))
@@ -509,7 +514,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
               { label: "Snippets and fields", submenu: snippetItems },
               { label: "One email to each person...", onClick: startMerge },
               { label: "Save draft", onClick: () => saveDraft() },
-              { label: data.followUpDays ? "No reply reminder" : "Remind me if nobody replies in 3 days", onClick: () => update({ followUpDays: data.followUpDays ? 0 : 3 }) },
+              { label: remindAt ? `Reminder: ${whenText(remindAt)}` : "Remind me if nobody replies", submenu: () => replyDays(remindAt, setRemind) },
               ...(pgp.ownKey ? [{ label: data.pgpEncrypt ? "Don't encrypt" : "Encrypt", onClick: () => update({ pgpEncrypt: !data.pgpEncrypt }) }] : []),
             ])}><MoreHorizontal size={21} /></button>
           </>}
@@ -537,11 +542,8 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
             { label: "One email to each person...", onClick: startMerge },
           ])}><ChevronDown size={13} /></button>
         </div>
-        <button className={"tb-btn" + (data.followUpDays ? " on" : "")} title="Remind me if nobody answers" onClick={(e) => menuAt(e.currentTarget, [
-          { label: "No reminder", checked: !data.followUpDays, onClick: () => update({ followUpDays: 0 }) },
-          { separator: true },
-          ...[1, 2, 3, 7].map((d) => ({ label: `If no reply in ${d} day${d > 1 ? "s" : ""}`, checked: data.followUpDays === d, onClick: () => update({ followUpDays: d }) })),
-        ])}><AlarmClock size={16} /> {data.followUpDays ? `Remind: ${data.followUpDays}d` : "Remind"}</button>
+        <button className={"tb-btn" + (remindAt ? " on" : "")} title={remindAt ? `You'll be reminded ${whenText(remindAt)} if nobody replies` : "Remind me if nobody replies"}
+          onClick={(e) => menuAt(e.currentTarget, [{ header: true, label: "Remind me if nobody replies by" }, ...replyDays(remindAt, setRemind)])}><AlarmClock size={16} /> {remindAt ? `Remind: ${shortDay(remindAt)}` : "Remind"}</button>
         {pgp.ownKey && (
           <>
             <button className={"tb-btn" + (data.pgpEncrypt ? " on" : "")} onClick={() => update({ pgpEncrypt: !data.pgpEncrypt })}

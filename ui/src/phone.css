@@ -310,9 +310,7 @@
 .phone-ui .toast { max-width: none; border-radius: 6px; padding: 14px 16px; font-size: 14px; background: #2e3236; color: #eef1f3; box-shadow: 0 6px 18px rgba(0,0,0,.28);
   animation: m3-in-up .36s var(--m3-ease-out); justify-content: space-between; }
 .phone-ui .toast .link-btn { color: #8fe0d4; font-weight: 700; text-transform: none; }
-.phone-ui .update-banner { left: 12px !important; right: 12px !important; bottom: 92px !important; top: auto !important; border-radius: 16px; padding: 12px 12px 12px 16px; gap: 10px;
   background: var(--m3-container-top); color: var(--text); box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: m3-in-up .4s var(--m3-ease-out); }
-.phone-ui .update-banner span { flex: 1; }
 
 /* ---------------------------------------------------------------- welcome */
 .phone-ui .welcome { align-items: stretch; padding: 0; }
@@ -337,7 +335,7 @@
 .phone-ui .card-row .ol-pick .avatar, .phone-ui .card-row:hover .ol-pick .avatar, .phone-ui .card-row.checking .ol-pick .avatar { display: flex !important; align-items: center; justify-content: center; }
 .phone-ui .card-row .ol-pick .sel-box { display: none !important; }
 /* a snackbar shown while an email is open sits above its Reply bar */
-.phone-ui:has(.m3-sheet) .toasts, .phone-ui:has(.m3-sheet) .update-banner { bottom: 156px !important; }
+.phone-ui:has(.m3-sheet) .toasts { bottom: 156px !important; }
 /* the week strip already names the day */
 .phone-ui .m3-cal-head + .m3-fab + .cal-grid-host .wv-head, .phone-ui .cal-main:has(.m3-week) .wv-head { display: none; }
 .phone-ui .wv-allday { min-height: 28px; }
@@ -512,4 +510,3 @@
 /* reminders and events to read are cards at the bottom */
 .phone-ui .ev-line { font-size: 16px; gap: 16px; padding: 7px 0; } .phone-ui .ev-line small { font-size: 14px; }
 .phone-ui .event-view .dialog-footer .btn { flex: 1; justify-content: center; } .phone-ui .event-view .dialog-footer > .grow { display: none; }
-.phone-ui .alarm-do { margin: 0; width: 100%; } .phone-ui .alarm-do .btn { flex: 1; justify-content: center; }
