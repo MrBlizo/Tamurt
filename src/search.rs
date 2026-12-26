@@ -430,7 +430,7 @@ fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
                 let files = format!("SELECT message_id FROM attachments WHERE id IN (SELECT rowid FROM search_files WHERE search_files MATCH ?{f})");
                 // your own notes on emails count as well
                 let note = if col.is_empty() {
-                    format!(" UNION ALL SELECT id FROM messages WHERE message_id IN (SELECT json_extract(data,'$.messageId') FROM records WHERE kind='note' AND json_extract(data,'$.text') LIKE ?{})", arg(like(v)))
+                    format!(" UNION ALL SELECT id FROM messages WHERE message_id IN (SELECT json_extract(l.value,'$.id') FROM records r, json_each(r.data,'$.links') l WHERE r.kind='page' AND json_extract(l.value,'$.kind')='mail' AND json_extract(r.data,'$.deleted') IS NULL AND json_extract(r.data,'$.title')||' '||json_extract(r.data,'$.text') LIKE ?{})", arg(like(v)))
                 } else {
                     String::new()
                 };
@@ -445,7 +445,7 @@ fn sql(a: &Atom, conn: &Connection, p: &mut Vec<Value>) -> Option<String> {
         }
         Atom::Has(v) => match v.as_str() {
             "link" => "m.body_text LIKE '%http%'".into(),
-            "note" => "m.message_id IN (SELECT json_extract(data,'$.messageId') FROM records WHERE kind='note')".into(),
+            "note" => "m.message_id IN (SELECT json_extract(l.value,'$.id') FROM records r, json_each(r.data,'$.links') l WHERE r.kind='page' AND json_extract(l.value,'$.kind')='mail' AND json_extract(r.data,'$.deleted') IS NULL)".into(),
             _ => "m.has_attachments=1".into(),
         },
         Atom::Is(v) => match v.as_str() {
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(find(&c, "keys OR creme").len(), 2);
         assert_eq!(find(&c, "-keys").len(), 3);
         assert_eq!(find(&c, "").len(), 4);
-        c.execute("INSERT INTO records(kind,parent_id,data) SELECT 'note',0,json_object('messageId',message_id,'text','call the plumber') FROM messages WHERE subject='Lab keys'", []).unwrap();
+        c.execute("INSERT INTO records(kind,parent_id,data) SELECT 'page',0,json_object('title','Pipes','text','call the plumber','links',json_array(json_object('kind','mail','id',message_id))) FROM messages WHERE subject='Lab keys'", []).unwrap();
         assert_eq!(find(&c, "plumber"), ["Lab keys"], "words of your own note find its email");
         assert_eq!(find(&c, "plumber nadia"), ["Lab keys"]);
         assert_eq!(find(&c, "has:note"), ["Lab keys"]);

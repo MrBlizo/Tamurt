@@ -456,6 +456,22 @@ def everyday(app, ctx):
     app.ok("const v = await T.invoke('vault_state', {}); return v.encrypted === false && v.size > 0", "Backup & Safety knows the mail file")
 
 
+# ---------------------------------------------------------------- 2.1: notes
+
+def notes(app, ctx):
+    app.ok("T.key('6', {ctrlKey: true}, document.body); await T.wait('.note-row', 'E2E bring umbrella'); return true", "Ctrl+6 opens Notes, and the note of the email is there")
+    app.ok("""T.click('.note-new'); await T.sleep(400); const t = await T.wait('.note-title'); T.set(t, 'E2E packing'); const b = T.one('.note-body'); b.focus(); document.execCommand('insertHTML', false, '<div>For the train</div><ul class="pw-check"><li>Tickets</li><li class="pw-done">Water</li></ul>');
+              await T.sleep(1500); const l = await T.invoke('notes_list', {}); const n = l.find((x) => x.title === 'E2E packing'); if (!n) throw new Error(JSON.stringify(l)); return n.text === 'For the train\\nTickets\\nWater' && n.rev > 0 && T.one('.note-state').innerText === 'Saved'""", "a note saves by itself")
+    app.ok("""const c = document.createElement('canvas'); c.width = 2400; c.height = 1200; c.getContext('2d').fillRect(10, 10, 800, 800); const f = await new Promise((r) => c.toBlob(r, 'image/png')); const d = new DataTransfer(); d.items.add(new File([f], 'plan.png', { type: 'image/png' }));
+              T.one('.note-body').focus(); T.one('.note-body').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); await T.sleep(2500);
+              const n = (await T.invoke('notes_list', {})).find((x) => x.title === 'E2E packing'); const h = (n.html.match(/data-pic="([0-9a-f]{32})"/) || [])[1]; if (!h || n.html.includes('base64')) throw new Error(n.html.slice(0, 300)); const s = await T.invoke('note_pic', { hash: h }); const i = new Image(); i.src = s; await i.decode(); return i.naturalWidth === 1600""", "a pasted picture is kept once, no larger than needed")
+    app.ok("""const n = (await T.invoke('notes_list', {})).find((x) => x.title === 'E2E packing'); await T.invoke('note_save', { note: { ...n, remind: Date.now() - 1000 }, base: n.rev }); const d = await T.invoke('reminders_due', {}); const r = d.find((x) => x.kind === 'note'); return !!r && r.title === 'E2E packing' && r.note === n.sid""", "its reminder rings")
+    app.ok("await T.invoke('open_own_window', { title: 'Quick note', what: { kind: 'note' } }); await T.sleep(3500); return true", "the quick note window opens")
+    app.ok("const t = document.querySelector('.quick-note textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'E2E quick one'); t.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 300)); setTimeout(() => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })), 200); return true", "writing there", window="own-1")
+    app.ok("await T.wait('.note-row', 'E2E quick one', 8000); return true", "the main window has it at once")
+    app.ok("const f = await T.invoke('search_messages', {q: {text: 'has:note'}}); return f.length === 1", "has:note finds the emails with a note")
+
+
 # ---------------------------------------------------------------- 17. restart
 
 def restart(app, ctx):
@@ -466,6 +482,7 @@ def restart(app, ctx):
     app.ok("const c = await T.invoke('list_records', {kind: 'contact'}); return c.some((x) => x.data.email === 'arenz@unibe.example' && x.data.org === 'University of Bern')", "contacts are kept")
     app.ok("const e = await T.invoke('list_records', {kind: 'event'}); return e.some((x) => (x.data.title || '').includes('Group meeting'))", "events are kept")
     app.ok(go_folder("Inbox") + "await T.wait('.card-row', 'Hello from Fatima', 20000); return true", "the mail is there after the restart")
+    app.ok("const n = await T.invoke('notes_list', {}); return n.some((x) => x.title === 'E2E packing') && n.some((x) => x.title === 'E2E quick one')", "notes are kept")
 
 
 SECTIONS = [
@@ -486,5 +503,6 @@ SECTIONS = [
     ("encryption", encryption),
     ("keyboard offline menu", keyboard_offline),
     ("everyday tools and windows", everyday),
+    ("notes", notes),
     ("restart", restart),
 ]

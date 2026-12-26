@@ -45,6 +45,7 @@ object Notifier {
   const val KEY = "key"
   const val REPLY = "reply"
   const val OPEN_CALENDAR = "com.mrblizo.tamurt.OPEN_CALENDAR"
+  const val OPEN_NOTE = "com.mrblizo.tamurt.OPEN_NOTE"
   private const val REMINDERS = "reminders"
   private const val UPDATES = "updates"
   private const val WORK = "tamurt-mail-check"
@@ -225,7 +226,10 @@ object Notifier {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-  /** An event that is about to start, or a sent email nobody has answered (`waiting`, with its id). */
+  /** The note a reminder belongs to ("1798000000000|page:its id", src/notes.rs); empty for others. */
+  private fun noteOf(key: String): String = key.substringAfter("|page:", "")
+
+  /** An event that is about to start, a note, or a sent email nobody has answered (`waiting`, with its id). */
   @JvmStatic
   fun remind(key: String, title: String, text: String, join: String, buttons: String, mail: Int, waiting: Boolean, sound: Boolean) {
     val c = app ?: return
@@ -233,7 +237,7 @@ object Notifier {
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     fun open(reply: Boolean): PendingIntent {
       val i = Intent(c, MainActivity::class.java).putExtra(KEY, key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      if (waiting) i.setAction(OPEN_MAIL).putExtra(MESSAGE, mail).putExtra(REPLY, reply) else i.setAction(OPEN_CALENDAR)
+      if (waiting) i.setAction(OPEN_MAIL).putExtra(MESSAGE, mail).putExtra(REPLY, reply) else i.setAction(if (noteOf(key).isEmpty()) OPEN_CALENDAR else OPEN_NOTE)
       return PendingIntent.getActivity(c, if (reply) key.hashCode() + 1 else key.hashCode(), i, flags)
     }
     val n = base(c, REMINDERS).setCategory(NotificationCompat.CATEGORY_REMINDER).setContentTitle(title).setContentText(text)
@@ -467,6 +471,10 @@ object Notifier {
       shared = JSONObject().put("openMessage", i.getIntExtra(MESSAGE, 0)).put("reply", i.getBooleanExtra(REPLY, false)).toString()
       return
     }
+    if (act == OPEN_NOTE) {
+      shared = JSONObject().put("openNote", noteOf(i.getStringExtra(KEY) ?: "")).toString()
+      return
+    }
     if (act != Intent.ACTION_SEND && act != Intent.ACTION_SEND_MULTIPLE && act != Intent.ACTION_SENDTO && act != Intent.ACTION_VIEW) return
     val data = i.data
     if (act == Intent.ACTION_VIEW && data?.scheme != "mailto") return
@@ -505,6 +513,8 @@ object Notifier {
       }
     }
     o.put("to", to).put("subject", subject).put("text", text).put("files", files)
+    // the second entry in Android's share list: "Note in Tamurt"
+    if (i.component?.className?.endsWith(".NoteShare") == true) o.put("note", true)
     shared = o.toString()
   }
 

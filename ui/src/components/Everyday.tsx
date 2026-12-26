@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Pencil, Plus, StickyNote, Trash2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, Pencil, Plus, StickyNote, Trash2, X, Zap } from "lucide-react";
 import { api, errText, MsgHeader, Rec } from "../api";
 import { useApp } from "../store";
 import { useMailActions } from "../mailActions";
@@ -9,6 +9,8 @@ import { Dialog, Field } from "./Dialog";
 import { MenuItem } from "./Menu";
 import { FolderPicker } from "./mail/FolderPane";
 import { fmtDate } from "../util";
+import { asText, blankNote, fromText, isPlain, linkedTo, Note, noteName, noteNow, patchNote, saveNote, useNotes } from "../notes";
+import { openNote } from "./Notes";
 
 // ---------------------------------------------------------------- records shared by many places
 
@@ -31,57 +33,60 @@ export function useShared<T>(kind: string): Rec<T>[] {
 
 // ---------------------------------------------------------------- notes on emails
 
-export interface Note { messageId: string; subject: string; text: string; updated: number }
-
 /** Asks the open email to show its note for writing (menus and the E key). */
 export const editNote = (id: number) => window.dispatchEvent(new CustomEvent("tamurt-note", { detail: id }));
 
+/** The notes on an email. A short one is written right here; one with lists or pictures opens in Notes. */
 export function NoteCard({ m }: { m: MsgHeader }) {
   const app = useApp();
-  const notes = useShared<Note>("note");
-  const rec = notes.find((n) => n.data.messageId === m.messageId);
-  const [editing, setEditing] = useState(false);
+  const mine = linkedTo(useNotes(), "mail", m.messageId);
+  // "": a new one is being written
+  const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
-  const now = useRef({ rec, text, editing }); now.current = { rec, text, editing };
+  const now = useRef({ mine, text, editing }); now.current = { mine, text, editing };
   const save = async () => {
-    const { rec, text, editing } = now.current;
-    if (!editing) return;
-    now.current.editing = false;
-    setEditing(false);
-    const t = text.trim();
-    if (t === (rec?.data.text || "")) return;
+    const { mine, text, editing } = now.current;
+    if (editing === null) return;
+    now.current.editing = null;
+    setEditing(null);
+    const rec = mine.find((n) => n.sid === editing), t = text.trim();
+    if (t === (rec ? asText(rec) : "")) return;
     try {
-      if (!t && rec) await api.deleteRecord(rec.id);
-      else if (t) await api.saveRecord({ id: rec?.id || 0, kind: "note", parentId: 0, data: { messageId: m.messageId, subject: m.subject, text: t, updated: Date.now() } });
-      await reloadShared("note");
+      if (rec) await saveNote(() => ({ ...(noteNow(rec.sid) || rec), ...(t ? fromText(t) : { deleted: Date.now() }) }), rec.rev);
+      else await saveNote(() => blankNote({ ...fromText(t), links: [{ kind: "mail", id: m.messageId, title: m.subject }] }), 0);
     } catch (e) { app.toast(errText(e), "error"); }
   };
+  const write = (n?: Note) => {
+    if (n && !isPlain(n)) { openNote(app, n.sid); return; }
+    setText(n ? asText(n) : ""); setEditing(n?.sid || "");
+    setTimeout(() => { const b = box.current; b?.focus(); b?.setSelectionRange(b.value.length, b.value.length); }, 30);
+  };
   useEffect(() => {
-    const f = (e: Event) => { if ((e as CustomEvent).detail !== m.id) return; setText(now.current.rec?.data.text || ""); setEditing(true); setTimeout(() => { const b = box.current; b?.focus(); b?.setSelectionRange(b.value.length, b.value.length); }, 30); };
+    const f = (e: Event) => { if ((e as CustomEvent).detail === m.id) write(now.current.mine[0]); };
     window.addEventListener("tamurt-note", f);
     // leaving the email keeps what was written
     return () => { window.removeEventListener("tamurt-note", f); save(); };
   }, [m.id]);
-  const remove = async () => {
-    if (!rec) return;
-    await api.deleteRecord(rec.id); await reloadShared("note");
-    app.toast("Note removed", "info", { label: "Undo", run: async () => { await api.saveRecord({ ...rec, id: 0 }); reloadShared("note"); } });
+  const remove = async (n: Note) => {
+    await patchNote(n.sid, { deleted: Date.now() });
+    app.toast("Note deleted", "info", { label: "Undo", run: () => { patchNote(n.sid, { deleted: null }); } });
   };
+  const area = (
+    <><textarea ref={box} value={text} dir="auto" rows={Math.min(8, Math.max(2, text.split("\n").length))} placeholder="Only you see this note" onChange={(e) => setText(e.target.value)} onBlur={save}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); save(); } }} />
+      <button className="btn small" onMouseDown={(e) => e.preventDefault()} onClick={save}>Done</button></>
+  );
+  const card = (key: string, inner: React.ReactNode) => (
+    <motion.div key={key} className="note-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={SPRING}><StickyNote size={16} />{inner}</motion.div>
+  );
   return (
     <AnimatePresence initial={false}>
-      {(rec || editing) && (
-        <motion.div key={m.id} className="note-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={SPRING}>
-          <StickyNote size={16} />
-          {editing
-            ? <textarea ref={box} value={text} rows={Math.min(8, Math.max(2, text.split("\n").length))} placeholder="Only you see this note" onChange={(e) => setText(e.target.value)} onBlur={save}
-              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); save(); } }} />
-            : <div className="note-text" onClick={() => editNote(m.id)}>{rec!.data.text}<span className="muted small">{fmtDate(rec!.data.updated)}</span></div>}
-          {editing ? <button className="btn small" onMouseDown={(e) => e.preventDefault()} onClick={save}>Done</button> : <>
-            <button className="icon-btn tiny" title="Edit note" onClick={() => editNote(m.id)}><Pencil size={13} /></button>
-            <button className="icon-btn tiny" title="Remove note" onClick={remove}><Trash2 size={13} /></button></>}
-        </motion.div>
-      )}
+      {mine.map((n) => card(n.sid, editing === n.sid ? area : <>
+        <div className="note-text" dir="auto" onClick={() => write(n)}>{n.title.trim() && <b>{n.title}</b>}{n.title.trim() && n.text && "\n"}{n.text || (n.title.trim() ? "" : noteName(n))}<span className="muted small">{fmtDate(n.updated)}</span></div>
+        <button className="icon-btn tiny" title="Open in Notes" aria-label="Open in Notes" onClick={() => openNote(app, n.sid)}><ArrowUpRight size={14} /></button>
+        <button className="icon-btn tiny" title="Delete note" aria-label="Delete note" onClick={() => remove(n)}><Trash2 size={13} /></button></>))}
+      {editing === "" && card("new", area)}
     </AnimatePresence>
   );
 }

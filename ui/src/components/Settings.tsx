@@ -1,4 +1,5 @@
 import { LEVEL, useBack } from "../back";
+import { HelpButtons } from "./Survey";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, BadgeCheck, Check, Palette, PenLine, Lock, CalendarDays, Search, Play, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
@@ -503,7 +504,8 @@ export function About() {
       <Logo size={72} />
       <h2>Tamurt</h2>
       <p>Version {app.boot?.version} · Published by MrBlizo</p>
-      <p className="muted">Mail, contacts, calendar and tasks in one window.</p>
+      <p className="muted">Mail, contacts, calendar, tasks and notes in one window.</p>
+      <div className="btn-row about-help"><HelpButtons small /><button className="btn" onClick={() => app.openDialog("survey")}>Answer a short survey</button></div>
       <p className="muted small">Help and feedback: <a href="mailto:welcome.tamurt@proton.me" onClick={(e) => { e.preventDefault(); api.openExternal("mailto:welcome.tamurt@proton.me"); }}>welcome.tamurt@proton.me</a></p>
       {isAndroid ? <ApkUpdatePanel /> : app.boot?.store ? <p className="muted small">Tamurt from the Microsoft Store is updated by the Store.</p> : <UpdatePanel />}
       <p className="muted small">Your data is stored in: {app.boot?.dataDir}</p>

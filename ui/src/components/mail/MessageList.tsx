@@ -10,7 +10,7 @@ import { EmptyState, SPRING, SwipeRow } from "../Phone";
 import { motion } from "motion/react";
 import { calm, folded, origin } from "../../motion";
 
-import { Note, useShared } from "../Everyday";
+import { useNotes } from "../../notes";
 export interface QuickFilter {
   open: boolean; sticky: boolean; unread: boolean; starred: boolean; contact: boolean; attachment: boolean; tags: string[];
   text: string; fields: { sender: boolean; recipients: boolean; subject: boolean; body: boolean };
@@ -324,8 +324,8 @@ export function MessageList(props: {
   ];
 
   const ctx = { sentLike: props.sentLike };
-  const notes = useShared<Note>("note");
-  const noted = useMemo(() => new Set(notes.map((n) => n.data.messageId)), [notes]);
+  const notes = useNotes();
+  const noted = useMemo(() => new Set(notes.filter((n) => !n.deleted).flatMap((n) => n.links.filter((l) => l.kind === "mail").map((l) => l.id))), [notes]);
   const marks = (m: MsgHeader) => <>
     {m.pinned && <Pin size={12} className="status-icon pin-icon" fill="currentColor" aria-label="Pinned" />}
     {m.muted && <BellOff size={12} className="status-icon" aria-label="Muted" />}

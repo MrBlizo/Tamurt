@@ -118,6 +118,27 @@ if "android.intent.action.SEND_MULTIPLE" not in m:
         fail("AndroidManifest.xml has no .MainActivity.")
     end = m.index("</activity>", main.end())
     m = m[:end] + SHARE + "        " + m[end:]
+# Share > Note in Tamurt: text and pictures become a note (Notifier.receiveShare)
+NOTE = """        <activity-alias
+            android:name=".NoteShare"
+            android:targetActivity=".MainActivity"
+            android:label="Note in Tamurt"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
+"""
+if ".NoteShare" not in m:
+    m = m.replace("</application>", NOTE + "    </application>", 1)
 manifest.write_text(m)
 print(f"patched {manifest.relative_to(ROOT)}")
 

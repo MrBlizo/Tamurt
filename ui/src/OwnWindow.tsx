@@ -12,6 +12,7 @@ import { ComposeWindow } from "./components/Compose";
 import { MenuHost } from "./components/Menu";
 import { AppLock } from "./components/Productivity";
 import { ViewerHost } from "./components/Viewer";
+import { QuickNote } from "./components/Notes";
 import { MessageView } from "./components/mail/MessageView";
 import { editNote, useBlock, useQuickSteps } from "./components/Everyday";
 
@@ -32,6 +33,7 @@ export default function OwnWindow() {
         {error && <div className="msg-pane empty"><p className="muted">{error}</p></div>}
         {app.boot && what?.kind === "message" && <OwnMessage id={what.id} />}
         {app.boot && what?.kind === "compose" && <ComposeWindow win={{ id: 1, init: what.init, minimized: false, dirty: what.dirty }} index={0} />}
+        {app.boot && what?.kind === "note" && <QuickNote />}
         <DialogHost />
         <ViewerHost />
         <Toasts />

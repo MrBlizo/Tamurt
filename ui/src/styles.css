@@ -1267,3 +1267,101 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 /* buttons in Settings look like buttons, not like boxes to type in */
 .app:not(.phone-ui) .settings-main .btn:not(.primary, .danger, .on, .split-arrow) { background: var(--sunken); border-color: transparent; font-weight: 550; }
 .app:not(.phone-ui) .settings-main .btn:not(.primary, .danger, .on, .split-arrow):hover:not(:disabled) { background: var(--sel); }
+/* ---------------------------------------------------------------- notes (look A): what to show, the list, the note */
+.spaces { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.notes-tab { position: relative; }
+.app:not(.phone-ui) .notes-tab { gap: 0; }
+.notes-side { display: flex; flex-direction: column; gap: 2px; }
+.app:not(.phone-ui) .notes-side { padding: 2px 10px 72px 6px; }
+.note-new { height: 42px; flex: none; justify-content: center; border: 0; border-radius: 11px; font-weight: 600; font-size: 14px; margin-bottom: 14px; }
+.note-nav { flex: none; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; }
+.note-nav:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.note-nav.on { background: var(--sel); font-weight: 600; }
+.note-nav b { font-size: 12px; font-weight: 600; }
+.note-nav i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.note-nav-label { padding: 18px 10px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.note-here { margin: auto 6px 0; padding-top: 16px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.note-here .link-btn { padding: 0; font-size: inherit; text-align: left; }
+.note-list { flex: none; width: clamp(270px, 27%, 356px); display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-radius: 15px; overflow: hidden; margin-right: 10px; }
+.note-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 10px; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent; }
+.note-rows .ol-group { flex: none; padding: 12px 12px 3px; height: auto; }
+.note-row { flex: none; display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border: 0; border-radius: 11px; background: none; color: var(--text); text-align: left; cursor: default; font-size: 14px; }
+.note-row:hover { background: var(--hover); }
+.note-row.on { background: var(--sel); }
+.note-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; } .note-line b { flex: 1; min-width: 0; font-weight: 600; } .note-line > span { flex: none; font-size: 12px; color: var(--muted); }
+.note-gist { font-size: 13px; color: color-mix(in srgb, var(--text) 78%, var(--surface)); }
+.note-extra { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--accent2); min-height: 14px; } .note-extra i { width: 9px; height: 9px; border-radius: 3px; }
+.note-row.on :is(.note-line > span, .note-gist) { color: color-mix(in srgb, var(--text) 86%, var(--sel)); }
+.note-find { flex: none; display: flex; align-items: center; gap: 9px; height: 36px; margin: 2px 12px 8px; padding: 0 11px; border-radius: 9px; background: var(--sunken); color: var(--muted); }
+.note-find input { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none !important; padding: 0; height: 100%; color: var(--text); }
+.note-find:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+.note-sheet { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); border-radius: 15px; overflow: hidden; }
+.note-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.app:not(.phone-ui) .note-page { animation: reader-in .18s cubic-bezier(.2,0,0,1); }
+.note-bar { flex: none; display: flex; align-items: center; gap: 2px; height: 54px; padding: 0 12px; border-bottom: 1px solid var(--border2); }
+.note-bar .act { width: 36px; } .note-bar .act.words { width: auto; font-size: 13px; }
+.act.pinned, .m3-icon.pinned { color: var(--accent2) !important; } :is(.act, .m3-icon).pinned svg { fill: currentColor; }
+.note-state { font-size: 13px; color: var(--muted); padding: 0 8px; white-space: nowrap; }
+.note-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent; }
+.note-col { flex: 1; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box; padding: 30px 48px 40px; display: flex; flex-direction: column; }
+.note-col > .notice { border: 0; border-radius: 11px; margin-bottom: 18px; }
+.note-title { flex: none; width: 100%; padding: 0 !important; border: 0 !important; box-shadow: none !important; background: none !important; resize: none; overflow: hidden; color: var(--text); font: inherit; font-size: 29px; line-height: 1.22; font-weight: 700; letter-spacing: -.02em; }
+.note-title::placeholder { color: var(--faint); }
+.note-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.note-tag { display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 7px; background: none; padding: 3px 6px; color: var(--text); font-size: 13px; cursor: pointer; } .note-tag:hover { background: var(--hover); } .note-tag i { width: 10px; height: 10px; border-radius: 3px; } .note-tag.add { color: var(--muted); }
+.note-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.note-link { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--border); border-radius: 10px; box-sizing: border-box; min-height: 38px; }
+.note-link button { border: 0; background: none; color: var(--text); font-size: 14px; cursor: pointer; }
+.note-link > button:first-child { display: flex; align-items: center; gap: 9px; min-width: 0; height: 36px; padding: 0 4px 0 11px; border-radius: 9px; } .note-link > button:first-child:last-child { padding-right: 12px; }
+.note-link > button:first-child:hover { color: var(--accent2); } .note-link svg { flex: none; color: var(--accent); }
+.note-unlink { display: grid; place-items: center; width: 28px; height: 28px; margin-right: 4px; border-radius: 7px; } .note-unlink svg { color: var(--muted); } .note-unlink:hover { background: var(--hover); }
+.note-text-box { position: relative; flex: 1; display: flex; margin-top: 20px; }
+.note-text-box.empty::before { content: attr(data-hint); position: absolute; left: 0; top: 0; font-size: 16px; line-height: 1.6; color: var(--faint); pointer-events: none; }
+.note-body { flex: 1; min-width: 0; min-height: 200px; outline: none; font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.note-body :is(div, p, li, h3, blockquote) { unicode-bidi: plaintext; }
+.note-body h3 { margin: 22px 0 6px; font-size: 19px; line-height: 1.3; font-weight: 600; } .note-body h3:first-child { margin-top: 0; }
+.note-body p { margin: 0 0 8px; }
+.note-body :is(ul, ol) { margin: 6px 0; padding-inline-start: 26px; }
+.note-body ul.pw-check { list-style: none; padding: 0; }
+.note-body ul.pw-check li { position: relative; padding-inline-start: 32px; min-height: 28px; line-height: 28px; }
+.note-body ul.pw-check li::before { content: ""; position: absolute; inset-inline-start: 0; top: 5px; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid var(--muted); border-radius: 5px; cursor: pointer; }
+.note-body ul.pw-check li:hover::before { border-color: var(--accent); }
+.note-body ul.pw-check li.pw-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.note-body ul.pw-check li.pw-done::before { border-color: var(--accent); background: var(--accent); }
+.note-body ul.pw-check li.pw-done::after { content: ""; position: absolute; inset-inline-start: 6px; top: 8px; width: 4px; height: 8px; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
+.note-body img { display: block; max-width: min(100%, 520px); height: auto; margin: 10px 0; border-radius: 12px; }
+.note-body img:not([src]) { width: 220px; height: 130px; background: var(--sunken); }
+.note-body a { color: var(--accent); cursor: pointer; }
+.note-body blockquote { margin: 8px 0; padding-inline-start: 14px; border-inline-start: 3px solid var(--border); }
+.note-body pre, .note-body code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .92em; background: var(--sunken); border-radius: 5px; } .note-body code { padding: 1px 5px; } .note-body pre { padding: 10px 12px; white-space: pre-wrap; }
+.note-body hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.link-list { display: flex; flex-direction: column; gap: 2px; min-height: 220px; max-height: 46vh; overflow-y: auto; }
+.dialog .note-find { margin: 0 0 8px; }
+.link-list button { flex: none; display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 11px; border: 0; border-radius: 9px; background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; } .link-list button:hover, .link-list button:focus-visible { background: var(--hover); } .link-list button > span { flex: 1; } .link-list small { max-width: 45%; color: var(--muted); font-size: 12.5px; } .link-list svg { flex: none; color: var(--accent); }
+.linked-notes { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 10px; }
+.linked-note { max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: color-mix(in srgb, #ffc94d 24%, var(--surface)); color: var(--text); cursor: pointer; font-size: 13.5px; } .linked-note svg { flex: none; color: #a8700a; } .linked-note b { flex: 0 1 auto; font-weight: 600; } .linked-note span { flex: 0 10 auto; }
+.theme-dark .linked-note svg { color: #ffc94d; }
+.person-panel > .linked-notes { margin: 4px 0 14px; }
+.quick-note { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+.quick-note textarea { flex: 1; min-height: 0; border: 0 !important; box-shadow: none !important; background: none; resize: none; padding: 16px 18px; font: inherit; font-size: 16px; line-height: 1.55; color: var(--text); }
+.quick-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px 14px; } .quick-foot .btn { height: 38px; border-radius: 10px; padding: 0 14px; }
+/* ---------------------------------------------------------------- the survey, asked once */
+.survey { width: min(580px, 94vw); height: min(660px, 92vh); box-sizing: border-box; padding: 34px 36px 26px; display: flex; flex-direction: column; background: var(--surface); color: var(--text); border-radius: 18px; box-shadow: var(--shadow); overflow-y: auto; font-size: 15px; line-height: 1.5; }
+.survey h1 { flex: none; margin: 22px 0 0; font-size: 25px; line-height: 1.25; font-weight: 700; letter-spacing: -.015em; text-wrap: balance; }
+.survey > h1:first-child { margin-top: 0; }
+.survey p { margin: 14px 0 0; color: color-mix(in srgb, var(--text) 80%, var(--surface)); } .survey h1 + p { margin-top: 8px; }
+.survey .survey-hint { margin: 4px 0 16px; font-size: 14px; color: var(--muted); }
+.survey-top { flex: none; display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); } .survey-top > div { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; } .survey-top i { height: 5px; border-radius: 3px; background: var(--border); transition: background .2s; } .survey-top i.on { background: var(--accent); }
+.survey-options { display: flex; flex-direction: column; gap: 8px; }
+.survey-options button { display: flex; align-items: center; gap: 13px; min-height: 46px; padding: 0 16px; border: 0; border-radius: 11px; background: var(--surface2); color: var(--text); font-size: 15px; text-align: left; cursor: pointer; } .survey-options button:hover { background: var(--hover); } .survey-options button.on { background: var(--sel); font-weight: 600; }
+.survey-options span { flex: none; width: 20px; height: 20px; box-sizing: border-box; display: grid; place-items: center; border: 2px solid var(--muted); border-radius: 6px; color: var(--accent-text); } .survey-options .one span { border-radius: 50%; } .survey-options .on span { border-color: var(--accent); background: var(--accent); }
+.survey textarea { flex: 0 1 200px; min-height: 110px; resize: none; padding: 13px 15px; border-radius: 11px; font: inherit; font-size: 16px; }
+.survey-gap { flex: 1; min-height: 18px; }
+.survey-foot { flex: none; display: flex; align-items: center; gap: 8px; }
+.survey-foot .btn, .about-help .btn { white-space: nowrap; }
+.survey-foot .btn { height: 44px; border-radius: 11px; padding: 0 22px; font-size: 15px; font-weight: 600; } .survey-foot .quiet { border: 0; background: none; padding: 0 13px; } .survey-foot > .quiet:first-child { margin-left: -13px; }
+.survey-foot .soft { border: 0; background: var(--sel); color: var(--accent2); }
+.survey-mail { flex: none; margin-top: 16px; padding: 14px 18px; border-radius: 13px; background: var(--surface2); font-size: 14px; display: flex; flex-direction: column; gap: 7px; } .survey-mail dl { display: grid; grid-template-columns: 52px 1fr; margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; } .survey-mail dt, .survey-mail span { color: var(--muted); } .survey-mail dd { margin: 0; } .survey-mail div > * { display: block; } .survey-mail b { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
+.survey-end { flex: 1; display: flex; flex-direction: column; } .survey-end svg { flex: none; width: calc(100% + 72px); height: 200px; margin: -34px -36px 4px; }
+.survey-end h1 { font-size: 28px; }
+.about-help { justify-content: center; }

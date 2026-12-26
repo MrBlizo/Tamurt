@@ -1,3 +1,4 @@
+import { LinkedNotes } from "./Notes";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Cloud, CloudOff, CornerDownRight, Globe, Mail, List, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search, AlignLeft, Copy, Pencil, Video } from "lucide-react";
 import { api, Account, errText, Rec } from "../api";
@@ -220,6 +221,7 @@ export function EventView({ event, onClose }: { event: Rec<EventData> & { day?: 
       {cal && <div className="ev-line"><CalendarDays size={17} /><span><i className="cal-swatch" style={{ background: cal.data.color }} /> {cal.data.name}{locked && <small>This calendar can only be read.</small>}</span></div>}
       {text.trim() && <div className="ev-line text"><AlignLeft size={17} /><span dir="auto"><Linked text={text.trim()} /></span></div>}
       <MailLink mail={(d as any).mail} onGo={onClose} />
+      <LinkedNotes kind="event" rec={event} title={d.title || "Event"} start={start} onGo={onClose} />
     </Dialog>
   );
 }
@@ -290,6 +292,7 @@ export function TaskDialog({ task, onClose }: { task: Rec<Partial<TaskData>> & {
       <Toggle checked={d.completed} onChange={(v) => setD({ ...d, completed: v, percent: v ? 100 : Math.min(d.percent, 90) })} label="Completed" />
       <Field label="Description"><textarea rows={4} value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} dir="auto" /></Field>
       <MailLink mail={(task.data as any).mail} onGo={onClose} />
+      {task.id > 0 && <LinkedNotes kind="task" rec={task as Rec<TaskData>} title={d.title} onGo={onClose} />}
     </Dialog>
   );
 }

@@ -1,3 +1,4 @@
+import { LinkedNotes } from "./Notes";
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { ArrowDownLeft, ArrowUpRight, Ban, Mail, Paperclip, Search } from "lucide-react";
@@ -46,6 +47,7 @@ export function PersonPanel({ address, full }: { address: string; full?: boolean
           </div>
         </div>
       )}
+      {full && <LinkedNotes kind="contact" id={p.address} title={p.name || p.address} />}
       {total === 0 ? <p className="muted small">No emails with this address yet.</p> : <>
         <div className="person-facts">
           <span><ArrowDownLeft size={14} /> <b>{p.received.toLocaleString()}</b> received</span>

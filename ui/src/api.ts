@@ -57,7 +57,7 @@ export interface Person { address: string; name: string; received: number; sent:
 export interface SenderSpace { address: string; name: string; count: number; unread: number; size: number; last: number; list: boolean }
 export interface Space { onDisk: number; mail: number; count: number; accounts: [number, number, number][]; large: MsgHeader[]; senders: SenderSpace[]; bins: { folderId: number; role: string; count: number; size: number }[]; copies: [number, number, number][] }
 /** what a window of its own shows */
-export type OwnWhat = { kind: "message"; id: number } | { kind: "compose"; init: Compose & { quoteHtml?: string; sigAdded?: boolean }; dirty?: boolean };
+export type OwnWhat = { kind: "message"; id: number } | { kind: "compose"; init: Compose & { quoteHtml?: string; sigAdded?: boolean }; dirty?: boolean } | { kind: "note" };
 export interface NewMailItem { muted?: boolean; silent?: boolean; sound?: string; id: number; accountId: number; folderId: number; from: string; subject: string; snippet: string; junk: boolean; category?: string }
 export interface SendResult { sentId: number; queued: boolean; deliveredLocally: number; note: string; sendAt: number; undo: boolean }
 export interface UnsubOutcome { kind: "done" | "open" | "mail"; url: string; to: string; subject: string; sender: string }
@@ -81,6 +81,14 @@ export interface Copies { keep: number; extra: number[]; folderId: number; from:
 export interface Waiting { key: string; mail: number; folderId: number; messageId: string; subject: string; to: string; sent: number; due: number }
 
 export const api = {
+  notesList: () => invoke<Record<string, unknown>[]>("notes_list"),
+  noteSave: (note: object, base: number) => invoke<Record<string, unknown>>("note_save", { note, base }),
+  notesErase: (sids: string[]) => invoke("notes_erase", { sids }),
+  notePicAdd: (dataB64: string) => invoke<string>("note_pic_add", { dataB64 }),
+  notePic: (hash: string) => invoke<string | null>("note_pic", { hash }),
+  /** [folder, email]; 0 when the email isn't here */
+  noteMail: (messageId: string) => invoke<[number, number]>("note_mail", { messageId }),
+  rate: () => invoke("rate_tamurt"),
   smimeList: () => invoke<Cert[]>("smime_list"),
   smimeImport: (dataB64: string, password: string) => invoke<Cert>("smime_import", { dataB64, password }),
   smimeDelete: (id: number) => invoke("smime_delete", { id }),
@@ -182,7 +190,7 @@ export const api = {
   notificationTest: () => invoke("notification_test"),
   openNotificationSettings: () => invoke("open_notification_settings"),
   /** until: when they come back; below 0 they are dismissed. */
-  takeShared: () => invoke<{ openMessage?: number; reply?: boolean; openCalendar?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
+  takeShared: () => invoke<{ openMessage?: number; reply?: boolean; openCalendar?: boolean; openNote?: string; note?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),

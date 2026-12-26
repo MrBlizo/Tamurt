@@ -55,8 +55,25 @@
   const listeners = new Map();
   let cb = 1;
   const calls = [];
+  const pages = new Map(), pics = new Map();
+  window.__pages = pages;
   const handlers = {
-    bootstrap: () => ({ accounts: allAccounts, folders: handlers.list_folders(), tags: [], identities: window.__identities || [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    // notes, as src/notes.rs keeps them
+    notes_list: () => [...pages.values()].map((n) => ({ ...n })).sort((a, b) => b.updated - a.updated),
+    note_save: ({ note, base }) => {
+      if (window.__noteFails) throw "The disk is full.";
+      const old = pages.get(note.sid), same = old && old.title === note.title && old.html === note.html;
+      if (old && old.rev !== base && !same) { const o = { ...old, sid: "other" + old.sid, title: `${old.title} (other version)`, remind: null, pinned: false }; pages.set(o.sid, o); }
+      const n = { created: Date.now(), ...note, rev: Math.max(Date.now(), (old?.rev || 0) + 1), updated: same ? old.updated : note.updated && !old && window.__seeding ? note.updated : Date.now() };
+      pages.set(n.sid, n); return { ...n };
+    },
+    notes_erase: ({ sids }) => { sids.forEach((s) => pages.delete(s)); return null; },
+    note_pic_add: ({ dataB64 }) => { const h = (pics.size + 1).toString(16).padStart(32, "a"); pics.set(h, "data:image/png;base64," + dataB64); return h; },
+    note_pic: ({ hash }) => pics.get(hash) || null,
+    note_mail: ({ messageId }) => { const m = msgs.find((x) => x.messageId === messageId); return m ? [m.folderId, m.id] : [0, 0]; },
+    write_text_file: (a) => { window.__textFile = a; return `C:\\Users\\me\\Downloads\\${a.name}`; },
+    rate_tamurt: () => { window.__rated = true; return null; },
+    bootstrap: () => ({ accounts: allAccounts, folders: handlers.list_folders(), tags: window.__tags || [], identities: window.__identities || [], settings, screenshot: false, version: "0.4.0-test", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     // ?trash=1: the first account also has a Trash (some checks count the folders)
     list_folders: () => folders.concat(new URLSearchParams(location.search).get("trash") ? [{ id: 99, accountId: 1, parentId: null, name: "Trash", role: "trash", remotePath: "Trash", favorite: false, sortOrder: 9, unread: 0, total: 0, size: 0 }] : []),
     list_accounts: () => allAccounts,
@@ -147,7 +164,7 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     move_code: () => { const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"; let x = 7; const r = () => abc[(x = (x * 1103515245 + 12345) % 2147483648) % 64]; return Array.from({ length: 9 }, (_, i) => `TMRT1:beef:${i + 1}:9:${Array.from({ length: i === 8 ? 130 : 420 }, r).join("")}`); },
     move_read: ({ pieces }) => { window.__pieces = pieces; return [["test@gmail.com", "me@outlook.com"], []]; },
     // records kept in memory only for calendars and events (other kinds stay empty, as before)
-    list_records: ({ kind }) => (["calendar", "event", "task", "snippet", "contact", "book", "filter", "invite", "search", "note", "quickstep", "blocked"].includes(kind) && (window.__kinds || kind !== "filter") ? records.filter((r) => r.kind === kind) : []),
+    list_records: ({ kind }) => (kind === "tag" ? window.__tags || [] : ["calendar", "event", "task", "snippet", "contact", "book", "filter", "invite", "search", "note", "quickstep", "blocked"].includes(kind) && (window.__kinds || kind !== "filter") ? records.filter((r) => r.kind === kind) : []),
     save_record: ({ rec }) => {
       if (!["calendar", "event", "task", "snippet", "contact", "book", "invite", "search", "note", "quickstep", ...(window.__kinds || [])].includes(rec.kind)) return 0;
       if (rec.id) { const i = records.findIndex((r) => r.id === rec.id); if (i >= 0) records[i] = rec; return rec.id; }

@@ -454,6 +454,7 @@ pub fn run() {
             commands::import_eml,
             commands::write_text_file,
             commands::open_external,
+            commands::rate_tamurt,
             send::save_draft,
             send::save_template,
             send::send_message,

@@ -120,7 +120,7 @@ function DeviceSync() {
     try {
       await api.syncBegin(account, withCode, fresh);
       setAsking(false); setCode(""); load();
-      if (withCode) app.toast("This device now has the same settings as the others.", "ok"); else app.openDialog("syncCode");
+      if (withCode) app.toast("This device now has the same notes and settings as the others.", "ok"); else app.openDialog("syncCode");
     } catch (e) {
       const why = errText(e);
       if (why === "exists") { setAsking(true); setProblem("Another device already keeps its settings in this mailbox. Enter its code to join it."); } else setProblem(why);
@@ -132,7 +132,7 @@ function DeviceSync() {
   const ago = s.last ? Math.round((Date.now() - s.last) / 60_000) : -1;
   return <>
     <h3>Same on all my devices</h3>
-    <p className="muted small">Tags, filters, signatures, snippets, quick steps, notes, blocked senders and most settings stay the same on your computer and phone. They are kept encrypted in your own mailbox, and only your devices can open them. Passwords are never included.</p>
+    <p className="muted small">Notes, tags, filters, signatures, snippets, quick steps, snoozed emails, blocked senders and most settings stay the same on your computer and phone. They are kept encrypted in your own mailbox, and only your devices can open them. Passwords are never included.</p>
     {s.on ? <>
       <div className="sync-now" role="status">{problem ? <span className="danger-text">{problem}</span> : <span><Check size={14} /> On, kept in {app.accountOf(s.accountId)?.name || "a removed account"}{ago >= 0 && `. Last checked ${ago < 1 ? "just now" : `${count(ago, "minute")} ago`}`}</span>}</div>
       <div className="btn-row">

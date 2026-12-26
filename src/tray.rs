@@ -12,10 +12,11 @@ use tauri_plugin_notification::NotificationExt;
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Tamurt", true, None::<&str>)?;
     let write = MenuItem::with_id(app, "write", "Write a new email", true, None::<&str>)?;
+    let note = MenuItem::with_id(app, "note", "Quick note", true, None::<&str>)?;
     let check = MenuItem::with_id(app, "check", "Check for new mail", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Tamurt", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &write, &check, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &write, &note, &check, &sep, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Tamurt")
         .menu(&menu)
@@ -25,6 +26,15 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             "write" => {
                 show(app);
                 let _ = app.emit("tray-write", ());
+            }
+            "note" => {
+                // a small window of its own: the main one stays where it is
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::own_windows::open_own_window(app, "Quick note".into(), serde_json::json!({ "kind": "note" })).await {
+                        eprintln!("quick note: {e}");
+                    }
+                });
             }
             "check" => {
                 crate::net::wake_all();

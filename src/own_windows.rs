@@ -16,13 +16,14 @@ fn with_shown<T>(f: impl FnOnce(&mut HashMap<String, Value>) -> T) -> T {
     f(SHOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
 }
 
-/// Opens a window for `what`: {kind: "message", id} or {kind: "compose", init}. An email that
-/// already has one comes to the front instead.
+/// Opens a window for `what`: {kind: "message", id}, {kind: "compose", init} or {kind: "note"}, a
+/// small one for a quick note. An email that already has one comes to the front instead.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn open_own_window(app: AppHandle, title: String, what: Value) -> R<()> {
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
-    let same = with_shown(|m| m.iter().find(|(_, v)| what["kind"] == "message" && v["kind"] == "message" && v["id"] == what["id"]).map(|(k, _)| k.clone()));
+    let small = what["kind"] == "note";
+    let same = with_shown(|m| m.iter().find(|(_, v)| (what["kind"] == "message" && v["kind"] == "message" && v["id"] == what["id"]) || (small && v["kind"] == "note")).map(|(k, _)| k.clone()));
     if let Some(w) = same.and_then(|l| app.get_webview_window(&l)) {
         let _ = w.unminimize();
         let _ = w.show();
@@ -33,11 +34,13 @@ pub async fn open_own_window(app: AppHandle, title: String, what: Value) -> R<()
     with_shown(|m| m.insert(label.clone(), what));
     let mut b = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("index.html?own={label}").into()))
         .title(title)
-        .inner_size(920.0, 760.0)
-        .min_inner_size(520.0, 420.0)
+        .inner_size(if small { 420.0 } else { 920.0 }, if small { 360.0 } else { 760.0 })
+        .min_inner_size(if small { 320.0 } else { 520.0 }, if small { 260.0 } else { 420.0 })
         .additional_browser_args(BROWSER_ARGS);
     // beside the main window, each one a little further
-    if let Some(main) = app.get_webview_window("main") {
+    if small {
+        b = b.center();
+    } else if let Some(main) = app.get_webview_window("main") {
         if let (Ok(p), Ok(s)) = (main.outer_position(), main.scale_factor()) {
             if main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false) {
                 let p = p.to_logical::<f64>(s);
@@ -91,7 +94,7 @@ pub fn show_main(app: AppHandle) {
 /// True when the close button was pressed on a draft's window: the page asks what to do with it.
 #[cfg(desktop)]
 pub fn ask_before_close(window: &tauri::Window) -> bool {
-    let draft = with_shown(|m| m.get(window.label()).is_some_and(|v| v["kind"] == "compose"));
+    let draft = with_shown(|m| m.get(window.label()).is_some_and(|v| v["kind"] == "compose" || v["kind"] == "note"));
     draft && tauri::Emitter::emit_to(window, window.label(), "own-close", ()).is_ok()
 }
 

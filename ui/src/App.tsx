@@ -3,7 +3,7 @@ import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, SlidersHorizontal, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, Hourglass, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, Hourglass, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote, StickyNote } from "lucide-react";
 import { api, errText, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -20,6 +20,9 @@ import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, EventView, 
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
 import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialog, RestoreDialog, StartNews } from "./components/Safety";
+import { newNoteTab, NoteLinkDialog, NotesTab, openNote, sharedNote } from "./components/Notes";
+import { noteGist, noteName, searchNotes, useNotes } from "./notes";
+import { Survey, useSurvey } from "./components/Survey";
 import { PersonTab } from "./components/Person";
 import { SpaceTab } from "./components/SpaceCleaner";
 import { AdvancedSearchDialog, Marked, plainWords, SearchTab, useSavedSearches } from "./components/Search";
@@ -40,16 +43,19 @@ import { listen } from "@tauri-apps/api/event";
 import { AppLock, CommandPalette, FilesTab, PickTimeDialog, SnoozedTab, SubscriptionsTab, TimedEvents, WaitingTab } from "./components/Productivity";
 
 const TAB_ICON: Record<string, React.ReactNode> = {
-  mail: <Mail size={15} />, message: <MessageSquare size={15} />, search: <Search size={15} />, addressbook: <BookUser size={15} />,
+  notes: <StickyNote size={15} />, mail: <Mail size={15} />, message: <MessageSquare size={15} />, search: <Search size={15} />, addressbook: <BookUser size={15} />,
   calendar: <CalendarDays size={15} />, tasks: <ListTodo size={15} />, settings: <Gear size={15} />, accountSettings: <UserCog size={15} />, source: <FileCode size={15} />,
   snoozed: <AlarmClock size={15} />, waiting: <Hourglass size={15} />, subscriptions: <MailMinus size={15} />, files: <Paperclip size={15} />, person: <UserRound size={15} />, space: <HardDrive size={15} />,
 };
+
+/** The parts of Tamurt that have a place of their own; everything else is a tab. */
+const SPACES = ["calendar", "addressbook", "tasks", "notes", "settings"];
 
 function useSpaces() {
   const app = useApp();
   return (kind: string) => {
     // Settings opens on its first page, not where it was left
-    const titles: Record<string, string> = { mail: "Mail", addressbook: "Address Book", calendar: "Calendar", tasks: "Tasks", settings: "Settings" };
+    const titles: Record<string, string> = { mail: "Mail", addressbook: "Address Book", calendar: "Calendar", tasks: "Tasks", notes: "Notes", settings: "Settings" };
     if (kind === "mail") app.selectTab("mail");
     else app.openTab({ id: kind, kind: kind as any, title: titles[kind] });
   };
@@ -62,6 +68,8 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
   const [people, setPeople] = useState<{ name: string; email: string }[]>([]);
   const [msgs, setMsgs] = useState<SearchHit[]>([]);
   const saves = useSavedSearches();
+  const notes = useNotes();
+  const inNotes = q.trim() ? searchNotes(notes.filter((n) => !n.deleted), q, (k) => app.tags.find((t) => t.key === k)?.name || "").slice(0, 4) : [];
   useEffect(() => {
     if (!q.trim()) { setPeople([]); setMsgs([]); return; }
     const t = setTimeout(() => {
@@ -74,7 +82,7 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
   return (
     <div className="global-search">
       <Search size={14} />
-      <input ref={inputRef} value={q} placeholder="Search all mail and files" aria-label="Search all mail and files" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+      <input ref={inputRef} value={q} placeholder="Search mail, files and notes" aria-label="Search mail, files and notes" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => { if (e.key === "Enter") go(q); if (e.key === "Escape") { setQ(""); inputRef.current?.blur(); } }} />
       {q ? <button className="icon-btn tiny" onClick={() => setQ("")}><X size={14} /></button> : <span className="gs-key">{keysOf("search")[0]}</span>}
       {open && !q.trim() && (saves.saved.length > 0 || saves.recent.length > 0) && (
@@ -90,6 +98,8 @@ function GlobalSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement
           <div className="gs-item strong" onMouseDown={() => go(q)}><Search size={13} /> Search messages for "{q}"</div>
           {people.length > 0 && <div className="gs-label">People</div>}
           {people.map((p) => <div key={p.email} className="gs-item" onMouseDown={() => go(p.email)}><BookUser size={13} /> {p.name} <span className="muted small">{p.email}</span></div>)}
+          {inNotes.length > 0 && <div className="gs-label">Notes</div>}
+          {inNotes.map((n) => <div key={n.sid} className="gs-item" onMouseDown={() => { openNote(app, n.sid); setQ(""); }}><StickyNote size={13} /> <span className="ellipsis">{noteName(n)} <span className="muted small">{noteGist(n)}</span></span></div>)}
           {msgs.length > 0 && <div className="gs-label">Messages</div>}
           {msgs.map((m) => <div key={m.id} className="gs-item" onMouseDown={() => { app.openTab({ kind: "message", title: m.subject || "(no subject)", params: { id: m.id } }); setQ(""); }}><Mail size={13} /> <span className="ellipsis"><Marked text={m.subject || "(no subject)"} words={plainWords(q)} /></span> <span className="muted small">{m.fromName}</span></div>)}
         </div>
@@ -118,6 +128,8 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "dav": return <DavDialog {...p} onClose={close} />;
     case "davChange": return <DavChangeDialog {...p} onClose={close} />;
     case "webCalendar": return <WebCalendarDialog onClose={close} />;
+    case "noteLink": return <NoteLinkDialog sid={p.sid} onClose={close} />;
+    case "survey": return <Survey {...p} onClose={close} />;
     case "task": return <TaskDialog task={p.task} onClose={close} />;
     case "prompt": return <PromptDialog {...p} onClose={close} />;
     case "confirm": return <ConfirmDialog {...p} onClose={() => { p.onClose?.(); close(); }} />;
@@ -168,6 +180,7 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "addressbook": return <AddressBookTab />;
     case "calendar": return <CalendarTab />;
     case "tasks": return <TasksTab />;
+    case "notes": return <NotesTab params={tab.params} active={active} />;
     case "settings": return <SettingsTab params={tab.params} />;
     case "source": return <SourceTab params={tab.params} />;
     case "snoozed": return <SnoozedTab />;
@@ -206,6 +219,8 @@ export default function App() {
     const take = () => api.takeShared().then((sh) => {
       if (!sh) return;
       if (sh.openCalendar) { openSpace("calendar"); return; }
+      if (sh.openNote) { openNote(app, sh.openNote); return; }
+      if (sh.note) { sharedNote(app, sh).catch((e) => app.toast(errText(e), "error")); return; }
       if (sh.openMessage) { api.message(sh.openMessage).then((m) => { app.focusMessage(m.folderId, m.id); if (sh.reply) app.openCompose(buildReply(app, m, "reply")); }).catch(() => app.toast("That email isn't here any more. It was moved or deleted on another device.")); return; }
       actions.newMessageWith({ to: sh.to, cc: sh.cc, bcc: sh.bcc, subject: sh.subject, text: sh.text, attachments: sh.files });
       if (sh.skipped.length) app.toast(`Not attached (larger than 25 MB or unreadable): ${sh.skipped.join(", ")}`, "error");
@@ -213,14 +228,15 @@ export default function App() {
     take();
     const off = listen("mail-link", take);
     const off2 = listen("open-calendar", () => openSpace("calendar"));
+    const off3 = listen<string>("open-note", (e) => openNote(app, e.payload));
     const onShow = () => { if (document.visibilityState === "visible") setTimeout(take, 150); };
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("focus", onShow);
-    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); off2.then((f) => f()).catch(() => {}); };
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); off2.then((f) => f()).catch(() => {}); off3.then((f) => f()).catch(() => {}); };
   }, [!!app.boot, app.accounts.some((a) => a.kind !== "local")]);
   setMotion(app.setting<string>("app.motion") || "full");
   // Android's Back: from another page to Mail, from an opened page to the one before it
-  useBack(phone && app.active !== "mail", () => (["calendar", "addressbook", "tasks", "settings"].includes(app.space()) ? app.selectTab("mail") : app.closeTab(app.active)), LEVEL.page);
+  useBack(phone && app.active !== "mail", () => (SPACES.includes(app.space()) ? app.selectTab("mail") : app.closeTab(app.active)), LEVEL.page);
   // the keyboard is open when the page is much shorter than it was; the bottom bar makes room for it
   const [keyboard, setKeyboard] = useState(false);
   useEffect(() => {
@@ -264,7 +280,7 @@ export default function App() {
     if (!what || opened.current || !app.accounts.length) return;
     opened.current = true;
     const [kind, arg] = what.split(":");
-    if (["addressbook", "calendar", "tasks", "settings"].includes(kind)) openSpace(kind);
+    if (SPACES.includes(kind)) openSpace(kind);
     else if (kind === "accountSettings") app.openTab({ id: "accountSettings", kind: "accountSettings", title: "Account Settings" });
     else if (kind === "compose") actions.newMessage(undefined, arg ? [arg] : []);
     else if (kind === "reply") { const id = Number(arg); if (id) actions.reply(id, "all"); }
@@ -275,6 +291,14 @@ export default function App() {
     else if (kind === "today") app.setSetting("view.todayPane", true);
     else if (kind === "message" && arg) app.openTab({ kind: "message", title: "Message", params: { id: Number(arg) } });
   }, [app.boot, app.accounts]);
+
+  // one time: the bar of a phone that was arranged before Notes existed gets it, if there is room
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot || app.setting<boolean>("phone.hasNotes")) return;
+    const bar = app.boot.settings["phone.tabs"] as string[] | undefined;
+    if (bar && !bar.includes("notes") && bar.length < 5) app.setSetting("phone.tabs", [...bar, "notes"]);
+    app.setSetting("phone.hasNotes", true);
+  }, [app.boot]);
 
   // one time: move existing installs to the Outlook-style list (list on the left, message on the right)
   useEffect(() => {
@@ -308,6 +332,8 @@ export default function App() {
     return () => { clearTimeout(t); cancelAnimationFrame(raf); };
   }, [app.boot]);
 
+  useSurvey(phone);
+
   const importEml = async () => {
     const files = await pickFile(".eml,message/rfc822", true);
     const folderId = current.folderIds[0] || app.folders.find((f) => f.role === "inbox")?.id;
@@ -332,6 +358,7 @@ export default function App() {
         { label: "Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
         { label: "Event", shortcut: "Ctrl+I", onClick: () => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }) },
         { label: "Task", shortcut: "Ctrl+D", onClick: () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }) },
+        { label: "Note", shortcut: "Ctrl+Alt+N", onClick: () => newNoteTab(app) },
         { label: "Address Book Contact", onClick: () => openSpace("addressbook") },
         { separator: true },
         { label: "Existing Mail Account...", onClick: () => app.openDialog("accountWizard") },
@@ -406,6 +433,7 @@ export default function App() {
       { label: "Address Book", shortcut: "Ctrl+2", onClick: () => openSpace("addressbook") },
       { label: "Calendar", shortcut: "Ctrl+3", onClick: () => openSpace("calendar") },
       { label: "Tasks", shortcut: "Ctrl+4", onClick: () => openSpace("tasks") },
+      { label: "Notes", shortcut: "Ctrl+6", onClick: () => openSpace("notes") },
       { label: "Settings", shortcut: "Ctrl+5", onClick: () => openSpace("settings") },
       { separator: true },
       { label: "Next Message", shortcut: "F", onClick: () => doKey("next") },
@@ -488,7 +516,7 @@ export default function App() {
       const does: Record<string, () => void> = {
         new: () => actions.newMessage(), check: () => app.getNewMail(null), palette: () => setPalette((v) => !v), search: () => searchRef.current?.focus(), advanced: () => app.openDialog("advancedSearch"),
         nextTab: () => step(1), prevTab: () => step(-1), closeTab: () => app.closeTab(app.active), undo: () => app.undo(),
-        mail: () => openSpace("mail"), contacts: () => openSpace("addressbook"), calendar: () => openSpace("calendar"), tasks: () => openSpace("tasks"), settings: () => openSpace("settings"),
+        mail: () => openSpace("mail"), contacts: () => openSpace("addressbook"), calendar: () => openSpace("calendar"), tasks: () => openSpace("tasks"), notes: () => openSpace("notes"), newNote: () => newNoteTab(app), settings: () => openSpace("settings"),
         event: () => app.openDialog("event", { event: { ...blank, kind: "event" } }), task: () => app.openDialog("task", { task: { ...blank, kind: "task" } }),
         zoomIn: () => zoom(10), zoomOut: () => zoom(-10), zoomReset: () => app.setSetting("view.zoom", 100),
         today: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), offline: () => app.setSetting("app.offline", !offline), help: () => openSettings("shortcuts"),
@@ -559,6 +587,8 @@ export default function App() {
       c("ab", "Go to", "Address Book", () => openSpace("addressbook"), ic(<BookUser size={14} />), "Ctrl+2"),
       c("cal", "Go to", "Calendar", () => openSpace("calendar"), ic(<CalendarDays size={14} />), "Ctrl+3"),
       c("tasks", "Go to", "Tasks", () => openSpace("tasks"), ic(<ListTodo size={14} />), "Ctrl+4"),
+      c("notes", "Go to", "Notes", () => openSpace("notes"), ic(<StickyNote size={14} />), "Ctrl+6"),
+      c("newNote", "Actions", "Write a new note", () => newNoteTab(app), ic(<StickyNote size={14} />), "Ctrl+Alt+N"),
       c("settings", "Go to", "Settings", () => openSpace("settings"), ic(<Gear size={14} />), "Ctrl+5"),
       c("adv", "Actions", "Advanced search", () => app.openDialog("advancedSearch"), ic(<Search size={14} />), "Ctrl+Shift+F"),
       c("offline", "Actions", offline ? "Go online" : "Work offline", () => app.setSetting("app.offline", !offline), ic(offline ? <Wifi size={14} /> : <WifiOff size={14} />)),
@@ -582,6 +612,7 @@ export default function App() {
       { label: "Message", shortcut: "Ctrl+N", onClick: () => actions.newMessage() },
       { label: "Event", onClick: () => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }) },
       { label: "Task", onClick: () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } }) },
+      { label: "Note", shortcut: "Ctrl+Alt+N", onClick: () => newNoteTab(app) },
       { label: "Mail Account...", onClick: () => app.openDialog("accountWizard") },
     ] },
     { separator: true },
@@ -656,12 +687,12 @@ export default function App() {
     );
   }
 
-  // Mail, Calendar, Contacts and Tasks sit under the sidebar of these screens; other screens have them on top
-  const sided = ["calendar", "addressbook", "tasks", "settings"].includes(space) || (space === "mail" && app.setting<boolean>("view.folderPane") && app.setting("view.layout") !== "wide");
-  const mailOn = !["calendar", "addressbook", "tasks", "settings"].includes(space);
+  // Mail, Calendar, Contacts, Tasks and Notes sit under the sidebar of these screens; other screens have them on top
+  const sided = SPACES.includes(space) || (space === "mail" && app.setting<boolean>("view.folderPane") && app.setting("view.layout") !== "wide");
+  const mailOn = !SPACES.includes(space);
   const spaces = app.setting("view.spaces") ? (
     <nav className={"spaces" + (sided ? "" : " on-top")} aria-label="Parts of Tamurt" style={sided ? { width: sideW - 12 } : undefined}>
-      {([["mail", "Mail", <Mail size={19} />, "mail"], ["calendar", "Calendar", <CalendarDays size={19} />, "calendar"], ["addressbook", "Address Book", <BookUser size={19} />, "contacts"], ["tasks", "Tasks", <ListTodo size={19} />, "tasks"]] as [string, string, React.ReactNode, string][]).map(([k, l, ic, key]) => {
+      {([["mail", "Mail", <Mail size={19} />, "mail"], ["calendar", "Calendar", <CalendarDays size={19} />, "calendar"], ["addressbook", "Address Book", <BookUser size={19} />, "contacts"], ["tasks", "Tasks", <ListTodo size={19} />, "tasks"], ["notes", "Notes", <StickyNote size={19} />, "notes"]] as [string, string, React.ReactNode, string][]).map(([k, l, ic, key]) => {
         const on = k === "mail" ? mailOn : space === k;
         return (
           <button key={k} className={"space-btn" + (on ? " on" : "")} title={l + hint(key)} data-space={k} aria-label={l} aria-current={on ? "page" : undefined} onClick={() => openSpace(k)}>
@@ -675,8 +706,8 @@ export default function App() {
   ) : null;
   // an account that could not be reached says so on top, with its reason
   const trouble = app.accounts.some((a) => a.name && app.status.startsWith(`${a.name}: `));
-  // open emails, searches and tools are tabs; Mail comes first. Calendar, Contacts, Tasks and Settings are not tabs.
-  const strip = app.tabs.filter((t) => !["calendar", "addressbook", "tasks", "settings"].includes(t.kind));
+  // open emails, searches and tools are tabs; Mail comes first. Calendar, Contacts, Tasks, Notes and Settings are not tabs.
+  const strip = app.tabs.filter((t) => !SPACES.includes(t.kind));
 
   return (
     <MotionConfig reducedMotion={calm() ? "always" : "never"}>
@@ -764,10 +795,11 @@ export default function App() {
   );
 }
 
-const PHONE_BAR = ["mail", "calendar", "addressbook", "tasks"];
+const PHONE_BAR = ["mail", "calendar", "addressbook", "tasks", "notes"];
 const PHONE_TABS = [
   { key: "mail", label: "Mail", icon: <Mail size={22} /> }, { key: "addressbook", label: "Contacts", icon: <BookUser size={22} /> },
   { key: "calendar", label: "Calendar", icon: <CalendarDays size={22} /> }, { key: "tasks", label: "Tasks", icon: <ListTodo size={22} /> },
+  { key: "notes", label: "Notes", icon: <StickyNote size={22} /> },
   { key: "settings", label: "Settings", icon: <Gear size={22} /> }, { key: "files", label: "Files", icon: <Paperclip size={22} /> },
   { key: "snoozed", label: "Snoozed", icon: <AlarmClock size={22} /> }, { key: "subscriptions", label: "Newsletters", icon: <MailMinus size={22} /> },
   { key: "waiting", label: "Waiting", icon: <Hourglass size={22} /> },

@@ -243,7 +243,7 @@ export function SearchTab({ params, tabId }: { params?: any; tabId: string }) {
       <div className="search-tab">
         <div className="m3-headwrap"><div className="m3-headrow"><div className="m3-pill-search typing">
           <button className="m3-icon" title="Back" onClick={() => app.closeTab(tabId)}><ArrowLeft size={22} /></button>
-          <input ref={input} enterKeyHint="search" autoCapitalize="none" placeholder="Search all mail and files" value={text} onChange={(e) => setText(e.target.value)} />
+          <input ref={input} enterKeyHint="search" autoCapitalize="none" placeholder="Search mail, files and notes" value={text} onChange={(e) => setText(e.target.value)} />
           {text && <button className="m3-icon" title="Clear" onClick={() => setText("")}><X size={20} /></button>}
         </div></div></div>
         <div className="phone-body"><PhoneSearch text={text} setText={setText} onOpen={(m) => app.openTab({ kind: "message", title: m.subject, params: { id: m.id } })} /></div>

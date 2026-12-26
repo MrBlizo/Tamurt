@@ -610,7 +610,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                 <div className={"m3-pill-search" + (searching ? " typing" : "")} onClick={startSearch}>
                   {searching && <button className="m3-icon" title="Close search" onClick={(e) => { e.stopPropagation(); endSearch(); }}><ArrowLeft size={22} /></button>}
                   {searching
-                    ? <input autoFocus enterKeyHint="search" autoCapitalize="none" placeholder="Search all mail and files" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
+                    ? <input autoFocus enterKeyHint="search" autoCapitalize="none" placeholder="Search mail, files and notes" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
                     : <span className="m3-pill-text">Search mail</span>}
                   {searching && query && <button className="m3-icon" title="Clear" onClick={(e) => { e.stopPropagation(); setQuery(""); }}><X size={20} /></button>}
                 </div>

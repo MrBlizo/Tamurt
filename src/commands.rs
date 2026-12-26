@@ -1326,6 +1326,15 @@ pub fn write_text_file(name: String, content: String) -> R<String> {
     crate::saves::save(&name, mime, content.as_bytes(), false, false)
 }
 
+/// Opens Tamurt's page in the Microsoft Store where it can be rated (only its own Store build asks).
+#[tauri::command]
+pub fn rate_tamurt() -> R<()> {
+    #[cfg(windows)]
+    return crate::mailto::open_settings_page("ms-windows-store://review/?ProductId=9PMQDTLJNLTZ").map_err(|_| "The Microsoft Store did not open. Open it yourself and search for Tamurt.".into());
+    #[cfg(not(windows))]
+    Err("Tamurt can only be rated in the Microsoft Store on Windows.".into())
+}
+
 #[tauri::command]
 pub fn open_external(url: String) -> R<()> {
     if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) {
@@ -1678,6 +1687,11 @@ pub struct Shared {
     /// an event reminder was tapped: show the calendar
     #[serde(rename = "openCalendar")]
     pub open_calendar: bool,
+    /// a note's reminder was tapped: show that note
+    #[serde(rename = "openNote")]
+    pub open_note: String,
+    /// shared to "Note in Tamurt": it becomes a note, not an email
+    pub note: bool,
 }
 
 /// Android's Share > Tamurt, and mailto: links on Android and Windows: what came in since the last call, once.
@@ -1697,7 +1711,7 @@ fn read_shared(json: &str) -> Shared {
     use base64::Engine;
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let strs = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    let mut out = Shared { to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), reply: v["reply"].as_bool().unwrap_or(false), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
+    let mut out = Shared { open_note: v["openNote"].as_str().unwrap_or("").into(), note: v["note"].as_bool().unwrap_or(false), to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), reply: v["reply"].as_bool().unwrap_or(false), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
     for f in v["files"].as_array().into_iter().flatten() {
         let (path, name) = (f["path"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file").to_string());
         match std::fs::read(path) {

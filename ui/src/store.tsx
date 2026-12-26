@@ -88,10 +88,10 @@ export const DEFAULTS: Record<string, any> = {
   "lock.minutes": 10,
   "app.closeToTray": true,
   "app.motion": "full",
-  "phone.tabs": ["mail", "calendar", "addressbook", "tasks"],
+  "phone.tabs": ["mail", "calendar", "addressbook", "tasks", "notes"],
 };
 
-export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "settings" | "accountSettings" | "source" | "snoozed" | "waiting" | "subscriptions" | "files" | "person" | "space";
+export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "notes" | "settings" | "accountSettings" | "source" | "snoozed" | "waiting" | "subscriptions" | "files" | "person" | "space";
 export interface Tab { id: string; kind: TabKind; title: string; params?: any }
 export interface Toast { id: number; text: string; kind?: "info" | "error" | "ok"; action?: { label: string; run: () => void } }
 export interface Dialog { kind: string; props?: any }
