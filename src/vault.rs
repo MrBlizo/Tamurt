@@ -363,7 +363,7 @@ pub fn make_backup(c: &Connection, dest: &Path, password: &str, whole: bool) -> 
             // an empty file first, then the same tables Tamurt makes on a new device
             c.execute_batch("CREATE TABLE copy.backup_new(x); DROP TABLE copy.backup_new;").map_err(err)?;
             db::migrate(&open_with(dest, password)?)?;
-            for t in ["accounts", "folders", "records", "settings", "junk_tokens", "pop_seen"] {
+            for t in ["accounts", "folders", "records", "note_pics", "settings", "junk_tokens", "pop_seen"] {
                 copy_rows(c, "main", "copy", t, "")?;
             }
             copy_rows(c, "main", "copy", "messages", &format!("WHERE {ONLY_HERE}"))?;

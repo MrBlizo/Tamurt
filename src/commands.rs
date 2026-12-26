@@ -1439,6 +1439,7 @@ pub fn pgp_status(from: String, recipients: Vec<String>) -> serde_json::Value {
 pub fn snooze(state: State<AppState>, ids: Vec<i64>, until: i64) -> R<()> {
     let c = conn!(state);
     c.execute(&format!("UPDATE messages SET snooze_until=?1 WHERE id IN ({})", id_list(&ids)), [until.max(0)]).map_err(err)?;
+    crate::setsync::changed();
     Ok(())
 }
 

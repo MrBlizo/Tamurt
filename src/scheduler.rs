@@ -90,6 +90,7 @@ pub fn wake_snoozed(c: &Connection, now: i64) -> R<Vec<Back>> {
         // tell the mail server too: unread again
         let ids: Vec<i64> = rows.iter().map(|b| b.id).collect();
         crate::commands::push_unread(c, &ids);
+        crate::setsync::changed();
     }
     Ok(rows)
 }

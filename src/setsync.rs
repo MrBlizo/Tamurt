@@ -1,4 +1,4 @@
-//! The same tags, filters, signatures, snippets and settings on every device.
+//! The same notes, tags, filters, signatures, snippets and settings on every device.
 //!
 //! They lie encrypted in a folder of the person's own mailbox that Tamurt hides, so no other
 //! service is involved and the mail provider can't read them. The key never leaves the devices:
@@ -26,22 +26,27 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
 pub const FOLDER: &str = "Tamurt settings";
+/// The pictures of notes, each an encrypted email of its own. They stand apart because Tamurt up
+/// to 2.0 reads everything in the first folder as settings.
+const PICTURES: &str = "Tamurt pictures";
+const SUBJECT: &str = "Tamurt settings (please keep)";
+const PICTURE_SUBJECT: &str = "Tamurt picture (please keep)";
 const MARK: &str = "@settings.tamurt.app>";
 /// Emails snoozed until here are Tamurt's own and are never shown (Gmail repeats them in All Mail).
 pub const HIDDEN: i64 = 8_000_000_000_000_000;
 const DAY: i64 = 86_400_000;
 
 /// What is the same on every device. Sizes of panes, the theme and windows belong to one device.
-const SETTINGS: [&str; 40] = [
+const SETTINGS: [&str; 41] = [
     "app.accent", "view.threaded", "view.newestFirst", "view.actions", "view.actionWords", "view.bodyAs", "view.dateFormat", "read.markRead", "read.markReadDelay", "read.closeOnMove", "read.plainMono",
     "notify.quiet", "notify.primaryOnly", "notify.showPreview", "compose.html", "compose.font", "compose.color", "compose.replyPosition", "compose.sigBelowQuote", "compose.forwardAs",
     "compose.autocomplete", "compose.collectAddresses", "compose.spellcheck", "compose.attachReminder", "compose.attachKeywords", "compose.autosaveMinutes", "compose.undoSeconds",
     "privacy.remoteContent", "privacy.remoteAllowed", "privacy.scamDetect", "privacy.trackers", "junk.trustContacts", "cal.weekStart", "cal.weekNumbers", "cal.dayStart", "cal.dayEnd", "cal.defaultLength",
-    "cal.defaultReminder", "cal.reminderSound", "keys.custom",
+    "cal.defaultReminder", "cal.reminderSound", "keys.custom", "survey.done",
 ];
 /// Records without a name of their own that all devices agree on carry this one.
 const NAMELESS: [&str; 3] = ["filter", "snippet", "quickstep"];
-const KINDS: [&str; 8] = ["tag", "blocked", "search", "note", "identity", "filter", "snippet", "quickstep"];
+const KINDS: [&str; 10] = ["tag", "blocked", "search", "note", "page", "followup", "identity", "filter", "snippet", "quickstep"];
 const SEP: char = '\t';
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -49,6 +54,14 @@ pub struct Entry {
     /// null: it was deleted
     pub v: Value,
     pub t: i64,
+    /// a note: the time of the version it was made from, to notice two that were made of the same one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p: Option<i64>,
+}
+impl Entry {
+    fn new(v: Value, t: i64) -> Self {
+        Self { v, t, p: None }
+    }
 }
 pub type Doc = BTreeMap<String, Entry>;
 
@@ -113,20 +126,29 @@ fn cipher(code: &str) -> R<Aes256Gcm> {
 }
 const ABOUT: &[u8] = b"tamurt settings 1";
 
+fn seal(code: &str, data: &[u8], about: &[u8]) -> R<Vec<u8>> {
+    let nonce: [u8; 12] = rand::random();
+    let sealed = cipher(code)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: data, aad: about }).map_err(err)?;
+    Ok([nonce.as_slice(), &sealed].concat())
+}
+
+/// None: written with another code, or damaged.
+fn unseal(code: &str, data: &[u8], about: &[u8]) -> R<Option<Vec<u8>>> {
+    if data.len() < 28 {
+        return Ok(None);
+    }
+    Ok(cipher(code)?.decrypt(Nonce::from_slice(&data[..12]), Payload { msg: &data[12..], aad: about }).ok())
+}
+
 fn lock(code: &str, doc: &Doc) -> R<Vec<u8>> {
     let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
     z.write_all(&serde_json::to_vec(&json!({"v": 1, "entries": doc})).map_err(err)?).map_err(err)?;
-    let nonce: [u8; 12] = rand::random();
-    let sealed = cipher(code)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: &z.finish().map_err(err)?, aad: ABOUT }).map_err(err)?;
-    Ok([nonce.as_slice(), &sealed].concat())
+    seal(code, &z.finish().map_err(err)?, ABOUT)
 }
 
 /// None: written with another code.
 fn unlock(code: &str, data: &[u8]) -> R<Option<Doc>> {
-    if data.len() < 28 {
-        return Ok(None);
-    }
-    let Ok(z) = cipher(code)?.decrypt(Nonce::from_slice(&data[..12]), Payload { msg: &data[12..], aad: ABOUT }) else { return Ok(None) };
+    let Some(z) = unseal(code, data, ABOUT)? else { return Ok(None) };
     let mut text = String::new();
     flate2::read::DeflateDecoder::new(&z[..]).take(60_000_000).read_to_string(&mut text).map_err(err)?;
     let v: Value = serde_json::from_str(&text).map_err(err)?;
@@ -139,13 +161,13 @@ fn unlock(code: &str, data: &[u8]) -> R<Option<Doc>> {
 const BEGIN: &str = "-----BEGIN TAMURT SETTINGS-----";
 const END: &str = "-----END TAMURT SETTINGS-----";
 
-fn envelope(acc: &Account, sealed: &[u8]) -> Vec<u8> {
+fn envelope(acc: &Account, sealed: &[u8], subject: &str, name: &str) -> Vec<u8> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let b64 = STANDARD.encode(sealed);
     let lines: Vec<&str> = b64.as_bytes().chunks(76).map(|c| std::str::from_utf8(c).unwrap_or("")).collect();
     format!(
-        "From: Tamurt <{0}>\r\nTo: <{0}>\r\nSubject: Tamurt settings (please keep)\r\nDate: {1}\r\nMessage-ID: <{2:016x}{MARK}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=us-ascii\r\nContent-Transfer-Encoding: 7bit\r\n\r\nTamurt keeps your tags, filters, signatures and settings here, encrypted,\r\nso they are the same on all your devices. You can turn this off in Tamurt.\r\n\r\n{BEGIN}\r\n{3}\r\n{END}\r\n",
-        acc.email, chrono::Utc::now().to_rfc2822(), rand::random::<u64>(), lines.join("\r\n")
+        "From: Tamurt <{0}>\r\nTo: <{0}>\r\nSubject: {subject}\r\nDate: {1}\r\nMessage-ID: <{name}{MARK}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=us-ascii\r\nContent-Transfer-Encoding: 7bit\r\n\r\nTamurt keeps your notes, tags, filters, signatures and settings here, encrypted,\r\nso they are the same on all your devices. You can turn this off in Tamurt.\r\n\r\n{BEGIN}\r\n{2}\r\n{END}\r\n",
+        acc.email, chrono::Utc::now().to_rfc2822(), lines.join("\r\n")
     )
     .into_bytes()
 }
@@ -190,7 +212,7 @@ fn places(c: &Connection) -> R<Places> {
 /// The account an entry belongs to, if it belongs to one.
 fn account_of(key: &str) -> Option<&str> {
     let mut w = key.split(SEP);
-    matches!(w.next()?, "filter" | "identity" | "color").then(|| w.next()).flatten()
+    matches!(w.next()?, "filter" | "identity" | "color" | "snooze" | "followup").then(|| w.next()).flatten()
 }
 
 /// A folder's number means nothing on another device: its account and path do.
@@ -249,6 +271,7 @@ fn key_of(p: &Places, r: &Record) -> Option<String> {
         "blocked" => format!("blocked{SEP}{}", s("address")?.to_lowercase()),
         "search" => format!("search{SEP}{}", s("text")?),
         "note" => format!("note{SEP}{}", s("messageId")?),
+        "followup" => format!("followup{SEP}{}{SEP}{}", p.by_id.get(&r.parent_id)?, s("messageId")?),
         "identity" => format!("identity{SEP}{}{SEP}{}", p.by_id.get(&r.parent_id)?, s("email")?.to_lowercase()),
         "filter" => format!("filter{SEP}{}{SEP}{}", p.by_id.get(&r.parent_id)?, s("sid")?),
         k => format!("{k}{SEP}{}", s("sid")?),
@@ -266,6 +289,7 @@ fn all_records(c: &Connection) -> R<Vec<Record>> {
 /// Gives nameless records their name; a copy that was made of one gets a new one. Filters whose
 /// folder was not here yet find it as soon as it is.
 fn tidy(c: &Connection, p: &Places) -> R<()> {
+    crate::notes::move_in(c)?;
     let mut seen = BTreeSet::new();
     for mut r in all_records(c)?.into_iter().filter(|r| NAMELESS.contains(&r.kind.as_str())) {
         let had = r.data.clone();
@@ -294,7 +318,19 @@ fn collect(c: &Connection, p: &Places) -> R<BTreeMap<String, Value>> {
             out.insert(format!("color{SEP}{mail}"), v.clone());
         }
     }
+    // emails put aside until a day; those that come back are told by leaving it out
+    let mut st = c.prepare_cached("SELECT account_id, message_id, snooze_until FROM messages WHERE snooze_until>0 AND snooze_until<?1 AND message_id<>''").map_err(err)?;
+    let put_aside = st.query_map([HIDDEN], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(err)?;
+    for (acc, mid, until) in put_aside.flatten() {
+        if let Some(mail) = p.by_id.get(&acc) {
+            out.insert(format!("snooze{SEP}{mail}{SEP}{mid}"), json!(until));
+        }
+    }
     for r in all_records(c)? {
+        // an email that was answered waits no more, on any device
+        if r.kind == "followup" && r.data["done"] == true {
+            continue;
+        }
         if let Some(k) = key_of(p, &r) {
             // the first of two that say the same
             out.entry(k).or_insert_with(|| to_share(c, p, &r.kind, r.data));
@@ -316,12 +352,27 @@ fn put(c: &Connection, p: &Places, key: &str, v: &Value) -> R<()> {
             if v.is_null() { m.remove(&id.to_string()); } else { m.insert(id.to_string(), v.clone()); }
             db::set_setting(c, "accounts.colors", &Value::Object(m))
         }
+        "snooze" => {
+            let Some((mail, mid)) = rest.split_once(SEP) else { return Ok(()) };
+            // a time that has passed is not worth waking an email for a second time
+            let until = v.as_i64().filter(|t| *t > db::now_ms()).unwrap_or(0);
+            c.execute("UPDATE messages SET snooze_until=?3 WHERE message_id=?1 AND account_id=?2 AND snooze_until<?4", params![mid, p.by_mail.get(mail), until, HIDDEN]).map(|_| ()).map_err(err)
+        }
+        "page" => match (crate::notes::find(c, rest)?, v.is_null()) {
+            (_, true) => crate::notes::erase(c, &[rest.to_string()]),
+            (old, false) => db::save_record(c, &Record { id: old.map_or(0, |r| r.id), kind: "page".into(), parent_id: 0, data: v.clone() }).map(|_| ()),
+        },
         k if KINDS.contains(&k) => {
             let old = db::records(c, k)?.into_iter().find(|r| key_of(p, r).as_deref() == Some(key));
             if v.is_null() {
                 // an account always keeps the address it sends from
                 match old.filter(|r| k != "identity" || r.data["isDefault"] != true) {
-                    Some(r) => c.execute("DELETE FROM records WHERE id=?1", [r.id]).map(|_| ()).map_err(err),
+                    Some(r) => {
+                        if k == "followup" {
+                            crate::waiting::ended(&r);
+                        }
+                        c.execute("DELETE FROM records WHERE id=?1", [r.id]).map(|_| ()).map_err(err)
+                    }
                     None => Ok(()),
                 }
             } else {
@@ -353,15 +404,29 @@ fn later<'a>(a: &'a Entry, b: &'a Entry) -> &'a Entry {
 }
 
 pub fn merge(into: &mut Doc, other: Doc) {
+    let mut copies = vec![];
     for (k, e) in other {
-        match into.get(&k) {
-            Some(mine) if later(mine, &e) == mine => {}
-            _ => {
-                into.insert(k, e);
+        let Some(mine) = into.get(&k) else {
+            into.insert(k, e);
+            continue;
+        };
+        let e_wins = later(mine, &e) != mine;
+        // two devices wrote on from the same version of a note: the text that loses is kept too
+        if k.starts_with(PAGE) && mine.p.is_some() && mine.p == e.p && !mine.v.is_null() && !e.v.is_null() {
+            if let (_, Some(o)) = crate::notes::together(&Value::Null, &mine.v, &e.v, !e_wins) {
+                copies.push((o, mine.t.min(e.t)));
             }
         }
+        if e_wins {
+            into.insert(k, e);
+        }
+    }
+    for (o, t) in copies {
+        into.entry(format!("{PAGE}{}", o["sid"].as_str().unwrap_or(""))).or_insert(Entry::new(o, t));
     }
 }
+
+const PAGE: &str = "page\t";
 
 /// Fields the other devices left empty keep what this one has (a signature written only here).
 fn filled(theirs: &Value, mine: &Value) -> Value {
@@ -396,7 +461,7 @@ pub fn exchange(c: &Connection, theirs: &Doc, join: bool, now: i64) -> R<(Doc, b
         let v = st
             .query_map([], |r| {
                 let read = |t: String| serde_json::from_str(&t).unwrap_or(Value::Null);
-                Ok((r.get(0)?, Base { e: Entry { v: read(r.get(1)?), t: r.get(2)? }, mine: read(r.get(3)?), here: r.get::<_, i64>(4)? != 0 }))
+                Ok((r.get(0)?, Base { e: Entry::new(read(r.get(1)?), r.get(2)?), mine: read(r.get(3)?), here: r.get::<_, i64>(4)? != 0 }))
             })
             .map_err(err)?
             .flatten()
@@ -404,7 +469,7 @@ pub fn exchange(c: &Connection, theirs: &Doc, join: bool, now: i64) -> R<(Doc, b
         v
     };
     let keys: BTreeSet<&String> = local.keys().chain(base.keys()).chain(theirs.keys()).collect();
-    let (mut doc, mut touched) = (Doc::new(), vec![]);
+    let (mut doc, mut touched, mut others) = (Doc::new(), vec![], vec![]);
     for k in keys {
         let mine = local.get(k).cloned().unwrap_or(Value::Null);
         let (b, r) = (base.get(k), theirs.get(k));
@@ -413,18 +478,28 @@ pub fn exchange(c: &Connection, theirs: &Doc, join: bool, now: i64) -> R<(Doc, b
         let after = |e: Option<&Entry>| e.map_or(now, |e| now.max(e.t + 1));
         let own = match b {
             Some(b) if !reachable || !b.here || b.mine == mine => Some(b.e.clone()),
-            Some(b) => Some(Entry { v: mine.clone(), t: after(Some(&b.e)) }),
+            Some(b) => Some(Entry { v: mine.clone(), t: after(Some(&b.e)), p: k.starts_with(PAGE).then_some(b.e.t) }),
             None if !reachable || mine.is_null() => None,
             None if join && r.is_some() => {
                 let r = r.unwrap();
+                if k.starts_with(PAGE) && !r.v.is_null() {
+                    others.extend(crate::notes::together(&Value::Null, &mine, &r.v, false).1);
+                }
                 let both = if k.starts_with("identity") && !r.v.is_null() { filled(&r.v, &mine) } else { r.v.clone() };
-                (both != r.v).then(|| Entry { v: both, t: after(Some(r)) })
+                (both != r.v).then(|| Entry::new(both, after(Some(r))))
             }
-            None => Some(Entry { v: mine.clone(), t: after(r.filter(|r| r.v != mine).or(None)) }),
+            None => Some(Entry::new(mine.clone(), after(r.filter(|r| r.v != mine)))),
         };
         let now_all = match (&own, r) {
             // the same on both sides is no change
             (Some(o), Some(r)) if o.v == r.v => r.clone(),
+            // a note that was changed on both sides since they last agreed
+            (Some(o), Some(r)) if k.starts_with(PAGE) && b.is_some_and(|b| b.e.v != o.v && b.e.v != r.v) => {
+                let was = b.map_or(&Value::Null, |b| &b.e.v);
+                let (v, other) = crate::notes::together(was, &o.v, &r.v, later(o, r) == o);
+                others.extend(other);
+                if v == r.v { r.clone() } else { Entry { v, t: o.t.max(r.t) + 1, p: Some(r.t) } }
+            }
             (Some(o), Some(r)) => later(o, r).clone(),
             (Some(o), None) => o.clone(),
             (None, Some(r)) => r.clone(),
@@ -435,18 +510,28 @@ pub fn exchange(c: &Connection, theirs: &Doc, join: bool, now: i64) -> R<(Doc, b
             tx.execute("DELETE FROM sync_base WHERE key=?1", [k]).map_err(err)?;
             continue;
         }
-        if reachable && now_all.v != mine {
+        // an email that hasn't arrived here yet is put aside when it does
+        let waits = k.starts_with("snooze\t") && !k.rsplit(SEP).next().is_some_and(|m| crate::commands::where_is(&tx, m).is_ok_and(|w| w.is_some()));
+        if reachable && !waits && now_all.v != mine {
             put(&tx, &p, k, &now_all.v)?;
             touched.push(k.clone());
         }
         doc.insert(k.clone(), now_all);
+    }
+    for o in others {
+        let k = format!("{PAGE}{}", o["sid"].as_str().unwrap_or(""));
+        if !doc.contains_key(&k) {
+            put(&tx, &p, &k, &o)?;
+            touched.push(k.clone());
+            doc.insert(k, Entry::new(o, now));
+        }
     }
     // how the new ones read here, so that they are not taken for changes next time
     let after = if touched.is_empty() { local } else { collect(&tx, &p)? };
     for (k, e) in &doc {
         let here = account_of(k).is_none_or(|a| p.by_mail.contains_key(a));
         let mine = after.get(k).cloned().unwrap_or(Value::Null);
-        if base.get(k).is_some_and(|b| b.e == *e && b.mine == mine && b.here == here) {
+        if base.get(k).is_some_and(|b| b.e.v == e.v && b.e.t == e.t && b.mine == mine && b.here == here) {
             continue;
         }
         tx.execute("INSERT OR REPLACE INTO sync_base(key,value,t,mine,here) VALUES (?1,?2,?3,?4,?5)", params![k, e.v.to_string(), e.t, mine.to_string(), here as i64]).map_err(err)?;
@@ -474,11 +559,11 @@ fn same_ones(c: &Connection, p: &Places, theirs: &Doc) -> R<()> {
 // ---------------------------------------------------------------- the mailbox
 
 /// Finds the folder, or makes it. Some servers keep every folder under INBOX.
-fn folder(s: &mut ImapSession, make: bool) -> R<Option<String>> {
+fn folder(s: &mut ImapSession, want: &str, make: bool) -> R<Option<String>> {
     let (mut found, mut delim, mut under) = (None, "/".to_string(), false);
     for n in s.list(None, Some("*")).map_err(err)?.iter() {
         let d = n.delimiter().unwrap_or("/").to_string();
-        if n.name().rsplit(d.as_str()).next() == Some(FOLDER) {
+        if n.name().rsplit(d.as_str()).next() == Some(want) {
             found = Some(n.name().to_string());
         }
         under |= n.name().to_uppercase().starts_with(&format!("INBOX{d}"));
@@ -487,10 +572,10 @@ fn folder(s: &mut ImapSession, make: bool) -> R<Option<String>> {
     if found.is_some() || !make {
         return Ok(found);
     }
-    if s.create(FOLDER).is_ok() {
-        return Ok(Some(FOLDER.into()));
+    if s.create(want).is_ok() {
+        return Ok(Some(want.into()));
     }
-    let path = format!("INBOX{delim}{FOLDER}");
+    let path = format!("INBOX{delim}{want}");
     s.create(&path).map_err(|e| format!("The mail server didn't let Tamurt make a folder for your settings{}: {e}", if under { "" } else { " (or it is full)" }))?;
     Ok(Some(path))
 }
@@ -506,7 +591,7 @@ struct Found {
 }
 
 fn fetch(s: &mut ImapSession, code: &str, make: bool) -> R<Found> {
-    let mut out = Found { path: folder(s, make)?, uids: vec![], doc: Doc::new(), foreign: 0, next: 0 };
+    let mut out = Found { path: folder(s, FOLDER, make)?, uids: vec![], doc: Doc::new(), foreign: 0, next: 0 };
     let Some(path) = &out.path else { return Ok(out) };
     let folder = s.select(path).map_err(err)?;
     out.next = folder.uid_next.unwrap_or(0);
@@ -527,12 +612,12 @@ fn fetch(s: &mut ImapSession, code: &str, make: bool) -> R<Found> {
 }
 
 fn write(s: &mut ImapSession, acc: &Account, code: &str, path: &str, doc: &Doc, old: &[u32]) -> R<()> {
-    s.append(path, &envelope(acc, &lock(code, doc)?)).flag(imap::types::Flag::Seen).finish().map_err(err)?;
+    s.append(path, &envelope(acc, &lock(code, doc)?, SUBJECT, &format!("{:016x}", rand::random::<u64>()))).flag(imap::types::Flag::Seen).finish().map_err(err)?;
     // the new one is there: the ones it was made from can go
-    remove(s, acc, path, old)
+    remove(s, acc, path, old, SUBJECT)
 }
 
-fn remove(s: &mut ImapSession, acc: &Account, path: &str, uids: &[u32]) -> R<()> {
+fn remove(s: &mut ImapSession, acc: &Account, path: &str, uids: &[u32], subject: &str) -> R<()> {
     if uids.is_empty() {
         return Ok(());
     }
@@ -549,7 +634,7 @@ fn remove(s: &mut ImapSession, acc: &Account, path: &str, uids: &[u32]) -> R<()>
         let trash = trash.unwrap_or_else(|| "[Gmail]/Trash".into());
         s.uid_mv(&set, &trash).map_err(err)?;
         s.select(&trash).map_err(err)?;
-        let gone = s.uid_search("SUBJECT \"Tamurt settings (please keep)\"").map_err(err)?;
+        let gone = s.uid_search(format!("SUBJECT \"{subject}\"")).map_err(err)?;
         if gone.is_empty() {
             return Ok(());
         }
@@ -583,6 +668,11 @@ static RESTART: AtomicBool = AtomicBool::new(false);
 
 pub fn changed() {
     CHANGED.store(db::now_ms(), Ordering::Relaxed);
+}
+
+/// A note is written in many small steps: they go out together, some seconds after the last one.
+pub fn note_changed() {
+    CHANGED.store(db::now_ms() + 5000, Ordering::Relaxed);
 }
 
 pub fn setting_changed(key: &str) {
@@ -619,7 +709,76 @@ fn apply(c: &Connection, s: &mut ImapSession, acc: &Account, code: &str, found: 
     }
     db::set_setting(c, "sync.last", &json!(db::now_ms()))?;
     db::set_setting(c, "sync.seen", &json!(found.next))?;
-    Ok(touched)
+    // the text is safe already: a picture that fails is tried again the next time
+    let got = pictures(c, s, acc, code)?;
+    Ok(touched || got)
+}
+
+/// What a picture's email is called: its name in the notes, which only the devices can work out.
+fn picture_name(code: &str, hash: &str) -> R<String> {
+    let d = Sha256::digest([b"tamurt picture name ".as_slice(), &read_code(code)?, hash.as_bytes()].concat());
+    Ok(d.iter().take(16).map(|b| format!("{b:02x}")).collect())
+}
+const PICTURE: &[u8] = b"tamurt picture 1";
+
+/// Puts new pictures into the mailbox, brings those of other devices here, and takes away what
+/// no note shows any more. Returns whether one arrived.
+fn pictures(c: &Connection, s: &mut ImapSession, acc: &Account, code: &str) -> R<bool> {
+    let wanted = crate::notes::wanted(c)?;
+    let here: BTreeMap<String, bool> = {
+        let mut st = c.prepare("SELECT hash, sent FROM note_pics").map_err(err)?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0))).map_err(err)?.flatten().collect();
+        v
+    };
+    let missing: Vec<&String> = wanted.iter().filter(|h| !here.contains_key(*h)).collect();
+    let new: Vec<&String> = here.iter().filter(|(h, sent)| !**sent && wanted.contains(*h)).map(|(h, _)| h).collect();
+    let cleaned = db::get_setting(c, "sync.cleaned").and_then(|v| v.as_i64()).unwrap_or(0);
+    let clean = db::now_ms() - cleaned > 7 * DAY;
+    if missing.is_empty() && new.is_empty() && !clean {
+        return Ok(false);
+    }
+    let Some(path) = folder(s, PICTURES, !new.is_empty())? else { return Ok(false) };
+    s.select(&path).map_err(err)?;
+    let mut there: HashMap<String, u32> = HashMap::new();
+    if s.select(&path).map_err(err)?.exists > 0 {
+        for f in s.uid_fetch("1:*", "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])").map_err(err)?.iter() {
+            let head = f.header().map(|h| String::from_utf8_lossy(h).into_owned()).unwrap_or_default();
+            if let (Some(uid), Some(name)) = (f.uid, head.split('<').nth(1).and_then(|m| m.split('@').next())) {
+                there.insert(name.to_string(), uid);
+            }
+        }
+    }
+    let mut got = false;
+    for h in missing {
+        let Some(uid) = there.get(&picture_name(code, h)?) else { continue };
+        for f in s.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])").map_err(err)?.iter() {
+            let Some(data) = f.body().and_then(inside).map(|b| unseal(code, &b, PICTURE)).transpose()?.flatten() else { continue };
+            if crate::notes::pic_name(&data) == *h {
+                got |= crate::notes::add_pic(c, &data, true, db::now_ms()).is_ok();
+            }
+        }
+    }
+    for h in new {
+        let name = picture_name(code, h)?;
+        if !there.contains_key(&name) {
+            if let Some((_, data)) = crate::notes::pic(c, h)? {
+                s.append(&path, &envelope(acc, &seal(code, &data, PICTURE)?, PICTURE_SUBJECT, &name)).flag(imap::types::Flag::Seen).finish().map_err(err)?;
+            }
+        }
+        c.execute("UPDATE note_pics SET sent=1 WHERE hash=?1", [h]).map_err(err)?;
+    }
+    if clean {
+        // a picture this device has forgotten was not shown by any note for weeks (notes.rs)
+        let known: BTreeSet<String> = wanted.iter().chain(here.keys()).map(|h| picture_name(code, h)).collect::<R<_>>()?;
+        let old: Vec<u32> = there.iter().filter(|(n, _)| !known.contains(*n)).map(|(_, u)| *u).collect();
+        if !old.is_empty() {
+            s.select(&path).map_err(err)?;
+            let days = s.uid_search(format!("BEFORE {}", (chrono::Utc::now() - chrono::Duration::days(60)).format("%d-%b-%Y"))).map_err(err)?;
+            remove(s, acc, &path, &old.into_iter().filter(|u| days.contains(u)).collect::<Vec<_>>(), PICTURE_SUBJECT)?;
+        }
+        db::set_setting(c, "sync.cleaned", &json!(db::now_ms()))?;
+    }
+    Ok(got)
 }
 
 /// Starts it. Without a code: this is the first device, and the answer is the code for the others.
@@ -645,8 +804,9 @@ pub fn begin(c: &Connection, account: i64, code: Option<&str>, fresh: bool) -> R
         let path = found.path.clone().unwrap_or_default();
         s.select(&path).map_err(err)?;
         let all: Vec<u32> = s.uid_search("ALL").map_err(err)?.into_iter().collect();
-        remove(&mut s, &acc, &path, &all)?;
+        remove(&mut s, &acc, &path, &all, SUBJECT)?;
     }
+    c.execute("UPDATE note_pics SET sent=0", []).map_err(err)?;
     apply(c, &mut s, &acc, &own, &found, true)?;
     let _ = s.logout();
     keep(c, account, &own)?;
@@ -659,16 +819,23 @@ pub fn end(c: &Connection, erase: bool) -> R<()> {
     if let (true, Some((id, _))) = (erase, setup(c)) {
         let acc = db::account(c, id)?;
         let mut s = net::imap_connect(c, &acc)?;
-        if let Some(path) = folder(&mut s, false)? {
+        if let Some(path) = folder(&mut s, FOLDER, false)? {
             s.select(&path).map_err(err)?;
             let all: Vec<u32> = s.uid_search("ALL").map_err(err)?.into_iter().collect();
-            remove(&mut s, &acc, &path, &all)?;
+            remove(&mut s, &acc, &path, &all, SUBJECT)?;
+            s.select("INBOX").map_err(err)?;
+            let _ = s.delete(&path);
+        }
+        if let Some(path) = folder(&mut s, PICTURES, false)? {
+            s.select(&path).map_err(err)?;
+            let all: Vec<u32> = s.uid_search("ALL").map_err(err)?.into_iter().collect();
+            remove(&mut s, &acc, &path, &all, PICTURE_SUBJECT)?;
             s.select("INBOX").map_err(err)?;
             let _ = s.delete(&path);
         }
         let _ = s.logout();
     }
-    c.execute("DELETE FROM settings WHERE key IN ('sync.own','sync.last','sync.seen')", []).map_err(err)?;
+    c.execute("DELETE FROM settings WHERE key IN ('sync.own','sync.last','sync.seen','sync.cleaned')", []).map_err(err)?;
     c.execute("DELETE FROM sync_base", []).map_err(err)?;
     Ok(())
 }
@@ -765,7 +932,7 @@ pub fn start(app: AppHandle, path: std::path::PathBuf) {
 /// Waits until another device writes. A server that can't tell is asked every 40 seconds.
 fn listen(c: &Connection, acc: &Account) -> R<bool> {
     let mut s = net::imap_connect(c, acc)?;
-    let Some(path) = folder(&mut s, false)? else { return Ok(false) };
+    let Some(path) = folder(&mut s, FOLDER, false)? else { return Ok(false) };
     let idle = s.capabilities().map(|k| k.has_str("IDLE")).unwrap_or(false);
     let _ = s.logout();
     let stop = || RESTART.load(Ordering::Relaxed);
@@ -837,7 +1004,7 @@ pub fn all_settings(state: State<AppState>) -> R<Map<String, Value>> {
 
 /// The folder of a settings message is never shown.
 pub fn hides(path: &str) -> bool {
-    path == FOLDER || path.ends_with(&format!("/{FOLDER}")) || path.ends_with(&format!(".{FOLDER}"))
+    [FOLDER, PICTURES].iter().any(|f| path == *f || path.ends_with(&format!("/{f}")) || path.ends_with(&format!(".{f}")))
 }
 
 #[cfg(test)]
@@ -897,7 +1064,7 @@ mod tests {
     #[test]
     fn only_the_code_opens_it() {
         let (a, b) = (new_code(), new_code());
-        let doc: Doc = [("set\tx".to_string(), Entry { v: json!("geheim"), t: 5 })].into();
+        let doc: Doc = [("set\tx".to_string(), Entry::new(json!("geheim"), 5))].into();
         let sealed = lock(&a, &doc).unwrap();
         assert!(!sealed.windows(6).any(|w| w == b"geheim"));
         assert_eq!(unlock(&a, &sealed).unwrap(), Some(doc));
@@ -905,7 +1072,7 @@ mod tests {
         let mut bent = sealed.clone();
         bent[20] ^= 1;
         assert_eq!(unlock(&a, &bent).unwrap(), None, "a changed message is not used");
-        let mail = envelope(&Account { email: "me@x.org".into(), ..Default::default() }, &sealed);
+        let mail = envelope(&Account { email: "me@x.org".into(), ..Default::default() }, &sealed, SUBJECT, "12ab");
         assert_eq!(inside(&mail).unwrap(), sealed);
         assert!(is_ours(&net::parse_raw(&mail, 1, 1).unwrap().message_id));
     }
@@ -1056,6 +1223,96 @@ mod tests {
         }
     }
 
+    /// Notes: whatever is written on any device, in any order, is still there in the end.
+    #[test]
+    fn no_text_of_a_note_is_ever_lost() {
+        let now_of = |c: &Connection| crate::notes::list(c).unwrap();
+        for seed in 0..80 {
+            let mut r = StdRng::seed_from_u64(seed);
+            let dev: Vec<Connection> = (0..3).map(|_| device(&["me@x.org"])).collect();
+            let skew = [0i64, r.gen_range(-9_000_000..9_000_000), r.gen_range(-9_000_000..9_000_000)];
+            let mut box_: Vec<Doc> = vec![];
+            let mut joined = [false; 3];
+            let mut now = T;
+            let look = |i: usize, box_: &mut Vec<Doc>, joined: &mut [bool; 3], now: i64, late: bool| {
+                let mut seen = Doc::new();
+                let read = box_.len();
+                box_.iter().for_each(|d| merge(&mut seen, d.clone()));
+                let (d, _) = exchange(&dev[i], &seen, !joined[i], now + skew[i]).unwrap();
+                joined[i] = true;
+                if d != seen || read != 1 {
+                    if !late { box_.clear(); }
+                    box_.push(d);
+                }
+            };
+            // every word that was written and not written over on the same device
+            let mut last: BTreeMap<(usize, String), String> = BTreeMap::new();
+            for step in 0..70 {
+                now += r.gen_range(1..40_000);
+                let i = r.gen_range(0..3);
+                let mine = now_of(&dev[i]);
+                match r.gen_range(0..6) {
+                    0 | 1 => {
+                        let word = format!("word{step}");
+                        let mut n = if mine.is_empty() || r.gen_bool(0.3) { json!({"title": "N"}) } else { mine[r.gen_range(0..mine.len())].clone() };
+                        // writing goes on at the end: what stood there stays
+                        n["html"] = json!(format!("{} {word}", n["html"].as_str().unwrap_or("")));
+                        let base = n["rev"].as_i64().unwrap_or(0);
+                        let n = crate::notes::save(&dev[i], n, base, now + skew[i]).unwrap();
+                        last.insert((i, n["sid"].as_str().unwrap().into()), word);
+                    }
+                    2 if !mine.is_empty() => {
+                        let mut n = mine[r.gen_range(0..mine.len())].clone();
+                        n["pinned"] = json!(n["pinned"] != true);
+                        let base = n["rev"].as_i64().unwrap_or(0);
+                        crate::notes::save(&dev[i], n, base, now + skew[i]).unwrap();
+                    }
+                    _ => { let late = r.gen_bool(0.3); look(i, &mut box_, &mut joined, now, late); }
+                }
+            }
+            for _ in 0..3 {
+                for i in 0..3 {
+                    now += 1000;
+                    look(i, &mut box_, &mut joined, now, false);
+                }
+            }
+            let all = |i: usize| { let mut v: Vec<String> = now_of(&dev[i]).into_iter().map(|v| v.to_string()).collect(); v.sort(); v };
+            assert_eq!(all(0), all(1), "seed {seed}");
+            assert_eq!(all(1), all(2), "seed {seed}");
+            let text = all(0).join("\n");
+            for w in last.values() {
+                assert!(text.contains(&format!("{w} ")) || text.contains(&format!("{w}\"")), "seed {seed}: {w} is lost");
+            }
+        }
+    }
+
+    #[test]
+    fn snoozed_and_waiting_emails_are_the_same_everywhere() {
+        let (pc, phone) = (device(&["me@x.org"]), device(&["me@x.org"]));
+        let mail = |c: &Connection| c.execute("INSERT INTO messages(folder_id,account_id,message_id,subject,date) VALUES((SELECT id FROM folders LIMIT 1),10,'<m@x>','Hi',5)", []).unwrap();
+        let until = |c: &Connection| c.query_row("SELECT snooze_until FROM messages", [], |r| r.get::<_, i64>(0)).unwrap();
+        mail(&pc);
+        let day = db::now_ms() + DAY;
+        pc.execute("UPDATE messages SET snooze_until=?1", [day]).unwrap();
+        crate::waiting::start(&pc, 10, "<sent@x>", "Offer", "a@b.org", 5, day).unwrap();
+        let (d, _) = exchange(&pc, &Doc::new(), true, T).unwrap();
+        // the email comes to the phone later than the news about it
+        let (d, _) = exchange(&phone, &d, true, T + 1).unwrap();
+        assert_eq!(exchange(&phone, &d, false, T + 2).unwrap(), (d.clone(), false), "it waits quietly");
+        mail(&phone);
+        let (d, touched) = exchange(&phone, &d, false, T + 3).unwrap();
+        assert!(touched && until(&phone) == day);
+        assert_eq!(crate::waiting::list(&phone).unwrap().len(), 1);
+        // back now on the phone, and nobody waits any more
+        phone.execute("UPDATE messages SET snooze_until=0", []).unwrap();
+        let w = crate::waiting::list(&phone).unwrap();
+        crate::waiting::answer(&phone, &w[0].key, -1).unwrap();
+        let (d, _) = exchange(&phone, &d, false, T + 4).unwrap();
+        exchange(&pc, &d, false, T + 5).unwrap();
+        assert_eq!(until(&pc), 0);
+        assert!(crate::waiting::list(&pc).unwrap().is_empty());
+    }
+
     /// tests/dovecot/start.sh, then TAMURT_TEST_IMAP=127.0.0.1:10143 cargo test --lib setsync
     #[test]
     fn through_a_real_mailbox() {
@@ -1119,13 +1376,28 @@ mod tests {
         round(&pc).unwrap();
         round(&phone).unwrap();
 
+        // a note with a picture: the picture travels once, by itself
+        let png = [vec![0x89, b'P', b'N', b'G'], (0..90_000u32).map(|i| (i * 7 % 251) as u8).collect()].concat();
+        let h = crate::notes::add_pic(&pc, &png, false, db::now_ms()).unwrap();
+        let n = crate::notes::save(&pc, json!({"title": "Room", "html": format!("<img data-pic=\"{h}\">")}), 0, 5).unwrap();
+        round(&pc).unwrap();
+        assert!(round(&phone).unwrap());
+        assert_eq!(crate::notes::pic(&phone, &h).unwrap().unwrap().1, png);
+        let mut two = crate::notes::list(&phone).unwrap().remove(0);
+        two["title"] = json!("The room");
+        crate::notes::save(&phone, two, n["rev"].as_i64().unwrap(), 6).unwrap();
+        round(&phone).unwrap();
+        round(&pc).unwrap();
+        assert_eq!(crate::notes::list(&pc).unwrap()[0]["title"], "The room");
+
         // one small message is all that is there, and the folder stays out of the mail list
         let mut s = net::imap_connect(&pc, &acc).unwrap();
         assert_eq!(s.select(FOLDER).unwrap().exists, 1);
+        assert_eq!(s.select(PICTURES).unwrap().exists, 1);
         net::imap_sync(&pc, &acc).unwrap();
-        assert_eq!(pc.query_row("SELECT COUNT(*) FROM folders WHERE remote_path=?1", [FOLDER], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(pc.query_row("SELECT COUNT(*) FROM folders WHERE remote_path LIKE ?1", ["Tamurt%"], |r| r.get::<_, i64>(0)).unwrap(), 0);
         // a copy in a folder that is shown (as in Gmail's All Mail) is never listed
-        let copy = envelope(&acc, &lock(&code, &Doc::new()).unwrap());
+        let copy = envelope(&acc, &lock(&code, &Doc::new()).unwrap(), SUBJECT, "77");
         s.append("INBOX", &copy).finish().unwrap();
         net::imap_sync(&pc, &acc).unwrap();
         assert_eq!(pc.query_row("SELECT COUNT(*) FROM messages WHERE snooze_until=0", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
@@ -1139,6 +1411,7 @@ mod tests {
         round(&phone).unwrap();
         assert_eq!(list(&phone, "snippet")[0]["html"], "Changed");
         end(&phone, true).unwrap();
+        assert!(s.select(PICTURES).is_err());
         assert!(s.select(FOLDER).is_err(), "turned off for good: nothing stays in the mailbox");
         std::fs::remove_dir_all(dir).ok();
     }

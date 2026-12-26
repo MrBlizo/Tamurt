@@ -381,6 +381,7 @@ pub fn windows_reminder(app: &tauri::AppHandle, d: &crate::remind::Due, text: &s
             if matches!(what.as_str(), "" | "open" | "reply") {
                 crate::tray::show(&handle);
                 let _ = match (d.kind, d.mail) {
+                    ("note", _) => handle.emit("open-note", d.note.clone()),
                     ("mail", 0) => handle.emit("open-waiting", ()),
                     ("mail", id) => handle.emit("notification-open", serde_json::json!({ "id": id, "folderId": d.folder_id, "reply": what == "reply" })),
                     _ => handle.emit("open-calendar", ()),

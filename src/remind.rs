@@ -288,7 +288,9 @@ pub struct Due {
     /// when it asked for attention (the reminder's time, or the end of a snooze)
     #[serde(skip)]
     pub at: i64,
-    /// "event", or "mail" for a sent email that waits for an answer
+    /// the note that rings (notes.rs)
+    pub note: String,
+    /// "event", "mail" for a sent email that waits for an answer, or "note"
     pub kind: &'static str,
 }
 
@@ -357,6 +359,7 @@ fn upcoming(c: &Connection, now: i64, to: i64) -> R<Vec<Due>> {
                 join: join_link(&[place, text, d["url"].as_str().unwrap_or("")]).unwrap_or_default(),
                 mail: 0,
                 folder_id: 0,
+                note: String::new(),
                 at: s - before * MIN,
                 kind: "event",
             };
@@ -389,7 +392,14 @@ pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
             continue;
         }
         let title = if w.to.is_empty() { "No reply yet".to_string() } else { format!("No reply from {}", w.to) };
-        list.push(Due { key: w.key, title, start: w.sent, end: w.sent, all_day: false, location: w.subject, join: String::new(), mail: w.mail, folder_id: w.folder_id, at: w.due, kind: "mail" });
+        list.push(Due { key: w.key, title, start: w.sent, end: w.sent, all_day: false, location: w.subject, join: String::new(), mail: w.mail, folder_id: w.folder_id, note: String::new(), at: w.due, kind: "mail" });
+    }
+    for n in crate::notes::rings(c)? {
+        if n.at > now {
+            next = Some(next.map_or(n.at, |x| x.min(n.at)));
+        } else {
+            list.push(Due { key: n.key, title: n.title, start: n.at, end: n.at, all_day: false, location: n.text, join: String::new(), mail: 0, folder_id: 0, note: n.sid, at: n.at, kind: "note" });
+        }
     }
     if !on(c) {
         return Ok((list, next));
@@ -421,7 +431,7 @@ pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
 pub fn set(c: &Connection, keys: &[String], until: i64, now: i64) -> R<()> {
     let mut rest = vec![];
     for k in keys {
-        if !crate::waiting::answer(c, k, until)? {
+        if !crate::waiting::answer(c, k, until)? && !crate::notes::answer(c, k, until, now)? {
             rest.push(k.clone());
         }
     }
@@ -465,6 +475,9 @@ pub fn line(d: &Due, now: i64) -> String {
         let subject = if d.location.trim().is_empty() { "(no subject)" } else { d.location.trim() };
         return format!("{subject}, sent {}", wall(d.start, None).format("%a %-d %b"));
     }
+    if d.kind == "note" {
+        return if d.location.trim().is_empty() { "A note you wanted to be reminded of".into() } else { d.location.clone() };
+    }
     let (s, e, n) = (wall(d.start, None), wall(d.end, None), wall(now, None));
     let day = match (s.date() - n.date()).num_days() {
         0 => String::new(),
@@ -487,7 +500,9 @@ pub fn line(d: &Due, now: i64) -> String {
 #[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
 pub fn buttons(d: &Due) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut v = vec![];
-    if d.kind == "mail" {
+    if d.kind == "note" {
+        v.extend([("Remind me in an hour", "In an hour", "snooze-60"), ("Remind me tomorrow", "Tomorrow", "tomorrow")]);
+    } else if d.kind == "mail" {
         if d.mail > 0 {
             v.push(("Follow up", "Follow up", "reply"));
         }
@@ -588,7 +603,7 @@ pub fn notification_test(app: tauri::AppHandle, state: tauri::State<crate::comma
     }
     let loud = sound(&*state.db.lock().map_err(db::err)?);
     let now = db::now_ms();
-    let d = Due { key: "0|test".into(), title: "Test reminder".into(), start: now, end: now + 45 * MIN, all_day: false, location: String::new(), join: String::new(), mail: 0, folder_id: 0, at: now, kind: "event" };
+    let d = Due { key: "0|test".into(), title: "Test reminder".into(), start: now, end: now + 45 * MIN, all_day: false, location: String::new(), join: String::new(), mail: 0, folder_id: 0, note: String::new(), at: now, kind: "event" };
     crate::tray::remind(&app, &[d], now, loud);
     Ok(())
 }

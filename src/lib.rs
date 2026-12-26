@@ -27,6 +27,7 @@ mod android;
 mod filters;
 mod junk;
 mod net;
+mod notes;
 mod notify;
 mod mailto;
 mod providers;
@@ -226,6 +227,9 @@ pub fn run() {
             if let Err(e) = category::backfill(&conn) {
                 eprintln!("categories: {e}");
             }
+            if let Err(e) = notes::move_in(&conn).and_then(|_| notes::sweep(&conn, db::now_ms())) {
+                eprintln!("notes: {e}");
+            }
             db::local_account_id(&conn)?;
             if screenshot.is_none() {
                 engine::start(app.handle().clone(), db_path.clone());
@@ -342,6 +346,12 @@ pub fn run() {
             cleanup::find_duplicates,
             cleanup::export_folders,
             cleanup::export_stop,
+            notes::notes_list,
+            notes::note_save,
+            notes::notes_erase,
+            notes::note_pic_add,
+            notes::note_pic,
+            notes::note_mail,
             setsync::sync_state,
             setsync::sync_code,
             setsync::sync_begin,

@@ -202,6 +202,7 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         conn.execute_batch("ALTER TABLE accounts ADD COLUMN auto_refresh TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
     crate::setsync::migrate(conn)?;
+    crate::notes::migrate(conn)?;
     conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_msg_date ON messages(date, folder_id);").map_err(err)?;
     // both name the account too: with the message ID alone SQLite could take an index of the
     // account instead, and read every email of the account for each one that arrives

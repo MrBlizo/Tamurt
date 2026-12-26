@@ -37,6 +37,13 @@ pub fn gone() -> Vec<String> {
     GONE.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
 }
 
+/// Another device said that this email was answered, or that nobody waits for it any more.
+pub fn ended(r: &Record) {
+    if let (Some(due), Ok(mut g)) = (r.data["due"].as_i64(), GONE.lock()) {
+        g.push(key_of(due, r.id));
+    }
+}
+
 fn key_of(due: i64, id: i64) -> String {
     format!("{due}|{KIND}:{id}")
 }
@@ -117,9 +124,8 @@ pub fn list(c: &Connection) -> R<Vec<Waiting>> {
             r.data["done"] = json!(true);
             r.data["replied"] = json!(true);
             db::save_record(c, &r)?;
-            if let Ok(mut g) = GONE.lock() {
-                g.push(key_of(due, r.id));
-            }
+            crate::setsync::changed();
+            ended(&r);
             continue;
         }
         let at = crate::commands::where_is(c, &mid)?.unwrap_or((0, 0));
@@ -147,6 +153,7 @@ pub fn start(c: &Connection, account: i64, message_id: &str, subject: &str, to: 
         parent_id: account,
         data: json!({ "messageId": message_id, "subject": subject, "to": to, "sent": sent, "due": due, "done": false }),
     })?;
+    crate::setsync::changed();
     Ok(())
 }
 
@@ -167,6 +174,7 @@ pub fn set(c: &Connection, ids: &[i64], due: i64) -> R<()> {
         };
         if due <= 0 {
             c.execute("DELETE FROM records WHERE kind=?1 AND json_extract(data,'$.messageId')=?2", params![KIND, mid]).map_err(db::err)?;
+            crate::setsync::changed();
             done += 1;
             continue;
         }
@@ -187,6 +195,7 @@ pub fn answer(c: &Connection, key: &str, until: i64) -> R<bool> {
     let Some(mut r) = record_of(c, key) else { return Ok(false) };
     if until < 0 { r.data["done"] = json!(true) } else { r.data["due"] = json!(until) }
     db::save_record(c, &r)?;
+    crate::setsync::changed();
     Ok(true)
 }
 
