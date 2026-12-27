@@ -29,19 +29,22 @@ def tap(words):
     return False
 
 
-def picture(name):
+def picture(name, full=False):
     from io import BytesIO
     from PIL import Image
     im = Image.open(BytesIO(adb("exec-out", "screencap", "-p", raw=True))).convert("RGB")
-    im.thumbnail((480, 1000))
     b = BytesIO()
-    im.save(b, "JPEG", quality=70)
-    print(f"== {name} (base64 jpeg):", base64.b64encode(b.getvalue()).decode())
+    if full:  # for the website
+        im.save(b, "WEBP", quality=92)
+    else:
+        im.thumbnail((480, 1000))
+        im.save(b, "JPEG", quality=70)
+    print(f"== {name} (base64 {'webp' if full else 'jpeg'}):", base64.b64encode(b.getvalue()).decode())
 
 
 W, H = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 adb("logcat", "-c")
-for kind in ("next", "unread", "note", "mail"):
+for kind in ("next", "mail", "unread", "note"):
     adb("shell", "am", "start", "-W", "-n", f"{APP}/com.mrblizo.tamurt.MainActivity", "--es", "widget", kind)
     time.sleep(5)
     print(kind, "added" if tap({"add to home screen", "add automatically", "add"}) else "NOT added")
@@ -51,12 +54,17 @@ time.sleep(5)
 picture("empty widgets")
 # the same with something in them, by day and by night
 now = int(time.time() * 1000)
+hour = (now // 3_600_000 + 1) * 3_600_000
 sample = {"unread": 3, "names": "Tom, Lina and one more", "tasks": 2,
-          "events": [{"at": now + 1_800_000, "title": "Seminar", "place": "Room 204"}, {"at": now + 5_400_000, "title": "Roadmap review", "place": "Video call"}, {"at": now + 90_000_000, "title": "Flat viewing", "place": "Bern"}],
+          "events": [{"at": hour, "title": "Seminar", "place": "Room 204"}, {"at": hour + 5_400_000, "title": "Roadmap review", "place": "Video call"}, {"at": now + 90_000_000, "title": "Flat viewing", "place": "Bern"}],
           "mail": {"id": 1, "face": "#b8267f", "initials": "TK", "name": "Tom Keller", "subject": "Q1 roadmap: draft for Thursday", "at": now},
           "note": {"sid": "x", "title": "Moving in", "text": "Bring the contract and one photo", "pinned": True}}
 adb("shell", "am", "start", "-W", "-n", f"{APP}/com.mrblizo.tamurt.MainActivity", "--es", "sample", base64.b64encode(json.dumps(sample).encode()).decode())
 time.sleep(3)
+# a tidy status bar, and times such as 14:00
+for c in ("settings put system time_12_24 24", "settings put global sysui_demo_allowed 1", "am broadcast -a com.android.systemui.demo -e command enter", "am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0942",
+          "am broadcast -a com.android.systemui.demo -e command notifications -e visible false", "am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false", "am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e mobile hide"):
+    adb("shell", *c.split())
 for night in ("no", "yes"):
     adb("shell", "cmd", "uimode", "night", night)
     time.sleep(3)
@@ -67,10 +75,10 @@ for night in ("no", "yes"):
     picture(f"home screen, night {night}")
     adb("shell", "input", "swipe", str(int(W * .9)), str(int(H * .3)), str(int(W * .1)), str(int(H * .3)), "250")
     time.sleep(3)
-    picture(f"second page, night {night}")
+    picture(f"second page, night {night}", True)
     adb("shell", "input", "swipe", str(int(W * .9)), str(int(H * .3)), str(int(W * .1)), str(int(H * .3)), "250")
     time.sleep(3)
-    picture(f"third page, night {night}")
+    picture(f"third page, night {night}", True)
 there = adb("shell", "dumpsys", "appwidget")
 mine = set(re.findall(APP.replace(".", r"\.") + r"/com\.mrblizo\.tamurt\.(\w+Widget)", there))
 print("Android knows the widgets:", sorted(mine))
