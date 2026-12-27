@@ -130,16 +130,19 @@ object Widgets {
   private fun RemoteViews.show(id: Int, on: Boolean) = setViewVisibility(id, if (on) View.VISIBLE else View.GONE)
 
   private fun next(c: Context, o: JSONObject, size: Bundle?): RemoteViews {
-    val v = RemoteViews(c.packageName, R.layout.w_next)
+    val port = c.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+    // narrow: a smaller date, and the time under the title instead of beside it
+    val wide = size?.getInt(if (port) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0) ?: 0
+    val narrow = wide in 1..329
+    val v = RemoteViews(c.packageName, if (narrow) R.layout.w_next_small else R.layout.w_next)
     val now = System.currentTimeMillis()
     v.setTextViewText(R.id.w_day, day("d", now))
-    v.setTextViewText(R.id.w_date, day("EEE, MMMM", now))
+    v.setTextViewText(R.id.w_date, day(if (narrow) "EEE, MMM" else "EEE, MMMM", now))
     val list = o.optJSONArray("events")
     val tasks = o.optInt("tasks", 0)
     v.show(R.id.w_tasks, tasks > 0)
     v.setTextViewText(R.id.w_tasks_text, if (tasks == 1) "1 task today" else "$tasks tasks today")
     // how many events fit under each other
-    val port = c.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
     val high = size?.getInt(if (port) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
     val room = (if (high > 0) high else 170) - 36 - if (tasks > 0) 30 else 0
     val fit = ((room + 12) / 52).coerceIn(1, 3)
@@ -156,9 +159,11 @@ object Widgets {
       val allDay = e.optBoolean("allDay")
       val today = DateUtils.isToday(at) || at < now
       val place = e.optString("place")
-      v.setTextViewText(r[1], if (!today) day("EEE", at) else if (allDay) "All day" else time(c, at))
+      val beside = if (!today) day("EEE", at) else if (allDay) "All day" else time(c, at)
+      v.setTextViewText(r[1], beside)
+      v.show(r[1], !narrow)
       v.setTextViewText(r[2], e.optString("title"))
-      val under = listOf(if (today || allDay) "" else time(c, at), place).filter { it.isNotEmpty() }.joinToString(", ")
+      val under = listOf(if (narrow) beside else "", if (today || allDay) "" else time(c, at), place).filter { it.isNotEmpty() }.joinToString(", ")
       v.setTextViewText(r[3], under)
       v.show(r[3], under.isNotEmpty())
     }
