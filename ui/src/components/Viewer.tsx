@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, ExternalLink, FileSpreadsheet, FileText, Image as ImageIcon, Mail, Minus, Plus, Presentation, Printer, Search, X, File as FileIcon } from "lucide-react";
 import { api, errText } from "../api";
 import { useApp } from "../store";
-import { fmtSize } from "../util";
+import { fmtSize, isAndroid, isNarrow } from "../util";
 import { calm, EASE, SNAP } from "../motion";
 
 /** Files opened inside Tamurt, read-only: PDF, Word, Excel, PowerPoint, pictures, text, CSV and saved emails. */
@@ -126,7 +126,7 @@ function Viewer({ req, onClose }: { req: Req; onClose: () => void }) {
   const findBox = useRef<HTMLInputElement>(null);
   const file = req.files[at];
   const how = viewable(file);
-  const phone = window.matchMedia("(max-width: 700px)").matches;
+  const phone = isNarrow() || isAndroid;
   const dark = !!document.querySelector(".app.theme-dark");
   const tell = (m: any) => frame.current?.contentWindow?.postMessage(m, "*");
   const go = useCallback((d: number) => setAt((a) => { const n = a + d; if (n < 0 || n >= req.files.length) return a; setDir(d); return n; }), [req]);

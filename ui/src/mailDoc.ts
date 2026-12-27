@@ -129,9 +129,9 @@ export function buildDoc(m: { bodyHtml: string; bodyText: string }, opts: { remo
   const ownColours = opts.bodyAs !== "plain" && !!m.bodyHtml && OWN_COLOURS_RE.test(inner);
   const dark = opts.dark && !ownColours;
   const fg = dark ? "#e3e6ec" : "#263041";
-  const bg = dark ? opts.page || "#1c2028" : "#ffffff";
-  // a light page inside the dark theme needs an edge of its own
-  const edge = opts.dark && ownColours ? "16px 18px" : "2px 1px";
+  const bg = dark ? opts.page || "#1c2028" : opts.dark || ownColours || isDesigned(m, opts.bodyAs) ? "#ffffff" : opts.page || "#ffffff";
+  // a page of another colour than what is around it needs an edge of its own
+  const edge = bg === "#ffffff" && (opts.dark || !!opts.page) ? "16px 18px" : "2px 1px";
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>
 html{background:${bg}}

@@ -555,3 +555,73 @@
 .ft-item > span:first-child { flex: 1; line-height: 1.4; } .ft-item b { display: block; font-weight: 600; } .ft-item small { font-size: 14px; color: var(--muted); } .ft-item .guest-face + .guest-face { margin-left: -22px; box-shadow: 0 0 0 2px var(--m3-container); }
 .ft-note { display: flex; gap: 12px; margin: 12px 8px 0; font-size: 14.5px; line-height: 1.45; color: var(--muted); } .ft-note svg { flex: none; margin-top: 1px; }
 .app.phone-ui .dialog .ev-form .row2 { gap: 14px; } .phone-ui .event-view:has(.guests) .dialog-footer .btn.danger { flex: 1 0 100%; order: 3; } .phone-ui .ev-time-set { gap: 14px; } .phone-ui .find-time { border: 0; background: var(--m3-container-high, var(--accent-soft)); }
+
+/* ---------------------------------------------------------------- tablets and a phone on its side (2.2): a bar at the side, two panes */
+.phone-ui.wide { --rail: 92px; --pane: var(--m3-low); padding-left: var(--rail); box-sizing: border-box; }
+.phone-ui.wide .m3-navbar, .phone-ui.wide.keyboard .m3-navbar { position: absolute; left: 0; top: 0; bottom: 0; width: var(--rail); height: auto; margin: 0; padding: 14px 0; display: flex; flex-direction: column; align-items: center; gap: 16px; overflow-y: auto; scrollbar-width: none; z-index: 5; }
+.phone-ui.wide .m3-nav-item { flex: none; width: 100%; } .phone-ui.wide .m3-nav-pill { width: 56px; height: 34px; border-radius: 22px; } .phone-ui.wide .m3-nav-ind { border-radius: 22px; } .phone-ui.wide .m3-badge { left: 30px; }
+.phone-ui.wide .rail-menu { flex: none; margin-bottom: -8px; } .phone-ui.wide .rail-act { flex: none; min-height: 56px; margin-bottom: 4px; }
+.phone-ui.wide .m3-fab.in-rail { position: static; width: 56px; padding: 0; box-shadow: none; transition: none; }
+/* list | email */
+.phone-ui.wide .mail-tab.phone.two { display: grid; grid-template-columns: clamp(300px, 34%, 420px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.phone-ui.wide .two > .m3-headwrap { grid-column: 1; grid-row: 1; padding: 14px 14px 6px; } .phone-ui.wide .two > .phone-body { grid-column: 1; grid-row: 2; min-width: 0; }
+.phone-ui.wide .mail-tab .m3-headrow > .m3-icon[title="Folders"] { display: none; } .phone-ui.wide .m3-headrow .m3-me { margin-left: 4px; }
+.phone-ui.wide .two .m3-pickbar { margin: 0; padding: 0 4px; min-height: 48px; } .phone-ui.wide .two .m3-pickbar .m3-icon { width: 42px; }
+.phone-ui.wide .msg-list.cards { padding-bottom: 20px; } .phone-ui.wide .mail-tab:not(:has(.m3-pickbar)) .card-row.selected { background: var(--m3-pill) !important; }
+.phone-ui.wide .m3-pane { grid-column: 2; grid-row: 1 / -1; min-width: 0; min-height: 0; margin: 14px 14px 14px 2px; border-radius: 26px; background: var(--pane); display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.phone-ui.wide .m3-pane > .m3-empty { margin: auto; padding: 24px; }
+.phone-ui.wide .m3-pane :is(.m3-topbar, .m3-reader, .msg-pane, .m3-replybar, .reader-col, .note-page) { background: none; }
+.phone-ui.wide .m3-pane .reader-col { padding: 0 36px; } .phone-ui.wide .m3-pane .reader-body, .phone-ui.wide .m3-pane .msg-pane.wide .reader-body { padding: 18px 26px 0; } .phone-ui.wide .m3-pane .reader-col.after { padding: 18px 36px 24px; }
+.phone-ui.wide .m3-pane .hdr-subject { font-size: 29px; } .phone-ui.wide .m3-replybar { padding: 12px 36px 20px; } .phone-ui.wide .m3-replybar .m3-reply { flex: none; padding: 0 22px; }
+.phone-ui.wide .m3-accounts { left: 14px; right: auto; bottom: 14px; width: 390px; border-radius: 28px; }
+.phone-ui.wide .m3-accounts.arr-sheet { width: 560px; left: calc(50% - 280px); }
+/* contacts, notes, settings */
+.phone-ui.wide .ab-tab { display: grid; grid-template-columns: clamp(300px, 36%, 440px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .phone-ui.wide .ab-tab > .m3-headwrap { grid-column: 1; padding: 14px 14px 8px; }
+.phone-ui.wide .ab-body { display: contents; } .phone-ui.wide .ab-tab .ab-list, .phone-ui.wide .ab-tab.has-detail .ab-list { grid-column: 1; grid-row: 3; display: flex; min-height: 0; } .phone-ui.wide .ab-tab .ab-books, .phone-ui.wide .ab-tab.has-detail .ab-books { display: flex; grid-column: 1; grid-row: 2; min-width: 0; padding: 4px 14px 10px !important; }
+.phone-ui.wide .ab-tab { grid-template-rows: auto auto minmax(0, 1fr); } .phone-ui.wide .ab-tab .ab-detail, .phone-ui.wide .ab-tab:not(.has-detail) .ab-detail { display: block; grid-column: 2; grid-row: 1 / -1; margin: 14px 14px 14px 2px; padding: 24px; border-radius: 26px; background: var(--pane); animation: none; } .phone-ui.wide .ab-back { display: none !important; }
+.phone-ui.wide .ab-cards { padding: 0 8px 20px; } .phone-ui.wide .ab-card { border-radius: 18px; padding: 8px 12px !important; } .phone-ui.wide .ab-card.selected { background: var(--m3-pill); }
+.phone-ui.wide .notes-tab.two { display: grid; grid-template-columns: minmax(300px, 42%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); } .phone-ui.wide .notes-tab.two > :not(.m3-pane) { grid-column: 1; min-width: 0; } .phone-ui.wide .notes-tab.two > .note-board { grid-row: 3; }
+.phone-ui.wide .note-board { padding-bottom: 20px; } .phone-ui.wide .notes-tab .m3-headwrap { padding: 14px 14px 6px 6px; } .phone-ui.wide .m3-pane .note-page { flex: 1; min-height: 0; }
+.phone-ui.wide .m3-two-pages { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(300px, 36%, 420px) minmax(0, 1fr); background: var(--m3-surface); }
+.phone-ui.wide .m3-two-pages > .settings-main { margin: 14px 14px 14px 2px; padding: 20px 30px 32px !important; border-radius: 26px; background: var(--pane); } .phone-ui.wide .m3-two-pages > .settings-main h2 { display: block; font-size: 22px; font-weight: 600; margin: 0 0 10px; }
+.phone-ui.wide .m3-two-pages .settings-home .on .m3-row { background: var(--m3-pill); } .phone-ui.wide .settings-main .set-row { max-width: 560px; }
+.phone-ui.wide .tasks-tab .cal-main { max-width: 860px; }
+.phone-ui.wide .tool-row { max-width: 900px; }
+/* the calendar: a week with the day's tasks beside it */
+.phone-ui.wide .cal-tab:not(.tasks-tab) .cal-toolbar { display: flex !important; height: 72px; padding: 0 16px 0 20px; gap: 4px; border: 0; } .phone-ui.wide .cal-toolbar > :is(.btn.primary, .btn-new-task, .tb-sep, .ab-search) { display: none !important; }
+.phone-ui.wide .cal-title { order: -1; margin: 0 10px 0 0; font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; } .phone-ui.wide .cal-toolbar .icon-btn { width: 44px; height: 44px; border-radius: 22px; flex: none; } .phone-ui.wide .cal-toolbar > .btn { flex: none; background: none; border: 0; padding: 0 12px; color: var(--accent); }
+.phone-ui.wide .cal-toolbar .seg { width: auto; flex: none; border-radius: 15px; } .phone-ui.wide .cal-toolbar .seg button { height: 38px; padding: 0 14px; font-size: 14px; border-radius: 11px; } .phone-ui.wide .cal-toolbar .seg button:nth-child(3) { display: none; }
+.phone-ui.wide .cal-tab .wv-head { min-height: 46px; align-items: center; }
+.phone-ui.wide .m3-pane .msg-frame { background: none; border-radius: 16px; }
+.phone-ui.wide .ab-detail:has(> .empty-reader) { display: grid !important; place-items: center; }
+.day-tasks { flex: none; width: 262px; box-sizing: border-box; padding: 20px 14px; background: var(--m3-low); display: flex; flex-direction: column; gap: 6px; min-height: 0; } .day-tasks h2 { margin: 0 6px 6px; font-size: 18px; font-weight: 600; } .dt-list { overflow-y: auto; min-height: 0; } .dt-list p { margin: 6px; font-size: 15px; }
+.dt-row { display: flex; align-items: center; min-height: 48px; } .dt-row .m3-icon { width: 44px; height: 44px; flex: none; color: var(--muted); } .dt-title { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.3; text-align: start; padding: 8px 4px; overflow-wrap: anywhere; } .dt-row.done .dt-title { color: var(--muted); text-decoration: line-through; }
+.dt-add { display: flex; align-items: center; gap: 12px; padding: 0 12px; color: var(--accent); } .dt-add input { flex: 1; min-width: 0; border: 0 !important; background: none !important; box-shadow: none !important; padding: 0; outline: 0; } .dt-add input::placeholder { color: var(--accent); opacity: 1; font-weight: 600; }
+.phone-ui.wide .event-panel { width: 380px; margin: 14px 14px 14px 2px; border-radius: 26px; background: var(--pane); }
+/* writing, questions and menus: in the middle, not over the whole screen */
+.phone-ui.wide .dialog { inset: 0 !important; margin: auto; width: min(600px, 94%) !important; height: fit-content !important; max-height: 92% !important; border-radius: 28px !important; }
+.phone-ui.wide .dialog:has(.wizard-head, .ev-form) { height: min(760px, 92%) !important; }
+.phone-ui.wide .compose-win { inset: 0 !important; margin: auto; width: min(820px, 94%) !important; height: 92% !important; border-radius: 28px !important; overflow: hidden; box-shadow: 0 0 0 100vmax rgba(0,0,0,.4) !important; }
+.phone-ui.wide .menu-sheet { left: calc(50% - 230px); right: auto; width: 460px; bottom: 14px; border-radius: 28px; } .phone-ui.wide .m3-drawer { width: 340px; }
+.phone-ui.wide .toasts, .phone-ui.wide:has(.m3-sheet) .toasts { left: auto; right: 24px; bottom: 24px !important; width: 420px; } .phone-ui.wide:has(.toast) .m3-fab { bottom: auto; }
+.phone-ui.wide .welcome-card { max-width: 520px !important; margin: 0 auto; }
+.phone-ui.wide .survey { width: min(600px, 94%); height: auto; max-height: 94%; border-radius: 28px; }
+@media (max-width: 1040px) {
+  .phone-ui.wide .day-tasks { display: none; }
+  .phone-ui.wide .cal-tab { position: relative; } .phone-ui.wide .event-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 9; box-shadow: 0 8px 40px rgba(0,0,0,.28); }
+  .phone-ui.wide .cal-toolbar .seg button { padding: 0 10px; }
+  .phone-ui.wide .m3-pane .reader-col, .phone-ui.wide .m3-pane .reader-col.after { padding-inline: 24px; } .phone-ui.wide .m3-pane .reader-body, .phone-ui.wide .m3-pane .msg-pane.wide .reader-body { padding-inline: 14px; }
+  .phone-ui.wide .m3-replybar { padding-inline: 20px; } .phone-ui.wide .m3-replybar .m3-reply { padding: 0 16px; }
+}
+/* a phone on its side: little height, so only icons in the bar and no margins */
+@media (max-height: 520px) {
+  .phone-ui.wide { --rail: 68px; }
+  .phone-ui.wide .m3-navbar, .phone-ui.wide.keyboard .m3-navbar { padding: 6px 0; gap: 2px; } .phone-ui.wide .m3-nav-label { display: none; } .phone-ui.wide .m3-nav-pill { height: 44px; }
+  .phone-ui.wide .rail-menu { margin: 0; width: 44px; height: 44px; } .phone-ui.wide .rail-act { min-height: 48px; margin: 0 0 2px; } .phone-ui.wide .m3-fab.in-rail { height: 48px; min-width: 48px; width: 52px; border-radius: 16px; }
+  .phone-ui.wide .mail-tab.phone.two { grid-template-columns: 312px minmax(0, 1fr); } .phone-ui.wide .two > .m3-headwrap, .phone-ui.wide .ab-tab > .m3-headwrap, .phone-ui.wide .notes-tab .m3-headwrap { padding-top: 8px; padding-bottom: 4px; }
+  .phone-ui.wide .m3-pane, .phone-ui.wide .ab-tab .ab-detail, .phone-ui.wide .ab-tab:not(.has-detail) .ab-detail, .phone-ui.wide .m3-two-pages > .settings-main, .phone-ui.wide .event-panel { margin: 0; border-radius: 0; background: var(--m3-surface); border-left: 1px solid var(--m3-outline); }
+  .phone-ui.wide .m3-pane { background: var(--pane); border: 0; }
+  .phone-ui.wide .m3-pane .hdr-subject { font-size: 23px; } .phone-ui.wide .m3-pane .m3-topbar { min-height: 48px; height: 48px; } .phone-ui.wide .m3-replybar { padding-block: 6px 8px; } .phone-ui.wide .m3-reply { height: 44px; }
+  .phone-ui.wide .cal-tab:not(.tasks-tab) .cal-toolbar { height: 52px; } .phone-ui.wide .m3-empty-art { display: none; }
+  .phone-ui.wide .dialog, .phone-ui.wide .compose-win { width: 100% !important; height: 100% !important; max-height: none !important; border-radius: 0 !important; }
+}

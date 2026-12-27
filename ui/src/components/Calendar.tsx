@@ -3,8 +3,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CalendarDays, Cloud, CloudOff, CornerDownRight, Globe, Mail, List, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Cake, Users, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search, AlignLeft, Copy, Pencil, Video } from "lucide-react";
 import { api, Account, errText, Rec } from "../api";
 import { listen } from "@tauri-apps/api/event";
+import { LEVEL, useBack } from "../back";
 import { useApp } from "../store";
-import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, weekNumber } from "../util";
+import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { menuAt, showMenu } from "./Menu";
 import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
@@ -373,7 +374,9 @@ export function CalendarTab() {
   const { cals, events, load, birthdaysIn, hasBirthdays } = useCalData();
   const isHost = useHost();
   const [date, setDate] = useState(startOfDay(Date.now()));
-  const phone = usePhone();
+  // a tablet has room for the week, a phone for one day
+  const wide = useWide();
+  const phone = usePhone() && !wide;
   const savedView = app.setting<string>("cal.view");
   // a phone shows a day (with the week above it) or the month; the desktop's choice stays as it is
   const phoneView = app.setting<string>("cal.phoneView") as "day" | "month" | "agenda";
@@ -500,6 +503,8 @@ export function CalendarTab() {
     panelHost(open);
     return () => panelHost(null);
   }, [here, range]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useBack(here && wide && !!panel, shut, LEVEL.panel);
 
   const openEvent = (o: Occurrence) => {
     if (o.calId === BIRTHDAYS) { app.openTab({ id: "addressbook", kind: "addressbook", title: "Address Book", params: { contact: -o.recId } }); return; }
@@ -662,7 +667,7 @@ export function CalendarTab() {
       <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={monthOcc} birthdays={hasBirthdays} />
       <div className="cal-main" ref={mainRef}>
         {phoneHead}
-        {phone && <Fab icon={<CalendarPlus size={22} />} label="New event" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000), false, true)} />}
+        {(phone || wide) && <Fab icon={<CalendarPlus size={22} />} label="New event" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000), false, true)} />}
         <div className="cal-toolbar">
           <button className="btn primary" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000), false, true)}><CalendarPlus size={15} /> New Event</button>
           <button className="btn btn-new-task" onClick={() => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } })}><ListTodo size={15} /> New Task</button>
@@ -679,12 +684,37 @@ export function CalendarTab() {
             ))}
           </div>
         </div>
-        <div className="cal-grid-host" onTouchStart={phone ? touchStart : undefined} onTouchEnd={phone ? touchEnd : undefined}>
+        <div className="cal-grid-host" onTouchStart={phone || wide ? touchStart : undefined} onTouchEnd={phone || wide ? touchEnd : undefined}>
           {view === "agenda" ? agenda : view === "month" || view === "multiweek" ? monthView : timeGrid}
         </div>
       </div>
+      {wide && !panel && <DayTasks date={date} />}
       {panel && !phone && <EventEditor key={panel.key} event={panel.event} panel={link} onClose={() => { shut(); load(); }} />}
     </div>
+  );
+}
+
+/** Tablet: the tasks of the chosen day beside the week. */
+function DayTasks({ date }: { date: Date }) {
+  const app = useApp();
+  const { cals, tasks, load } = useCalData();
+  const [quick, setQuick] = useState("");
+  const isToday = sameDay(date, Date.now());
+  // what is late, or has no day, stands with today's
+  const list = tasks.filter((t) => { const d = t.data; if (d.completed) return !!d.completedAt && sameDay(d.completedAt, date); return d.due ? sameDay(d.due, date) || (isToday && d.due < date.getTime()) : isToday; });
+  const add = async () => { const title = quick.trim(); if (!title) return; const due = new Date(date); due.setHours(17, 0, 0, 0); await api.saveRecord({ id: 0, kind: "task", parentId: taskHome(cals), data: { title, due: due.getTime(), start: null, priority: 5, percent: 0, completed: false, description: "" } }); setQuick(""); load(); };
+  return (
+    <aside className="day-tasks" aria-label="Tasks of the day">
+      <h2>{isToday ? "Today's tasks" : `${date.toLocaleDateString(undefined, { weekday: "long" })}'s tasks`}</h2>
+      <div className="dt-list">{list.map((t) => (
+        <div key={t.id} className={"dt-row" + (t.data.completed ? " done" : "")}>
+          <button className="m3-icon" role="checkbox" aria-checked={t.data.completed} aria-label={t.data.title} onClick={async () => { const c = !t.data.completed; await api.saveRecord({ ...t, data: { ...t.data, completed: c, percent: c ? 100 : 0, completedAt: c ? Date.now() : null } }); load(); }}>{t.data.completed ? <CheckCircle2 size={23} className="ok-icon" /> : <Circle size={23} />}</button>
+          <button className="dt-title" dir="auto" onClick={() => app.openDialog("task", { task: t })}>{t.data.title}</button>
+        </div>))}
+        {!list.length && <p className="muted">Nothing to do.</p>}
+      </div>
+      <label className="dt-add"><Plus size={19} /><input aria-label="Add a task" placeholder="Add a task" enterKeyHint="done" value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} /></label>
+    </aside>
   );
 }
 

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Check, ChevronRight } from "lucide-react";
 import { LEVEL, useBack } from "../back";
 import { SPRING } from "../motion";
-import { usePhone } from "../util";
+import { isAndroid, isNarrow, usePhone } from "../util";
 import { shown } from "../shortcuts";
 
 export interface MenuItem {
@@ -143,7 +143,7 @@ export function MenuHost() {
   useEffect(() => {
     listener = setM;
     // on a phone the closing keyboard resizes the page: that is no reason to close
-    const close = () => { if (!window.matchMedia("(max-width: 700px)").matches) setM(null); };
+    const close = () => { if (!isNarrow() && !isAndroid) setM(null); };
     const key = (e: KeyboardEvent) => e.key === "Escape" && setM(null);
     window.addEventListener("mousedown", close);
     window.addEventListener("blur", close);

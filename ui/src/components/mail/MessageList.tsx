@@ -218,7 +218,7 @@ export function MessageList(props: {
   listKey: string;
   categories: { key: string; label: string; count: number; unread: number }[]; category: string; onCategory: (c: string) => void;
   /** on a phone: the folder's name, selection mode, and the swipe actions */
-  phone?: { title: string; unread: number; picking: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
+  phone?: { title: string; unread: number; picking: boolean; two?: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
 }) {
   const app = useApp();
   const columns = app.setting<string[]>("view.columns");
@@ -474,7 +474,7 @@ export function MessageList(props: {
             const acc = multiAccount ? app.accountOf(m.accountId) : undefined;
             const rowEl = (
                 <div data-id={m.id} draggable={!ph} onDragStart={(e) => onDragStart(e, r)} role="option" aria-selected={sel}
-                  className={"card-row" + (compact && !ph ? " one-line" : "") + (sel && (!ph || ph.picking) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
+                  className={"card-row" + (compact && !ph ? " one-line" : "") + (sel && (!ph || ph.picking || ph.two) ? " selected" : "") + (unread ? " unread" : "") + (props.focusId === m.id && !ph ? " focused" : "") + (r.depth ? " child" : "") + (checking ? " checking" : "") + (picked ? " picked" : "") + (ph && entering ? " row-in" : "")}
                   style={{ height: cardH, paddingLeft: (ph ? 14 : 10) + (threaded ? Math.min(r.depth, 3) * 18 : 0), ...(rowColor(m) ? { boxShadow: `inset 3px 0 0 ${rowColor(m)}` } : {}), ...(ph && entering ? { animationDelay: `${Math.min(idx, 14) * 32}ms` } : {}) }}
                   onClick={(e) => { origin.rect = ph ? e.currentTarget.getBoundingClientRect() : null; props.onRowClick(r, e); }} onDoubleClick={() => props.onRowDouble(r)} onContextMenu={(e) => props.onContext(r, e)}>
                   <div className="ol-pick">

@@ -3,21 +3,26 @@ import { starts } from "./recur";
 import { useEffect, useState } from "react";
 export const DAY = 86_400_000;
 
-/** Tamurt on a phone (the Android app): no tray, no Windows startup, no desktop updater. */
-/** True on narrow screens (phones): one screen at a time instead of panes side by side. */
-export function usePhone(): boolean {
-  const q = "(max-width: 700px)";
-  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+/** Tamurt on a phone or tablet (the Android app): no tray, no Windows startup, no desktop updater. */
+export const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+const NARROW = "(max-width: 700px)";
+export const isNarrow = () => typeof window !== "undefined" && window.matchMedia(NARROW).matches;
+
+function useNarrow(): boolean {
+  const [on, setOn] = useState(isNarrow);
   useEffect(() => {
-    const m = window.matchMedia(q);
+    const m = window.matchMedia(NARROW);
     const f = () => setOn(m.matches);
+    f();
     m.addEventListener("change", f);
     return () => m.removeEventListener("change", f);
   }, []);
   return on;
 }
-
-export const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+/** True in the Android app and in narrow windows: made for fingers, Android's look. */
+export function usePhone(): boolean { return useNarrow() || isAndroid; }
+/** A tablet, or a phone on its side: Android's look with room for two panes side by side. */
+export function useWide(): boolean { return !useNarrow() && isAndroid; }
 
 export function startOfDay(t: number | Date): Date {
   const d = new Date(t);

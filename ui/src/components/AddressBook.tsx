@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Cloud, MoreVertical, ArrowLeft, BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Upload, Download, Plus, Phone, Building2, Cake, Globe, StickyNote, X, BookPlus } from "lucide-react";
 import { api, errText, Rec } from "../api";
 import { useApp } from "../store";
-import { avatarColor, downloadText, initials, parseVcards, pickFile, toVcard, usePhone } from "../util";
+import { avatarColor, downloadText, initials, parseVcards, pickFile, toVcard, usePhone, useWide } from "../util";
 import { EmptyState, Fab } from "./Phone";
 import { Field, Toggle } from "./Dialog";
 import { useMailActions } from "../mailActions";
@@ -86,6 +86,7 @@ const letterOf = (c: Rec<any>) => ((c.data.displayName || c.data.email || "#").t
 
 export function AddressBookTab({ params }: { params?: { contact?: number } }) {
   const phone = usePhone();
+  const wide = useWide();
   const app = useApp();
   const actions = useMailActions();
   const [books, setBooks] = useState<Rec[]>([]);
@@ -164,7 +165,7 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
   const newBook = () => app.openDialog("prompt", { title: "New Address Book", label: "Name", okLabel: "Create", onOk: async (n: string) => { await api.saveRecord({ id: 0, kind: "book", parentId: 0, data: { name: n, kind: "personal" } }); load(); } });
   return (
     <div className={"ab-tab" + (detail ? " has-detail" : "")}>
-      {phone && !detail && (
+      {phone && (!detail || wide) && (
         <div className="m3-headwrap">
           <div className="m3-pill-search typing">
             <span className="m3-icon"><Search size={20} /></span>
@@ -182,7 +183,7 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
           </div>
         </div>
       )}
-      {phone && !detail && <Fab icon={<UserPlus size={22} />} label="New contact" onClick={newContact} />}
+      {phone && (!detail || wide) && <Fab icon={<UserPlus size={22} />} label="New contact" onClick={newContact} />}
       <div className="ab-toolbar">
         <button className="btn primary" onClick={() => { setEditBook(defaultBook); setEditing({ data: { ...blank } }); }}><UserPlus size={15} /> New Contact</button>
         <button className="btn" onClick={() => setListEdit({ id: 0, kind: "list", parentId: defaultBook, data: { name: "", nickname: "", description: "", members: [] } })}><Users size={15} /> New List</button>

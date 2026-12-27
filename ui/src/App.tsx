@@ -35,9 +35,9 @@ import { UpdateNotice } from "./components/UpdateBanner";
 import { Welcome } from "./components/Welcome";
 import { checkForUpdate } from "./updater";
 import { buildReply, current, useMailActions } from "./mailActions";
-import { pickFile, fileToB64, isAndroid, usePhone, setAccountColors } from "./util";
+import { pickFile, fileToB64, isAndroid, isNarrow, usePhone, useWide, setAccountColors } from "./util";
 import { ViewerHost } from "./components/Viewer";
-import { ArrangeTabs, SPRING, useRipple } from "./components/Phone";
+import { ArrangeTabs, OnScreen, SPRING, useRipple } from "./components/Phone";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { calm, setMotion, SNAP } from "./motion";
 import { listen } from "@tauri-apps/api/event";
@@ -154,7 +154,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
   }
 }
 
-const isPhoneNow = () => window.matchMedia("(max-width: 700px)").matches;
+const isPhoneNow = () => isNarrow() || isAndroid;
 
 export function Toasts() {
   const app = useApp();
@@ -199,6 +199,7 @@ export default function App() {
   const actions = useMailActions();
   const openSpace = useSpaces();
   const phone = usePhone();
+  const wide = useWide();
   const phoneRoot = useRef<HTMLDivElement>(null);
   const phoneContent = useRef<HTMLDivElement>(null);
   useRipple(phoneRoot, phone);
@@ -644,16 +645,17 @@ export default function App() {
     const isOn = (k: string) => space === k || (k === "mail" && !has(space));
     return (
       <MotionConfig reducedMotion={calm() ? "always" : "never"}>
-      <div ref={phoneRoot} className={`app phone-ui theme-${resolvedTheme} density-${app.setting("app.density")}${app.setting("phone.hideBar") !== false ? " hide-bar" : ""}${keyboard ? " keyboard" : ""}`} style={{ fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") }}>
+      <div ref={phoneRoot} className={`app phone-ui${wide ? " wide" : ""} theme-${resolvedTheme} density-${app.setting("app.density")}${app.setting("phone.hideBar") !== false && !wide ? " hide-bar" : ""}${keyboard ? " keyboard" : ""}`} style={{ fontSize, ...accentVars(app.setting("app.accent"), resolvedTheme === "dark") }}>
         <AwayNote />
         <div className="m3-content" ref={phoneContent}>
           {app.tabs.map((t) => (
             <div key={t.id} data-tab={t.id} className="tab-panel" style={{ display: t.id === app.active ? "flex" : "none" }}>
-              <TabContent tab={t} active={t.id === app.active} />
+              <OnScreen.Provider value={t.id === app.active}><TabContent tab={t} active={t.id === app.active} /></OnScreen.Provider>
             </div>
           ))}
         </div>
         <nav className="m3-navbar" title="Hold to arrange tabs" onPointerDown={pressStart} onPointerUp={pressEnd} onPointerCancel={pressEnd} onPointerLeave={pressEnd} onContextMenu={(e) => { e.preventDefault(); setArranging(true); }}>
+          {wide && <><button className="m3-icon rail-menu" title="Folders" aria-label="Folders" onClick={() => { if (space !== "mail" || app.active !== "mail") app.selectTab("mail"); window.dispatchEvent(new Event("tamurt-folders")); }}><MenuIcon size={23} /></button><div className="rail-act" id="rail-act" /></>}
           {tabs.map(([k, l, ic]) => (
             <button key={k} className={"m3-nav-item" + (isOn(k) ? " on" : "")} onClick={() => { if (pr.held) { pr.held = false; return; } if (!isOn(k)) { try { navigator.vibrate?.(6); } catch {} } goTab(k); }}>
               <span className="m3-nav-pill">

@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { animate, AnimatePresence, motion, useMotionValue, useMotionValueEvent, useTransform } from "motion/react";
 import { ArrowLeft, Archive, Check, Trash2 } from "lucide-react";
+import { useWide } from "../util";
 import { calm, EASE, folded, origin, SOFT, SPRING } from "../motion";
 import { sunrise, tileSweep } from "../scene";
 
@@ -398,8 +399,15 @@ export function useScrollingDown(root: React.RefObject<HTMLElement>, selector: s
   return down;
 }
 
-/** Extended floating action button; shrinks to its icon while the list scrolls down. */
+/** Whether the page around is the one on the screen (all open pages stay in the document). */
+export const OnScreen = createContext(true);
+
+/** Extended floating action button; shrinks to its icon while the list scrolls down. On a tablet it stands on top of the bar at the side. */
 export function Fab({ icon, label, onClick, small, title }: { icon: React.ReactNode; label: string; onClick: () => void; small?: boolean; title?: string }) {
+  const wide = useWide(), shown = useContext(OnScreen);
+  const [rail, setRail] = useState<HTMLElement | null>(null);
+  useEffect(() => { setRail(wide && shown ? document.getElementById("rail-act") : null); }, [wide, shown]);
+  if (wide) return rail && createPortal(<motion.button className="m3-fab in-rail" title={title || label} aria-label={title || label} onClick={onClick} transition={SPRING} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} whileTap={{ scale: 0.94 }}>{icon}</motion.button>, rail);
   return (
     <motion.button className="m3-fab" title={title || label} onClick={onClick} layout transition={SPRING}
       initial={{ scale: 0.4, opacity: 0, y: 24 }} animate={{ scale: 1, opacity: 1, y: 0 }} whileTap={{ scale: 0.94 }}>

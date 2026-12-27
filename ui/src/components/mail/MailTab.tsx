@@ -1,8 +1,8 @@
 import { LEVEL, useBack } from "../../back";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArrowLeft, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, MoreVertical, MoreHorizontal, X, Layers, UserPlus, UserCog, Settings as Gear } from "lucide-react";
-import { isAndroid, accountColor, initials, usePhone } from "../../util";
-import { Drawer, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
+import { isAndroid, accountColor, initials, usePhone, useWide } from "../../util";
+import { Drawer, EmptyState, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
 import { AnimatePresence, motion } from "motion/react";
 import { Logo } from "../Logo";
 import { api, MsgHeader } from "../../api";
@@ -204,6 +204,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const openOther = (id: number) => { setSelected(new Set([id])); setFocusId(id); };
   // phones: one screen at a time (folders, the list, one email); the phone's Back goes back
   const phone = usePhone();
+  const wide = useWide();
   const [phonePane, setPhonePaneState] = useState<"folders" | "list" | "message">("list");
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -213,21 +214,28 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const [picking, setPicking] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const setPhonePane = setPhonePaneState;
-  const toList = () => { setPhonePaneState("list"); setFound(null); };
+  // side by side the email stays open, also when the tablet is turned to a narrow screen afterwards
+  const toList = () => { if (wide) { setPhonePaneState("message"); return; } setPhonePaneState("list"); setFound(null); };
   const startPicking = (id: number) => {
     setPicking(true);
     setSelected(new Set([id]));
   };
   // Back closes one thing at a time: an opened email first, then the search
   useBack(phone && active && searching, endSearch, LEVEL.pane);
-  useBack(phone && active && phonePane !== "list", toList, LEVEL.pane);
+  useBack(phone && active && (wide ? phonePane === "folders" : phonePane !== "list"), toList, LEVEL.pane);
+  // the button on top of a tablet's bar
+  useEffect(() => {
+    const open = () => setPhonePaneState("folders");
+    window.addEventListener("tamurt-folders", open);
+    return () => window.removeEventListener("tamurt-folders", open);
+  }, []);
   useBack(phone && active && picking, () => setSelected(new Set()), LEVEL.pane);
   useBack(phone && accountsOpen, () => setAccountsOpen(false), LEVEL.panel);
   useEffect(() => { if (picking && selected.size === 0) setPicking(false); }, [picking, selected.size]);
   // a page opened from the side panel: the panel is closed when Mail is shown again
   useEffect(() => { if (!active && phonePane === "folders") setPhonePaneState("list"); }, [active]);
   const phoneRef = useRef<HTMLDivElement>(null);
-  const barAway = useScrollingDown(phoneRef, ".msg-list", `${folderKey}|${phone}`);
+  const barAway = useScrollingDown(phoneRef, ".msg-list", `${folderKey}|${phone}`) && !wide;
   const refreshNow = useCallback(() => app.getNewMail(null), [app]);
 
   useEffect(() => {
@@ -528,7 +536,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           if (phone && picking) { selectRow(r.m.id, { ctrlKey: true }); return; }
           selectRow(r.m.id, e); if (phone && !e.ctrlKey && !e.shiftKey && !e.metaKey) setPhonePane("message");
         }} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
-        phone={phone ? { title, unread, picking, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
+        phone={phone ? { title, unread, picking, two: wide, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
         listKey={`${folderKey}|${activeCat}`}
@@ -580,8 +588,44 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     const me = folder ? app.accountOf(folder.accountId) : app.accounts.find((a) => a.kind !== "local");
     const mailAccounts = app.accounts.filter((a) => a.kind !== "local");
     const allUnread = app.folders.filter((f) => f.role === "inbox").reduce((n, f) => n + (f.unread || 0), 0);
+    const email = single && (
+            <>
+              <PhoneTopBar
+                title=""
+                onBack={wide ? undefined : back}
+                actions={<>
+                  <button className="m3-icon" title="Archive" onClick={() => { actions.archive([single]); back(); }}><Archive size={21} /></button>
+                  <button className="m3-icon" title="Delete" onClick={() => { actions.del([single]); back(); }}><Trash2 size={21} /></button>
+                  <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
+                    { label: single.read ? "Mark as unread" : "Mark as read", onClick: () => { actions.read([single]); if (single.read) back(); } },
+                    { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
+                    { label: single.pinned ? "Unpin" : "Pin to top", onClick: () => actions.pin([single]) },
+                    { label: single.muted ? "Unmute" : "Mute", onClick: () => actions.mute([single]) },
+                    { label: "Note", onClick: () => editNote(single.id) },
+                    { label: `Emails and files with ${single.fromName || single.fromAddr}`, onClick: () => actions.person(single.fromAddr, single.fromName) },
+                    { label: "Snooze", submenu: () => snoozer.menu([single]) },
+                    ...(sentByMe([single]) ? [{ label: "Remind me if nobody replies", submenu: () => waiting.menu([single]) }] : []),
+                    { label: "Tag", submenu: () => tagItems([single]) },
+                    { label: "Move to", submenu: () => folderMenuItems(app, (fid) => { actions.move([single], fid); back(); }) },
+                    { label: "New event from this email", onClick: () => actions.plan("event", single.id) },
+                    { label: "New task from this email", onClick: () => actions.plan("task", single.id) },
+                    { label: "Quick steps", submenu: () => quick.menu([single]) },
+                    ...blockItem(single),
+                    { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },
+                    { label: "Print or save as PDF", onClick: () => actions.savePdf(single) },
+                  ])}><MoreVertical size={21} /></button>
+                </>}
+              />
+              <div className="phone-body m3-reader"><MessageView id={single.id} thread={others} onOpen={openOther} /></div>
+              <motion.div className="m3-replybar" initial={{ y: 80, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...SPRING, delay: 0.12 }}>
+                <button className="m3-reply main" onClick={() => actions.reply(single.id)}><Reply size={18} /> Reply</button>
+                <button className="m3-reply" onClick={() => actions.reply(single.id, "all")}><ReplyAll size={18} /> Reply all</button>
+                <button className="m3-reply" onClick={() => actions.forward(single.id)}><Forward size={18} /> Forward</button>
+              </motion.div>
+            </>
+    );
     return (
-      <div className="mail-tab phone" ref={phoneRef}>
+      <div className={"mail-tab phone" + (wide ? " two" : "")} ref={phoneRef}>
         <motion.div className="m3-headwrap" animate={{ marginTop: barAway && !searching && !picking ? -76 : 0, opacity: barAway && !searching && !picking ? 0 : 1 }} transition={SPRING}>
           <AnimatePresence mode="popLayout" initial={false}>
             {picking ? (
@@ -682,44 +726,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
               .map(([k, l]) => <button key={k} className="m3-row" onClick={() => { back(); app.openTab({ id: k, kind: k, title: l }); }}><span className="m3-row-text"><span className="m3-row-title">{l}</span></span></button>)}
           </div>
         </Drawer>
-        <Sheet show={phonePane === "message" && !!single} id={single?.id ?? 0}>
-          {single && (
-            <>
-              <PhoneTopBar
-                title=""
-                onBack={back}
-                actions={<>
-                  <button className="m3-icon" title="Archive" onClick={() => { actions.archive([single]); back(); }}><Archive size={21} /></button>
-                  <button className="m3-icon" title="Delete" onClick={() => { actions.del([single]); back(); }}><Trash2 size={21} /></button>
-                  <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
-                    { label: single.read ? "Mark as unread" : "Mark as read", onClick: () => { actions.read([single]); if (single.read) back(); } },
-                    { label: single.junk ? "Not junk" : "Junk", onClick: () => { actions.junk([single], !single.junk); back(); } },
-                    { label: single.pinned ? "Unpin" : "Pin to top", onClick: () => actions.pin([single]) },
-                    { label: single.muted ? "Unmute" : "Mute", onClick: () => actions.mute([single]) },
-                    { label: "Note", onClick: () => editNote(single.id) },
-                    { label: `Emails and files with ${single.fromName || single.fromAddr}`, onClick: () => actions.person(single.fromAddr, single.fromName) },
-                    { label: "Snooze", submenu: () => snoozer.menu([single]) },
-                    ...(sentByMe([single]) ? [{ label: "Remind me if nobody replies", submenu: () => waiting.menu([single]) }] : []),
-                    { label: "Tag", submenu: () => tagItems([single]) },
-                    { label: "Move to", submenu: () => folderMenuItems(app, (fid) => { actions.move([single], fid); back(); }) },
-                    { label: "New event from this email", onClick: () => actions.plan("event", single.id) },
-                    { label: "New task from this email", onClick: () => actions.plan("task", single.id) },
-                    { label: "Quick steps", submenu: () => quick.menu([single]) },
-                    ...blockItem(single),
-                    { label: "Forward as attachment", onClick: () => actions.forward(single.id, "attachment") },
-                    { label: "Print or save as PDF", onClick: () => actions.savePdf(single) },
-                  ])}><MoreVertical size={21} /></button>
-                </>}
-              />
-              <div className="phone-body m3-reader"><MessageView id={single.id} thread={others} onOpen={openOther} /></div>
-              <motion.div className="m3-replybar" initial={{ y: 80, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...SPRING, delay: 0.12 }}>
-                <button className="m3-reply main" onClick={() => actions.reply(single.id)}><Reply size={18} /> Reply</button>
-                <button className="m3-reply" onClick={() => actions.reply(single.id, "all")}><ReplyAll size={18} /> Reply all</button>
-                <button className="m3-reply" onClick={() => actions.forward(single.id)}><Forward size={18} /> Forward</button>
-              </motion.div>
-            </>
-          )}
-        </Sheet>
+        {wide ? <section className="m3-pane" aria-label="Email">{email && !picking ? email : <EmptyState title={picking ? `${picked.length} picked` : "Choose an email"} text={picking ? "The buttons above the list are for all of them." : undefined} />}</section>
+          : <Sheet show={phonePane === "message" && !!single} id={single?.id ?? 0}>{email}</Sheet>}
       </div>
     );
   }

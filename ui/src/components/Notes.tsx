@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  AlarmClock, ArrowLeft, Bold, CalendarDays, Heading, Image as ImageIcon, Link as LinkIcon, List, ListChecks, ListTodo, Mail, Menu as MenuIcon, MoreHorizontal, MoreVertical, Pin, Plus, Search, StickyNote, UserRound, X,
+  AlarmClock, ArrowLeft, Bold, CalendarDays, Heading, Image as ImageIcon, Link as LinkIcon, List, ListChecks, ListFilter, ListTodo, Mail, Menu as MenuIcon, MoreHorizontal, MoreVertical, Pin, Plus, Search, StickyNote, UserRound, X,
 } from "lucide-react";
 import { api, errText, MsgHeader, Rec } from "../api";
 import { useApp } from "../store";
 import { blankCompose, useMailActions } from "../mailActions";
-import { EventData, fmtDate, fmtTime, isAndroid, startOfDay, usePhone } from "../util";
+import { EventData, fmtDate, fmtTime, isAndroid, startOfDay, usePhone, useWide } from "../util";
 import { LEVEL, useBack } from "../back";
 import { origin, SPRING } from "../motion";
 import {
@@ -393,6 +393,7 @@ function extra(n: Note): string {
 export function NotesTab({ params, active }: { params?: { sid?: string; fresh?: Note; n?: number }; active: boolean }) {
   const app = useApp();
   const phone = usePhone();
+  const wide = useWide();
   const act = useNoteActions();
   const notes = useNotes();
   const [view, setView] = useState("all");
@@ -434,11 +435,11 @@ export function NotesTab({ params, active }: { params?: { sid?: string; fresh?: 
   const root = useRef<HTMLDivElement>(null);
   const small = useScrollingDown(root, ".note-board", phone);
   if (phone) {
-    const cols = columns(rows);
+    const cols = columns(rows, wide ? (open ? 2 : 4) : 2);
     return (
-      <div className="notes-tab" ref={root}>
+      <div className={"notes-tab" + (wide && open ? " two" : "")} ref={root}>
         <div className="m3-headwrap"><div className="m3-headrow">
-          <button className="m3-icon" title="Which notes" onClick={(e) => menuAt(e.currentTarget, [...VIEWS.map(([k, l]) => ({ label: l, checked: view === k, onClick: () => setView(k) })), ...(view === "deleted" && rows.length ? [{ separator: true }, { label: "Delete them all forever...", onClick: emptyBin }] : [])])}><MenuIcon size={22} /></button>
+          <button className="m3-icon" title="Which notes" onClick={(e) => menuAt(e.currentTarget, [...VIEWS.map(([k, l]) => ({ label: l, checked: view === k, onClick: () => setView(k) })), ...(view === "deleted" && rows.length ? [{ separator: true }, { label: "Delete them all forever...", onClick: emptyBin }] : [])])}>{wide ? <ListFilter size={22} /> : <MenuIcon size={22} />}</button>
           <div className="m3-pill-search typing notes-find"><input enterKeyHint="search" placeholder={view === "all" ? "Search notes" : `Search in ${title}`} aria-label="Search notes" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button className="m3-icon" title="Clear" onClick={() => setQ("")}><X size={20} /></button>}</div>
         </div></div>
         {(used.length > 0 || view !== "all") && <div className="m3-chips"><Chip on={view === "all"} onClick={() => setView("all")}>All</Chip>
@@ -446,12 +447,13 @@ export function NotesTab({ params, active }: { params?: { sid?: string; fresh?: 
           {used.map((t) => <Chip key={t.key} on={view === `t:${t.key}`} onClick={() => setView(view === `t:${t.key}` ? "all" : `t:${t.key}`)}>{t.name}</Chip>)}</div>}
         <div className="note-board">
           <OnlyHere />
-          {!rows.length ? notesLoaded() && <EmptyState title={q ? "No note has these words" : empty[0]} text={q ? undefined : empty[1]} /> : <div className="note-cols">{cols.map((c, i) => <div key={i} className="note-colm"><AnimatePresence initial={false}>{c.map((n) => (
+          {!rows.length ? notesLoaded() && <EmptyState title={q ? "No note has these words" : empty[0]} text={q ? undefined : empty[1]} /> : <div className="note-cols" style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}>{cols.map((c, i) => <div key={i} className="note-colm"><AnimatePresence initial={false}>{c.map((n) => (
             <NoteTile key={n.sid} n={n} onOpen={(r) => { origin.rect = r; show(n); }} onHold={() => showMenu(0, 0, act.more(n))} />
           ))}</AnimatePresence></div>)}</div>}
         </div>
-        {view !== "deleted" && !open && <Fab icon={<Plus size={24} />} label="Note" title="New note" small={small} onClick={() => write()} />}
-        <Sheet show={!!open} id={open?.note.sid || ""}>{open && <NoteEditor key={open.note.sid} first={open.note} isNew={open.isNew} phone onBack={() => setOpen(null)} onGone={gone} />}</Sheet>
+        {view !== "deleted" && (!open || wide) && <Fab icon={<Plus size={24} />} label="Note" title="New note" small={small} onClick={() => write()} />}
+        {wide && open ? <section className="m3-pane" aria-label="Note"><NoteEditor key={open.note.sid} first={open.note} isNew={open.isNew} phone onBack={() => setOpen(null)} onGone={gone} /></section>
+          : <Sheet show={!!open} id={open?.note.sid || ""}>{open && <NoteEditor key={open.note.sid} first={open.note} isNew={open.isNew} phone onBack={() => setOpen(null)} onGone={gone} />}</Sheet>}
       </div>
     );
   }
@@ -506,11 +508,11 @@ function OnlyHere() {
 }
 
 /** Two columns of about the same height, in reading order. */
-function columns(rows: Note[]): Note[][] {
-  const h = [0, 0], out: Note[][] = [[], []];
+function columns(rows: Note[], count: number): Note[][] {
+  const h = Array(count).fill(0), out: Note[][] = Array.from({ length: count }, () => []);
   for (const n of rows) {
     const p = Math.min(5, points(n.html).length), size = 70 + (firstPic(n.html) ? 110 : 0) + Math.min(8, Math.ceil(proseOf(n.html).length / 24)) * 21 + p * 26 + (extra(n) ? 24 : 0);
-    const i = h[0] <= h[1] ? 0 : 1;
+    const i = h.indexOf(Math.min(...h));
     out[i].push(n); h[i] += size;
   }
   return out;

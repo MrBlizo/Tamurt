@@ -121,7 +121,7 @@ export function CancelDialog({ event, scope, onClose, onBack = onClose }: { even
 /** `event.day`: which day of a repeating event was opened. */
 export function EventEditor({ event, onClose, panel }: { event: EventRec; onClose: () => void; panel?: PanelLink }) {
   const app = useApp();
-  const phone = usePhone();
+  const phone = usePhone() && !panel;
   const isHost = useHost();
   const [cals, setCals] = useState<Rec<CalData>[]>([]);
   const [events, setEvents] = useState<Rec<EventData>[]>([]);

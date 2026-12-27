@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { SNAP, SPRING } from "../motion";
 import { HoldButton } from "./Phone";
 import { LEVEL, useBack } from "../back";
+import { isAndroid, isNarrow } from "../util";
 
 export function Dialog({
   title, onClose, children, footer, width = 520, className = "",
@@ -64,7 +65,7 @@ export function PromptDialog({ title, label, initial, okLabel = "OK", onOk, onCl
   );
 }
 
-const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
+const isPhone = () => isNarrow() || isAndroid;
 
 export function ConfirmDialog({ title, text, okLabel = "OK", danger, onOk, onClose }: { title: string; text: string; okLabel?: string; danger?: boolean; onOk: () => void; onClose: () => void }) {
   // on a phone, a bottom card; things that can't be undone need the button held, not tapped

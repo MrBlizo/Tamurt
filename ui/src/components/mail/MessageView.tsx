@@ -9,7 +9,7 @@ import { api, errText, FullMessage, MsgHeader, Security } from "../../api";
 import { useApp } from "../../store";
 import { useSentByMe, useUnsubscribe, useWaiting, whenText } from "../Productivity";
 import { useMailActions } from "../../mailActions";
-import { isAndroid, avatarColor, b64ToBlob, fmtDate, fmtSize, fmtTime, initials, sameDay, splitAddrs, nameOf, addrOf, usePhone } from "../../util";
+import { isAndroid, avatarColor, b64ToBlob, fmtDate, fmtSize, fmtTime, initials, sameDay, splitAddrs, nameOf, addrOf, usePhone, useWide } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { FileGlyph, openFiles } from "../Viewer";
 import { NoteCard, useBlock } from "../Everyday";
@@ -60,11 +60,14 @@ function AddressList({ label, value }: { label: string; value: string }) {
 function useDocLook() {
   const app = useApp();
   const phone = usePhone();
+  const wide = useWide();
   const theme = app.setting<string>("app.theme");
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const accent = (accentVars(app.setting("app.accent"), dark) as any)["--accent"] as string | undefined;
   return {
     dark, zoom: app.setting<number>("view.zoom"), bodyAs: app.setting<string>("view.bodyAs"), mono: app.setting<boolean>("read.plainMono"),
-    page: phone ? "#111417" : "#1c2028", accent: (accentVars(app.setting("app.accent"), dark) as any)["--accent"] as string | undefined,
+    // on a tablet the email lies on a tinted sheet (--m3-low)
+    page: wide ? (dark ? "#171b1e" : `color-mix(in srgb, ${accent || "#13695e"} 5%, #ffffff)`) : dark ? (phone ? "#111417" : "#1c2028") : undefined, accent,
   };
 }
 

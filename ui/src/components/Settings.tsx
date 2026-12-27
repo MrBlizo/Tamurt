@@ -9,7 +9,7 @@ import { LockSettings } from "./Productivity";
 import { invoke } from "@tauri-apps/api/core";
 import { api, Cert, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
-import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, fileToB64, isAndroid, pickColour, usePhone } from "../util";
+import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, fileToB64, isAndroid, pickColour, usePhone, useWide } from "../util";
 import { ACCENTS } from "../theme";
 import { AccountPref, playSound, Quiet, QUIET, SOUNDS } from "../sounds";
 import { comboOf, FIXED, isChanged, KEYS, keysOf, KeyGroup, reserved, usedBy } from "../shortcuts";
@@ -240,8 +240,9 @@ function useFind(ref: React.RefObject<HTMLElement>, q: string) {
 export function SettingsTab({ params }: { params?: any }) {
   const app = useApp();
   const phone = usePhone();
+  const wide = useWide();
   const asked = params?.section ? ((OLD[params.section] || params.section) as Sec) : null;
-  const [sec, setSec] = useState<Sec | null>(asked || (phone ? null : "look"));
+  const [sec, setSec] = useState<Sec | null>(asked || (phone && !wide ? null : "look"));
   const [q, setQ] = useState("");
   const s = (k: string) => app.setting<any>(k);
   const set = app.setSetting;
@@ -252,7 +253,7 @@ export function SettingsTab({ params }: { params?: any }) {
   useEffect(() => { if (asked) { setSec(asked); setQ(""); } }, [asked, params?.n]);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [sec]);
   const nav = NAV.filter((n) => !(phone && n.key === "shortcuts"));
-  useBack(phone && app.active === "settings" && (!!sec || !!q), () => { setSec(null); setQ(""); }, LEVEL.pane);
+  useBack(phone && !wide && app.active === "settings" && (!!sec || !!q), () => { setSec(null); setQ(""); }, LEVEL.pane);
 
   const quickLook = <>
     <Row label="Accent colour"><Accents /></Row>
@@ -262,14 +263,14 @@ export function SettingsTab({ params }: { params?: any }) {
     look: () => (
       <section>
         <h2>Look and layout</h2>
-        <Row label="Theme"><Seg label="Theme" value={s("app.theme")} onPick={(v) => set("app.theme", v)} options={[["light", "Light"], ["dark", "Dark"], ["system", isAndroid ? "Same as the phone" : "Same as Windows"]]} /></Row>
+        <Row label="Theme"><Seg label="Theme" value={s("app.theme")} onPick={(v) => set("app.theme", v)} options={[["light", "Light"], ["dark", "Dark"], ["system", isAndroid ? wide ? "Same as Android" : "Same as the phone" : "Same as Windows"]]} /></Row>
         {quickLook}
         {!phone && <Row label="Message list"><DensityCards /></Row>}
         {s("app.density") !== "compact" && <Row label="Preview of the text"><Seg label="Preview lines" value={Number(s("view.previewLines")) || 0} onPick={(v) => set("view.previewLines", v)} options={[[0, "None"], [1, "1 line"], [2, "2 lines"]]} /></Row>}
         <Toggle checked={s("view.showAddress")} onChange={(v) => set("view.showAddress", v)} label="Show the sender's address in the list" />
         <Toggle checked={s("view.newestFirst") !== false} onChange={(v) => set("view.newestFirst", v)} label="Newest reply first in conversations" />
         <Toggle checked={s("view.inboxTabs") !== false} onChange={(v) => set("view.inboxTabs", v)} label="Show Promotions, Social and Updates as tabs" />
-        {phone && <Toggle checked={s("phone.hideBar") !== false} onChange={(v) => set("phone.hideBar", v)} label="Hide the bottom bar while reading" />}
+        {phone && !wide && <Toggle checked={s("phone.hideBar") !== false} onChange={(v) => set("phone.hideBar", v)} label="Hide the bottom bar while reading" />}
         <h3>Account colours</h3>
         <AccountColours />
         <h3>Text and movement</h3>
@@ -432,6 +433,17 @@ export function SettingsTab({ params }: { params?: any }) {
     </div>
   ));
   const nothing = find && none && <div className="empty-state"><Search size={30} /><p>No setting matches “{find}”.</p></div>;
+
+  if (wide) return (
+    <div className="m3-two-pages">
+      <div className="m3-page">
+        <PhoneTopBar title="Settings" onBack={() => app.selectTab("mail")} />
+        <label className="m3-pill-search slim"><Search size={20} /><input value={q} placeholder="Search settings" aria-label="Search settings" onChange={(e) => setQ(e.target.value)} />{q && <button className="m3-icon" title="Clear" onClick={() => setQ("")}><X size={19} /></button>}</label>
+        <div className="m3-list settings-home">{nav.map((n) => <div key={n.key} className={!find && (sec || "look") === n.key ? "on" : undefined}><ListRow icon={n.icon} title={n.label} text={n.phone} onClick={() => { setSec(n.key); setQ(""); }} /></div>)}</div>
+      </div>
+      <main className={"settings-main" + (find ? " finding" : "")} ref={main}>{shownPages}{nothing}</main>
+    </div>
+  );
 
   if (phone) {
     const label = nav.find((n) => n.key === sec)?.label;
