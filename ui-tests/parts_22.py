@@ -202,10 +202,13 @@ def run(browser, url, mock, check, shot):
     check(offers[:3] == ["Thu 10:00", "Thu 12:00", "Fri 10:00"], f"the next times that suit everybody are offered: {offers}")
     P.locator(".offers button", has_text="Fri 10:00").click()
     check("10:00 to 11:00" in w.locator(".ev-draft").inner_text() and "Free" in P.locator(".guest-row").nth(0).inner_text(), "one click takes a time")
-    # drag it an hour later: Tom and Elena are busy then
+    w.locator(".wv-col").nth(4).locator(".ev-draft").wait_for(timeout=4000)
+    # drag it to the day before and back, an hour later: Tom and Elena are busy then
     w.evaluate("() => { window.__drag = []; for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'dragstart', 'scroll', 'resize']) window.addEventListener(t, (e) => window.__drag.push([t, Math.round(e.clientY || 0), e.target.className || '', document.querySelector('.ev-draft')?.innerText.slice(-14)]), true); }")
     b = w.locator(".ev-draft").bounding_box()
-    w.mouse.move(b["x"] + 20, b["y"] + 10); w.mouse.down(); w.mouse.move(b["x"] + 22, b["y"] + 40, steps=4); w.mouse.move(b["x"] + 22, b["y"] + 58, steps=4); w.mouse.up()
+    w.mouse.move(b["x"] + 20, b["y"] + 10); w.mouse.down(); w.mouse.move(b["x"] - 80, b["y"] + 40, steps=4)
+    w.locator(".wv-col").nth(3).locator(".ev-draft").wait_for(timeout=4000)
+    w.mouse.move(b["x"] + 22, b["y"] + 40, steps=4); w.mouse.move(b["x"] + 22, b["y"] + 58, steps=4); w.mouse.up()
     w.wait_for_timeout(200)
     try:
         w.locator(".ev-draft", has_text="11:00 to 12:00").wait_for(timeout=3000)  # a slow test machine

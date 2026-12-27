@@ -543,10 +543,12 @@ export function CalendarTab() {
   const gutters = "wv-gutter" + (zone2 ? " two" : "");
   // while an event is being edited, its place in the week can be dragged
   const drag = (e: React.PointerEvent) => {
-    if (!draft || e.button !== 0) return;
-    const el = e.currentTarget as HTMLElement, len = draft.end - draft.start;
+    // on another day the block is a new element: the week around it follows the pointer
+    const el = scroller.current;
+    if (!draft || !el || e.button !== 0) return;
+    const len = draft.end - draft.start;
     const cols = [...(scroller.current?.querySelectorAll<HTMLElement>(".wv-col") || [])];
-    const grip = e.clientY - el.getBoundingClientRect().top;
+    const grip = e.clientY - e.currentTarget.getBoundingClientRect().top;
     el.setPointerCapture(e.pointerId);
     let moved = false;
     const mv = (m: PointerEvent) => {
