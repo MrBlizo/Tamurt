@@ -548,14 +548,17 @@ export function CalendarTab() {
     const cols = [...(scroller.current?.querySelectorAll<HTMLElement>(".wv-col") || [])];
     const grip = e.clientY - el.getBoundingClientRect().top;
     el.setPointerCapture(e.pointerId);
+    let moved = false;
     const mv = (m: PointerEvent) => {
+      moved = true;
       const i = cols.findIndex((c) => { const b = c.getBoundingClientRect(); return m.clientX < b.right; });
       const c = cols[i < 0 ? cols.length - 1 : i], d = dayList[i < 0 ? cols.length - 1 : i];
       const min = Math.max(0, Math.min(24 * 60 - 15, Math.round(((m.clientY - grip - c.getBoundingClientRect().top) / PX) * 4) * 15));
       const t = new Date(d); t.setHours(0, min, 0, 0);
       move.current?.(t.getTime(), t.getTime() + len);
     };
-    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
+    // where it is let go counts, also when a quick drag skipped the last steps
+    const up = (u: PointerEvent) => { if (u.type === "pointerup" && moved) mv(u); el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
     el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
   };
   const timeGrid = (

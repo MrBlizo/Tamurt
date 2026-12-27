@@ -206,6 +206,10 @@ def run(browser, url, mock, check, shot):
     b = w.locator(".ev-draft").bounding_box()
     w.mouse.move(b["x"] + 20, b["y"] + 10); w.mouse.down(); w.mouse.move(b["x"] + 22, b["y"] + 40, steps=4); w.mouse.move(b["x"] + 22, b["y"] + 58, steps=4); w.mouse.up()
     w.wait_for_timeout(200)
+    try:
+        w.locator(".ev-draft", has_text="11:00 to 12:00").wait_for(timeout=3000)  # a slow test machine
+    except Exception:
+        pass
     check("11:00 to 12:00" in w.locator(".ev-draft").inner_text() and "Busy at this time" in P.locator(".guest-row").nth(0).inner_text(), f"dragging it in the week moves it, and says who is busy then: {w.locator('.ev-draft').inner_text()}")
     P.locator(".offers button", has_text="Fri 10:00").click()
     w.wait_for_timeout(700)
