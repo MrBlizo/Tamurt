@@ -19,16 +19,24 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 <p align="center"><img src="docs/shots/desktop-mail-light.png" alt="Tamurt on Windows: two accounts, the Inbox with Gmail-style tabs and an email open" width="900"></p>
 
 <p align="center">
-  <img src="docs/shots/phone-inbox-light.png" alt="Android: Inbox" width="200">
-  <img src="docs/shots/phone-email.png" alt="Android: reading an email" width="200">
-  <img src="docs/shots/phone-calendar.png" alt="Android: calendar" width="200">
-  <img src="docs/shots/phone-inbox-dark.png" alt="Android: dark theme" width="200">
+  <img src="docs/shots/desktop-meeting.png" alt="Inviting three people to an event beside the week" width="445">
+  <img src="docs/shots/desktop-answers.png" alt="An event with its guests and their answers" width="445">
 </p>
 
 <p align="center">
-  <img src="docs/shots/desktop-calendar.png" alt="Week calendar synced with Google" width="445">
-  <img src="docs/shots/desktop-mail-dark.png" alt="Dark theme on Windows" width="445">
+  <img src="docs/shots/phone-inbox-light.png" alt="Android: Inbox" width="175">
+  <img src="docs/shots/phone-email.png" alt="Android: reading an email" width="175">
+  <img src="docs/shots/phone-calendar.png" alt="Android: calendar" width="175">
+  <img src="docs/shots/phone-widgets.png" alt="Android: Tamurt's four widgets on the home screen" width="175">
+  <img src="docs/shots/phone-inbox-dark.png" alt="Android: dark theme" width="175">
 </p>
+
+<p align="center">
+  <img src="docs/shots/tablet-mail.png" alt="On a tablet, the list stays beside the open email" width="445">
+  <img src="docs/shots/tablet-calendar.png" alt="A tablet in the dark theme: the week with the day's tasks" width="445">
+</p>
+
+<p align="center"><img src="docs/shots/desktop-mail-dark.png" alt="Dark theme on Windows" width="900"></p>
 
 <sub>Screenshots use invented sample mail (`tools/screenshots`).</sub>
 

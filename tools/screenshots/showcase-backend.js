@@ -26,6 +26,8 @@
   ];
   const N = list.length;
   const msgs = list.map(([who, subject, snippet, date, read, starred, att, category], i) => ({
+    save_meeting: ({ rec }) => ({ id: handlers.save_record({ rec }), waiting: "" }),
+    guest_times: () => ({}),
     id: i + 1, folderId: 2, accountId: 1, messageId: `<m${i}@x>`, inReplyTo: "", threadId: i + 1,
     fromName: who, fromAddr: addr(who), to: "sara@example.com", cc: "",
     subject, date, received: date, snippet, read, starred, replied: i === 2, forwarded: false, junk: false, junkScore: 0,
@@ -70,12 +72,14 @@
   const dow = new Date().getDay(), mon = dow === 0 ? -6 : 1 - dow;
   ev(1, "Team meeting", mon, 9, 0, 60); ev(1, "Team meeting", mon + 2, 9, 0, 60); ev(1, "Team meeting", mon + 4, 9, 0, 60);
   ev(1, "Roadmap review", mon + 3, 14, 0, 90, "https://meet.google.com/abc-defg-hij");
-  records[records.length - 1].data.description = "We go through the draft and agree on the February release.\nNotes: https://example.com/roadmap"; ev(2, "Running club", mon + 6, 8, 0, 90, "Old port");
+  records[records.length - 1].data.description = "We go through the draft and agree on the February release.\nNotes: https://example.com/roadmap";
+  Object.assign(records[records.length - 1].data, { mine: true, organizer: { name: "Sara Idrissi", email: "sara@example.com" }, guests: [{ name: "Tom Keller", email: "tom.keller@example.com", status: "accepted" }, { name: "Elena Rossi", email: "elena.rossi@example.com", status: "accepted" }, { name: "Omar Saidi", email: "omar.saidi@example.com", status: "tentative" }, { name: "Claire Dubois", email: "claire.dubois@example.com", status: "" }] });
+  ev(2, "Running club", mon + 6, 8, 0, 90, "Old port");
   ev(2, "Dinner with Nadia", mon + 4, 20, 0, 120, "Harbour"); ev(1, "Seminar", mon + 3, 10, 30, 60, "Room 204");
   ev(2, "Flat viewing", mon + 1, 17, 30, 45); ev(1, "1:1 with Tom", mon + 1, 11, 0, 60); ev(2, "Yoga", mon + 2, 18, 30, 60);
   ev(1, "Design sync", mon + 4, 13, 0, 60);
   const people = [["Lina", "Moreau", true, "+212 600 111 222"], ["Tom", "Keller", true, ""], ["Nadia", "Haddad", true, "+33 6 12 34 56 78"], ["Youssef", "Amrani", false, ""], ["Elena", "Rossi", false, ""], ["Claire", "Dubois", false, ""], ["Omar", "Saidi", false, ""], ["Karim", "Benali", false, ""]];
-  people.forEach(([f, l, fav, phone]) => records.push({ id: ++recSeq, kind: "contact", parentId: 3, data: { firstName: f, lastName: l, displayName: `${f} ${l}`, email: addr(`${f} ${l}`), favorite: fav, phone, phones: phone ? [{ type: "mobile", value: phone }] : [] } }));
+  people.forEach(([f, l, fav, phone]) => records.push({ id: ++recSeq, kind: "contact", parentId: 3, data: { firstName: f, lastName: l, displayName: `${f} ${l}`, email: addr(`${f} ${l}`), birthday: f === "Nadia" ? new Date(day(mon + 4, 12, 0)).toISOString().replace(/^\d+/, (y) => y - 30).slice(0, 10) : "", favorite: fav, phone, phones: phone ? [{ type: "mobile", value: phone }] : [] } }));
   const task = (title, d, pri, done) => records.push({ id: ++recSeq, kind: "task", parentId: 1, data: { title, due: d == null ? null : day(d, 17, 0), priority: pri, percent: done ? 100 : 0, completed: done, completedAt: done ? now - H : null, description: "" } });
   task("Book the guesthouse in Chefchaouen", 0, 1, false); task("Send comments on the roadmap", 2, 3, false);
   task("Renew library card", 5, 5, false); task("Pay the coworking invoice", -1, 5, true); task("Buy running shoes", null, 9, false);

@@ -150,7 +150,7 @@ export function EventView({ event: opened, onClose }: { event: Rec<EventData> & 
       {guests.length > 0 && <section className="guests" aria-label="Guests">
         <h3>{guests.length === 1 ? "1 guest" : `${guests.length} guests`}{coming ? `, ${coming === 1 ? "1 is" : `${coming} are`} coming` : ""}</h3>
         {!host && d.organizer?.email && <div className="guest-row"><Face g={d.organizer} /><span className="guest-who"><b>{guestName(d.organizer)}</b></span><span className="guest-said">Organizer</span></div>}
-        {guests.map((g) => { const [t, cls, icon] = ANSWERS[g.status || ""]; return <div key={g.email} className="guest-row" title={g.email}><Face g={g} /><span className="guest-who"><b>{guestName(g)}</b></span><span className={"guest-said " + cls}>{icon} {t}</span></div>; })}
+        {guests.map((g) => { const [t, cls, icon] = ANSWERS[g.status || ""] || ANSWERS[""]; return <div key={g.email} className="guest-row" title={g.email}><Face g={g} /><span className="guest-who"><b>{guestName(g)}</b></span><span className={"guest-said " + cls}>{icon} {t}</span></div>; })}
         <button className="link-btn" onClick={() => { onClose(); app.openCompose({ to: [...guests, ...(!host && d.organizer ? [d.organizer] : [])].map((g) => (g.name ? `${g.name} <${g.email}>` : g.email)), subject: d.title }); }}><Mail size={15} /> {guests.length === 1 && host ? "Email the guest" : "Email everyone"}</button>
       </section>}
       <MailLink mail={(d as any).mail} onGo={onClose} />

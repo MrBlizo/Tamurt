@@ -270,7 +270,7 @@ export function EventEditor({ event, onClose, panel }: { event: EventRec; onClos
       {host && !locked && <GuestInput guests={guests} onAdd={(l) => up({ guests: [...guests, ...l] })} />}
       {!host && d.organizer && <p className="muted small">{d.organizer.name || d.organizer.email} invited you.</p>}
       {guests.map((g) => {
-        const free = freeNow(g), [text, cls, icon] = free === false ? ["Busy at this time", "no", <AlertTriangle size={14} />] : had.some((x) => sameGuest(x, g)) ? ANSWERS[g.status || ""] : free ? ["Free", "yes", ANSWERS.accepted[2]] : sharing ? ["Does not share free times", "open", <HelpCircle size={14} />] : [g.name ? g.email : "", "open", null];
+        const free = freeNow(g), [text, cls, icon] = free === false ? ["Busy at this time", "no", <AlertTriangle size={14} />] : had.some((x) => sameGuest(x, g)) ? ANSWERS[g.status || ""] || ANSWERS[""] : free ? ["Free", "yes", ANSWERS.accepted[2]] : sharing ? ["Does not share free times", "open", <HelpCircle size={14} />] : [g.name ? g.email : "", "open", null];
         return (
           <div key={g.email} className="guest-row"><Face g={g} />
             <span className="guest-who"><b>{guestName(g)}</b>{text && <small className={cls as string}>{icon} {text}</small>}</span>

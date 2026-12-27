@@ -63,17 +63,44 @@ def read(g, phone):
 def calendar(g, phone):
     if phone:
         g.locator(".m3-nav-item", has_text="Calendar").click()
-        pause(g, 600)
-        g.get_by_text("Roadmap review").first.click()
     else:
         g.locator(".space-btn[data-space=calendar]").first.click()
 
 
 def event(g, phone):
     calendar(g, phone)
-    if not phone:
-        pause(g, 600)
-        g.get_by_text("Roadmap review").first.click()
+    pause(g, 600)
+    g.get_by_text("Roadmap review").first.click()
+
+
+def invite(g, phone):
+    if phone:
+        g.locator(".m3-nav-item", has_text="Calendar").click()
+        pause(g, 500)
+        g.locator(".m3-fab:visible").click()
+    else:
+        calendar(g, phone)
+        pause(g, 500)
+        g.locator(".cal-toolbar button", has_text="New Event").click()
+    pause(g, 500)
+    g.locator(".ev-name-in").fill("Plan the spring trip")
+    when = g.locator("input[type=datetime-local]")
+    when.nth(0).fill("2027-01-08T10:30")
+    when.nth(1).fill("2027-01-08T11:30")
+    for who in ("lina", "youssef", "claire"):
+        g.locator(".guest-add input").fill(who)
+        pause(g, 300)
+        g.keyboard.press("Enter")
+    g.locator(".ev-form input:not([type]), .event-panel input:not([type])").last.scroll_into_view_if_needed()
+    g.locator(".ev-name-in").scroll_into_view_if_needed()
+
+
+def tablet_mail(g, phone):
+    g.locator(".card-row", has_text="Chefchaouen").first.click()
+
+
+def tablet_calendar(g, phone):
+    g.locator(".m3-nav-item", has_text="Calendar").click()
 
 
 def tasks(g, phone):
@@ -164,11 +191,12 @@ def as_on_a_phone(pic):
     return out
 
 
-SCENES = {f.__name__: f for f in (mail, read, calendar, event, tasks, notes, note, view, search, write, privacy)}
+TABLET = {"tablet_mail": tablet_mail, "tablet_calendar": tablet_calendar}
+SCENES = {f.__name__: f for f in (mail, read, calendar, event, invite, tasks, notes, note, view, search, write, privacy)}
 
 
 def main():
-    want = sys.argv[1:] or list(SCENES)
+    want = sys.argv[1:] or [*SCENES, *TABLET]
     OUT.mkdir(parents=True, exist_ok=True)
     httpd = take.serve()
     base = f"http://127.0.0.1:{httpd.server_address[1]}/index.html"
@@ -176,9 +204,21 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=take.CHROME, args=["--no-sandbox"])
         for theme in ("light", "dark"):
+            for name in (n for n in want if n in TABLET):
+                ctx = browser.new_context(color_scheme=theme, viewport={"width": 1280, "height": 800}, device_scale_factor=1.5, user_agent=take.ANDROID.replace(" Mobile", ""))
+                for s in (CLOCK, take.MOCK, sample):
+                    ctx.add_init_script(s)
+                g = ctx.new_page()
+                g.goto(f"{base}?theme={theme}")
+                g.wait_for_selector(".card-row", timeout=15000)
+                pause(g, 500)
+                TABLET[name](g, True)
+                pause(g, 900)
+                Image.open(io.BytesIO(g.screenshot())).convert("RGB").save(OUT / f"{name.replace('_', '-')}-{theme}.webp", quality=82, method=6)
+                ctx.close()
             for phone in (False, True):
                 opts = {"viewport": {"width": 412, "height": 892}, "device_scale_factor": 2, "user_agent": take.ANDROID} if phone else {"viewport": {"width": 1440, "height": 860}, "device_scale_factor": 1.5}
-                for name in want:
+                for name in (n for n in want if n in SCENES):
                     ctx = browser.new_context(color_scheme=theme, **opts)
                     ctx.add_init_script(CLOCK)
                     ctx.add_init_script(take.MOCK)
