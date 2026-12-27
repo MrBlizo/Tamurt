@@ -229,6 +229,21 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
     window.addEventListener("tamurt-folders", open);
     return () => window.removeEventListener("tamurt-folders", open);
   }, []);
+  // from a widget or a shortcut: the search, or every Inbox (the widget counts them all)
+  const asked = useRef<(what: string) => void>(() => {});
+  asked.current = (what) => {
+    setPhonePaneState("list"); setFound(null); setSelected(new Set());
+    if (what === "search") { startSearch(); return; }
+    endSearch();
+    const inboxes = app.folders.filter((f) => f.role === "inbox");
+    if (inboxes.length) selectFolder(inboxes.length > 1 ? "u:inbox" : `f:${inboxes[0].id}`);
+  };
+  useEffect(() => {
+    if (tabId !== "mail") return;
+    const go = (e: Event) => asked.current((e as CustomEvent).detail);
+    window.addEventListener("tamurt-mail", go);
+    return () => window.removeEventListener("tamurt-mail", go);
+  }, []);
   useBack(phone && active && picking, () => setSelected(new Set()), LEVEL.pane);
   useBack(phone && accountsOpen, () => setAccountsOpen(false), LEVEL.panel);
   useEffect(() => { if (picking && selected.size === 0) setPicking(false); }, [picking, selected.size]);

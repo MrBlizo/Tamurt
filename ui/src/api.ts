@@ -196,7 +196,8 @@ export const api = {
   notificationTest: () => invoke("notification_test"),
   openNotificationSettings: () => invoke("open_notification_settings"),
   /** until: when they come back; below 0 they are dismissed. */
-  takeShared: () => invoke<{ openMessage?: number; reply?: boolean; openCalendar?: boolean; openNote?: string; note?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
+  addWidget: (kind: string) => invoke<null>("add_widget", { kind }),
+  takeShared: () => invoke<{ go?: string; openMessage?: number; reply?: boolean; openCalendar?: boolean; openNote?: string; note?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),
   focusedOff: (accountId: number) => invoke<void>("focused_off", { accountId }),
   calendarSyncOn: (accountId: number) => invoke<string>("calendar_sync_on", { accountId }),

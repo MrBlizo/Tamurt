@@ -35,9 +35,9 @@ def run(browser, url, mock, check, shot):
     w.locator(".event-view button", has_text="Join").click()
     check(w.evaluate("window.__opened") == ["https://x.org/notes", "https://uni.zoom.us/j/662?pwd=a.1"], f"links in an event open, without the full stop, and so does the meeting: {w.evaluate('window.__opened')}")
     w.locator(".event-view .dialog-footer button", has_text="Edit").click()
-    w.wait_for_selector(".dialog input", timeout=3000)
-    gap = w.evaluate("(() => { const f = [...document.querySelectorAll('.dialog .plain-set > .field')].map((e) => e.getBoundingClientRect()); return f[1].top - f[0].bottom; })()")
-    check(gap >= 8, f"the fields of the event window have space between them ({gap} px)")
+    w.wait_for_selector(".event-panel input", timeout=3000)
+    gap = w.evaluate("(() => { const f = [...document.querySelectorAll('.event-panel .field')].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0).sort((a, b) => a.top - b.top); return Math.min(...f.slice(1).map((r, i) => r.top - f[i].bottom)); })()")
+    check(gap >= 6, f"the fields of the event panel have space between them ({gap} px)")
     w.keyboard.press("Escape")
 
     # ---- notifications are the system's own: nothing pops up inside the window

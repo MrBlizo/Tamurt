@@ -17,4 +17,7 @@ object Native {
 
   /** Announces the event reminders that are due and sets the next alarm; first answers one, when `key` says which. */
   @JvmStatic external fun reminders(dbPath: String, key: String, what: String)
+
+  /** What the home screen widgets show, as JSON (src/widgets.rs); "" when it can't be read. */
+  @JvmStatic external fun widgets(dbPath: String): String
 }

@@ -46,6 +46,8 @@ object Notifier {
   const val REPLY = "reply"
   const val OPEN_CALENDAR = "com.mrblizo.tamurt.OPEN_CALENDAR"
   const val OPEN_NOTE = "com.mrblizo.tamurt.OPEN_NOTE"
+  /** A widget or a shortcut of the icon: "write", "search", "event", "note" and others follow (App.tsx). */
+  const val GO = "com.mrblizo.tamurt.GO."
   private const val REMINDERS = "reminders"
   private const val UPDATES = "updates"
   private const val WORK = "tamurt-mail-check"
@@ -415,6 +417,20 @@ object Notifier {
     wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req)
   }
 
+  // ---------------------------------------------------------------- widgets (Widgets.kt)
+
+  @JvmStatic
+  fun hasWidgets(): Boolean = app?.let { Widgets.any(it) } ?: false
+
+  @JvmStatic
+  fun drawWidgets(content: String) {
+    app?.let { Widgets.draw(it, content) }
+  }
+
+  /** Asks Android to put a widget on the home screen. */
+  @JvmStatic
+  fun addWidget(kind: String): Boolean = app?.let { Widgets.add(it, kind) } ?: false
+
   // ---------------------------------------------------------------- fingerprint / face unlock
 
   /** The screen Tamurt runs in (set by MainActivity); the prompt needs it. */
@@ -469,6 +485,10 @@ object Notifier {
       // a button that opens Tamurt leaves its notification there; a tap on it doesn't
       i.getStringExtra(KEY)?.let { remindDone(it) }
       shared = JSONObject().put("openMessage", i.getIntExtra(MESSAGE, 0)).put("reply", i.getBooleanExtra(REPLY, false)).toString()
+      return
+    }
+    if (act.startsWith(GO)) {
+      shared = JSONObject().put("go", act.removePrefix(GO)).toString()
       return
     }
     if (act == OPEN_NOTE) {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/w_card" android:paddingStart="14dp" android:paddingEnd="16dp" android:paddingTop="8dp" android:paddingBottom="8dp">
+    <ImageView android:id="@+id/w_face" android:layout_width="44dp" android:layout_height="44dp" android:layout_marginEnd="13dp" android:src="@mipmap/ic_launcher" android:contentDescription="@null" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+      <TextView android:id="@+id/w_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Tom Keller" android:textSize="15sp" android:textColor="@color/w_ink" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" />
+      <TextView android:id="@+id/w_subject" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Q1 roadmap: draft for Thursday" android:textSize="14sp" android:textColor="@color/w_soft" android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <TextView android:id="@+id/w_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="08:15" android:textSize="13sp" android:textColor="@color/w_mute" android:maxLines="1" android:ellipsize="end" android:layout_marginStart="10dp" />
+  </LinearLayout>

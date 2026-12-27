@@ -56,6 +56,8 @@ fn tick(app: &AppHandle, c: &Connection) {
         }
     }
     crate::remind::tick(app, c);
+    #[cfg(target_os = "android")]
+    crate::widgets::tick(c);
     if changed {
         let _ = app.emit("mail-changed", serde_json::json!({ "accountId": 0, "folderIds": [] }));
     }

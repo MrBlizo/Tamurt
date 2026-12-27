@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/w_teal" android:paddingStart="20dp" android:paddingEnd="18dp" android:paddingTop="14dp" android:paddingBottom="14dp">
+    <LinearLayout android:layout_width="96dp" android:layout_height="wrap_content" android:orientation="vertical">
+      <TextView android:id="@+id/w_day" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="7" android:textSize="64sp" android:textColor="#FFFFFFFF" android:maxLines="1" android:includeFontPadding="false" android:letterSpacing="-0.050" android:textStyle="bold" />
+      <TextView android:id="@+id/w_date" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Thu, January" android:textSize="14sp" android:textColor="#FFBFE0D9" android:maxLines="2" android:layout_marginTop="2dp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+      <LinearLayout android:id="@+id/w_e1" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <TextView android:id="@+id/w_e1_time" android:layout_width="56dp" android:layout_height="wrap_content" android:text="10:30" android:textSize="14sp" android:textColor="#FFBFE0D9" android:maxLines="1" android:ellipsize="end" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+          <TextView android:id="@+id/w_e1_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Seminar" android:textSize="15sp" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" />
+          <TextView android:id="@+id/w_e1_place" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Room 204" android:textSize="13sp" android:textColor="#FFBFE0D9" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+      </LinearLayout>
+      <LinearLayout android:id="@+id/w_e2" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
+        <TextView android:id="@+id/w_e2_time" android:layout_width="56dp" android:layout_height="wrap_content" android:text="14:00" android:textSize="14sp" android:textColor="#FFBFE0D9" android:maxLines="1" android:ellipsize="end" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+          <TextView android:id="@+id/w_e2_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Roadmap review" android:textSize="15sp" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" />
+          <TextView android:id="@+id/w_e2_place" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Video call" android:textSize="13sp" android:textColor="#FFBFE0D9" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+      </LinearLayout>
+      <LinearLayout android:id="@+id/w_e3" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" android:orientation="horizontal" android:layout_marginTop="10dp">
+        <TextView android:id="@+id/w_e3_time" android:layout_width="56dp" android:layout_height="wrap_content" android:text="17:30" android:textSize="14sp" android:textColor="#FFBFE0D9" android:maxLines="1" android:ellipsize="end" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+          <TextView android:id="@+id/w_e3_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Flat viewing" android:textSize="15sp" android:textColor="#FFFFFFFF" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" />
+          <TextView android:id="@+id/w_e3_place" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Länggasse" android:textSize="13sp" android:textColor="#FFBFE0D9" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+      </LinearLayout>
+      <TextView android:id="@+id/w_quiet" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textSize="15sp" android:textColor="#FFFFFFFF" android:visibility="gone" />
+      <LinearLayout android:id="@+id/w_tasks" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:layout_width="17dp" android:layout_height="17dp" android:src="@drawable/w_ic_task" android:contentDescription="@null" />
+        <TextView android:id="@+id/w_tasks_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="2 tasks today" android:textSize="14sp" android:textColor="#FFFFD9A3" android:maxLines="1" android:ellipsize="end" android:layout_marginStart="8dp" />
+      </LinearLayout>
+    </LinearLayout>
+  </LinearLayout>

@@ -332,10 +332,10 @@ def calendar(app, ctx):
     app.ok("T.key('3', {ctrlKey: true}, document.body); await T.wait('.cal-toolbar'); return true", "Ctrl+3 opens the Calendar")
     for v in ["Day", "Week", "Multiweek", "Month"]:
         app.ok(f"T.click('.cal-toolbar .seg button', '{v}'); await T.sleep(400); return T.all('.cal-toolbar .seg button.on', '{v}').length === 1", f"{v} view")
-    app.ok("T.click('.cal-toolbar button', 'New Event'); await T.wait('.dialog', 'New Event'); " + FIELD + """ f('Title', 'Visit StudentLodge office');
-              T.click('.dialog-footer button', 'Save and Close'); await T.sleep(1000); return !!T.all('.ev-chip', 'Visit StudentLodge').length""", "New Event")
-    app.ok("T.click('.ev-chip', 'Visit StudentLodge'); await T.wait('.dialog.event-view', 'Visit StudentLodge'); T.click('.dialog-footer button', 'Edit'); await T.wait('.dialog', 'Edit Event'); " + FIELD + """ f('Location', 'Bolligen');
-              T.click('.dialog-footer button', 'Save and Close'); await T.sleep(800); return T.all('.ev-chip', 'Visit StudentLodge')[0].title.includes('Bolligen')""", "editing an event")
+    app.ok("T.click('.cal-toolbar button', 'New Event'); await T.wait('.event-panel', 'New Event'); " + FIELD + """ f('Title', 'Visit StudentLodge office');
+              T.click('.event-panel button', 'Save'); await T.sleep(1000); return !!T.all('.ev-chip', 'Visit StudentLodge').length""", "New Event")
+    app.ok("T.click('.ev-chip', 'Visit StudentLodge'); await T.wait('.dialog.event-view', 'Visit StudentLodge'); T.click('.dialog-footer button', 'Edit'); await T.wait('.event-panel', 'Edit Event'); " + FIELD + """ f('Place or video link', 'Bolligen');
+              T.click('.event-panel button', 'Save'); await T.sleep(800); return T.all('.ev-chip', 'Visit StudentLodge')[0].title.includes('Bolligen')""", "editing an event")
     app.ok("T.click('.cal-toolbar button[title=Next]'); await T.sleep(300); T.click('.cal-toolbar button[title=Previous]'); await T.sleep(300); T.click('.cal-toolbar button', 'Today'); return true", "Previous / Next / Today")
     app.ok("""for (let i = 0; i < 3 && !T.all('.ev-chip', 'Group meeting').length; i++) { T.click('.cal-toolbar button[title=Next]'); await T.sleep(400); }
               const ok = !!T.all('.ev-chip', 'Group meeting').length; T.click('.cal-toolbar button', 'Today'); return ok""", "the invitation added from the email is in the calendar (January 2027)")

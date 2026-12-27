@@ -64,6 +64,8 @@ mod scheduler;
 #[cfg(test)]
 mod server_tests;
 mod shot;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod widgets;
 
 use commands::AppState;
 use std::path::PathBuf;
@@ -342,6 +344,7 @@ pub fn run() {
             send::focused_off,
             send::calendar_sync_on,
             commands::take_shared,
+            widgets::add_widget,
             notify::pause_account,
             commands::find_message,
             cleanup::find_duplicates,

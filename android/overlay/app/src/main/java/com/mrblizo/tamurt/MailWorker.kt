@@ -18,6 +18,7 @@ class MailWorker(context: Context, params: WorkerParameters) : Worker(context, p
     Native.checkMail(db)
     // a synced calendar can have new reminders, and an alarm may have been lost
     ReminderReceiver.ring(c)
+    Widgets.refresh(c)
     return Result.success()
   }
 }

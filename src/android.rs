@@ -180,6 +180,36 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_reminders<'a>(mut env: JNI
     }
 }
 
+/// Whether one of Tamurt's widgets stands on the home screen.
+pub fn has_widgets() -> bool {
+    with_notifier(|env, class| env.call_static_method(class, "hasWidgets", "()Z", &[])?.z()).unwrap_or(false)
+}
+
+/// Asks Android to put a widget on the home screen ("next", "mail", "unread", "note").
+pub fn add_widget(kind: &str) -> Result<bool, String> {
+    with_notifier(|env, class| {
+        let k = env.new_string(kind)?;
+        env.call_static_method(class, "addWidget", "(Ljava/lang/String;)Z", &[JValue::Object(&k)])?.z()
+    })
+}
+
+/// Draws the widgets with this content (widgets.rs).
+pub fn draw_widgets(content: &str) -> Result<(), String> {
+    with_notifier(|env, class| {
+        let s = env.new_string(content)?;
+        env.call_static_method(class, "drawWidgets", "(Ljava/lang/String;)V", &[JValue::Object(&s)])?;
+        Ok(())
+    })
+}
+
+/// What the widgets show, asked by Android with Tamurt closed (Widgets.kt); "" when it can't be read.
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_widgets<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>) -> JString<'a> {
+    let p: String = env.get_string(&path).map(|s| s.into()).unwrap_or_default();
+    let r = std::panic::catch_unwind(|| crate::widgets::text(std::path::Path::new(&p))).unwrap_or_else(|_| Err("stopped".into()));
+    env.new_string(r.unwrap_or_else(|e| { eprintln!("widgets: {e}"); String::new() })).unwrap_or_default()
+}
+
 /// Tells the Kotlin side where Tamurt's database is, for the background check.
 pub fn remember_db_path(path: &std::path::Path) -> Result<(), String> {
     with_notifier(|env, class| {

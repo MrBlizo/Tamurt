@@ -41,6 +41,8 @@ class MainActivity : TauriActivity() {
       ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
     openCalendar(intent)
+    Widgets.shortcuts(this)
+    testWidgets(intent)
     Notifier.schedule(this, Notifier.backgroundOn(this))
     if (Notifier.instantOn(this)) Notifier.startInstant(this)
   }
@@ -50,6 +52,7 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
     Notifier.receiveShare(this, intent)
     openCalendar(intent)
+    testWidgets(intent)
   }
 
   // ---------------------------------------------------------------- the Back key
@@ -79,6 +82,21 @@ class MainActivity : TauriActivity() {
     // the last one added is asked first
     back.remove()
     onBackPressedDispatcher.addCallback(this, back)
+  }
+
+  // on the way to the home screen: what was just read, written or planned stands in the widgets
+  override fun onPause() {
+    super.onPause()
+    val c = applicationContext
+    kotlin.concurrent.thread(name = "widgets") {
+      Thread.sleep(400) // the last change is still being saved
+      Widgets.refresh(c)
+    }
+  }
+
+  /** Only in "Tamurt Test" (android.yml): the build's own check puts the widgets on the home screen. */
+  private fun testWidgets(i: android.content.Intent?) {
+    if (packageName.endsWith(".test")) i?.getStringExtra("widget")?.let { Widgets.add(this, it) }
   }
 
   /** A reminder was tapped: the interface asks for this when it is ready (takeShared). */

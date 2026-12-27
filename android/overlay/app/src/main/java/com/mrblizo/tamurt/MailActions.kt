@@ -72,6 +72,7 @@ class MailActionReceiver : BroadcastReceiver() {
       Notifier.init(c)
       Native.setKey(KeyVault.dataKey(c))
       val problem = Native.mailAction(db, id, what, typed, token)
+      Widgets.refresh(c)
       if (problem.isEmpty()) Notifier.done(c, id, account) else Notifier.failed(c, id, problem)
     }
   }

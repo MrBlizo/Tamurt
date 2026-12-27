@@ -120,6 +120,7 @@ jobs:
     needs: apk
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: tamurt-android-test
@@ -158,3 +159,4 @@ jobs:
             echo "== note screenshot (base64 jpeg):"; base64 -w0 s2.jpg; echo; echo "== end note screenshot"
             adb logcat -d -b crash | tail -20
             adb shell pidof com.mrblizo.tamurt.test
+            python3 android/widget_check.py com.mrblizo.tamurt.test

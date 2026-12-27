@@ -6,6 +6,7 @@ Run from the repository root after `npx tauri android init --ci`:
 - copies android/overlay/ over gen/android/ (Tamurt's Kotlin: Keystore key,
   notifications, the background mail service, MainActivity);
 - adds the permissions and the service to AndroidManifest.xml;
+- adds the home screen widgets;
 - adds androidx.core for notifications and the foreground service.
 """
 import re
@@ -139,6 +140,21 @@ NOTE = """        <activity-alias
 """
 if ".NoteShare" not in m:
     m = m.replace("</application>", NOTE + "    </application>", 1)
+# The home screen widgets (Widgets.kt, res/xml/w_*.xml)
+WIDGETS = "".join(f'''        <receiver
+            android:name=".{cls}"
+            android:exported="false"
+            android:label="@string/w_{kind}_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/w_{kind}" />
+        </receiver>
+''' for kind, cls in (("next", "NextWidget"), ("mail", "MailWidget"), ("unread", "UnreadWidget"), ("note", "NoteWidget")))
+if ".NextWidget" not in m:
+    m = m.replace("</application>", WIDGETS + "    </application>", 1)
 manifest.write_text(m)
 print(f"patched {manifest.relative_to(ROOT)}")
 

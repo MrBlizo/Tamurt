@@ -37,7 +37,7 @@ pub const HIDDEN: i64 = 8_000_000_000_000_000;
 const DAY: i64 = 86_400_000;
 
 /// What is the same on every device. Sizes of panes, the theme and windows belong to one device.
-const SETTINGS: [&str; 41] = [
+const SETTINGS: [&str; 43] = [
     "app.accent", "view.threaded", "view.newestFirst", "view.actions", "view.actionWords", "view.bodyAs", "view.dateFormat", "read.markRead", "read.markReadDelay", "read.closeOnMove", "read.plainMono",
     "notify.quiet", "notify.primaryOnly", "notify.showPreview", "compose.html", "compose.font", "compose.color", "compose.replyPosition", "compose.sigBelowQuote", "compose.forwardAs",
     "compose.autocomplete", "compose.collectAddresses", "compose.spellcheck", "compose.attachReminder", "compose.attachKeywords", "compose.autosaveMinutes", "compose.undoSeconds",

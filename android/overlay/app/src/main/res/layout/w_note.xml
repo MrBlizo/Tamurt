@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/w_card" android:paddingStart="17dp" android:paddingTop="16dp" android:paddingEnd="12dp" android:paddingBottom="12dp">
+    <TextView android:id="@+id/w_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Moving in" android:textSize="15sp" android:textColor="@color/w_ink" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" />
+    <TextView android:id="@+id/w_text" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp" android:text="Bring the contract and one photo" android:textSize="14sp" android:lineSpacingMultiplier="1.100" android:textColor="@color/w_soft" android:ellipsize="end" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+      <TextView android:id="@+id/w_kind" android:layout_width="0dp" android:layout_height="wrap_content" android:text="Pinned" android:textSize="13sp" android:textColor="@color/w_mute" android:maxLines="1" android:ellipsize="end" android:layout_weight="1" />
+      <ImageView android:id="@+id/w_add" android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp" android:background="@drawable/w_add_back" android:src="@drawable/w_ic_plus" android:contentDescription="New note" />
+    </LinearLayout>
+  </LinearLayout>

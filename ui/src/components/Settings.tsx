@@ -271,6 +271,12 @@ export function SettingsTab({ params }: { params?: any }) {
         <Toggle checked={s("view.newestFirst") !== false} onChange={(v) => set("view.newestFirst", v)} label="Newest reply first in conversations" />
         <Toggle checked={s("view.inboxTabs") !== false} onChange={(v) => set("view.inboxTabs", v)} label="Show Promotions, Social and Updates as tabs" />
         {phone && !wide && <Toggle checked={s("phone.hideBar") !== false} onChange={(v) => set("phone.hideBar", v)} label="Hide the bottom bar while reading" />}
+        {isAndroid && <>
+          <h3>Home screen widgets</h3>
+          <div className="widget-picks">{([["next", "Next up", "The date, your events and today's tasks"], ["mail", "Newest email", "Who wrote, and about what"], ["unread", "Unread", "How many, and from whom"], ["note", "Note", "Your pinned note, and a button for a new one"]] as const).map(([k, l, t]) => (
+            <button key={k} onClick={() => api.addWidget(k).catch((e) => app.toast(errText(e), "info"))}><b>{l}</b><span>{t}</span><Plus size={20} /></button>))}</div>
+          <p className="muted small">With the app lock on, widgets show only the date and how many emails are unread.</p>
+        </>}
         <h3>Account colours</h3>
         <AccountColours />
         <h3>Text and movement</h3>

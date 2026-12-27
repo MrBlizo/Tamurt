@@ -1,9 +1,9 @@
-**Tamurt 2.1.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
+**Tamurt 2.2.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_2.1.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_2.2.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-2.1.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-2.2.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -11,11 +11,31 @@
 - Conversations, Gmail's tabs, Outlook's Focused and Other, tags, filters, a junk filter that learns, search with Ctrl+K
 - Undo send, scheduled send, follow-up reminders, snooze, one-click unsubscribe, a Files view of every attachment
 - PDF, Word, Excel and PowerPoint files open inside Tamurt
+- Meetings: invite people and see their answers on the event
 - Calendar, contacts and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other calendar servers
 - Notes with checklists and pictures, linked to your emails, events and tasks
 - The same notes, tags, filters, signatures and settings on your PC and phone
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird
-- Android: Material design, swipe actions, Share to Tamurt, instant mail
+- Android: Material design, widgets, tablets, swipe actions, Share to Tamurt, instant mail
+
+### New in 2.2
+**Meetings: invite people, get their answers**
+- Add guests to an event by name or address, right beside the week. They get an invitation they can answer in Gmail, Outlook or any other email program, and each answer is shown on the event.
+- Change the time or cancel, and Tamurt tells your guests. It asks first, and you can add a few words.
+- **Times that suit everybody:** with a work or school Microsoft account, the busy hours of your guests stand in the week. Guests who don't share their free times are named.
+- A second time zone beside the hours, and the birthdays of your contacts.
+
+**Widgets on Android's home screen**
+- Four of them: what comes next, unread emails, your pinned note, and the newest email. Add them from Settings > Look and layout, or from Android's list of widgets.
+- With the app lock on, they show only the date and how many emails are unread.
+- Hold Tamurt's icon for **Write an email**, **Search**, **New event** and **New note**.
+
+**Tablets, and phones on their side**
+- Mail, contacts, notes and settings show the list and what you opened beside each other, with a bar at the side. The calendar shows the whole week, with the day's tasks beside it.
+
+**Fixed**
+- Writing in the dark theme: the text of an email was dark on a dark background. It is light now, on Windows and Android.
+- A long note no longer pushes its email off the screen.
 
 ### New in 2.1
 **Notes, beside your mail**

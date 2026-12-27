@@ -1695,6 +1695,8 @@ pub struct Shared {
     pub open_note: String,
     /// shared to "Note in Tamurt": it becomes a note, not an email
     pub note: bool,
+    /// a widget's button or a shortcut of the icon: "write", "search", "event", "note", "inbox"
+    pub go: String,
 }
 
 /// Android's Share > Tamurt, and mailto: links on Android and Windows: what came in since the last call, once.
@@ -1714,7 +1716,7 @@ fn read_shared(json: &str) -> Shared {
     use base64::Engine;
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     let strs = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    let mut out = Shared { open_note: v["openNote"].as_str().unwrap_or("").into(), note: v["note"].as_bool().unwrap_or(false), to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), reply: v["reply"].as_bool().unwrap_or(false), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
+    let mut out = Shared { go: v["go"].as_str().unwrap_or("").into(), open_note: v["openNote"].as_str().unwrap_or("").into(), note: v["note"].as_bool().unwrap_or(false), to: strs("to"), subject: v["subject"].as_str().unwrap_or("").into(), text: v["text"].as_str().unwrap_or("").into(), open_message: v["openMessage"].as_i64().unwrap_or(0), reply: v["reply"].as_bool().unwrap_or(false), open_calendar: v["openCalendar"].as_bool().unwrap_or(false), ..Default::default() };
     for f in v["files"].as_array().into_iter().flatten() {
         let (path, name) = (f["path"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or("file").to_string());
         match std::fs::read(path) {

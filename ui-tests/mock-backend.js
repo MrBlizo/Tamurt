@@ -226,7 +226,9 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     update_notice: (a) => { window.__update = a; if (window.__blocked) throw "blocked"; return null; },
     open_external: ({ url }) => { (window.__opened = window.__opened || []).push(url); return null; },
     // ?share=1: Android handed Tamurt a photo and a line of text (Share > Tamurt), once
+    add_widget: ({ kind }) => { (window.__widgets = window.__widgets || []).push(kind); return null; },
     take_shared: () => {
+      if (window.__go) { const go = window.__go; window.__go = ""; return { go, to: [], subject: "", text: "", files: [], skipped: [] }; }
       if (window.__mailLinks?.length) return { to: [], cc: [], bcc: [], subject: "", text: "", files: [], skipped: [], ...window.__mailLinks.shift() };
       if (!new URLSearchParams(location.search).get("share") || window.__shareTaken) return null;
       window.__shareTaken = true;

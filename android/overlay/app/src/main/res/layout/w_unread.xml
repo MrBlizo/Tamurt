@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/w_sand" android:padding="16dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+      <ImageView android:layout_width="19dp" android:layout_height="19dp" android:src="@drawable/w_ic_mail" android:contentDescription="@null" />
+      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Unread" android:textSize="15sp" android:textColor="#FF43210A" android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium" android:layout_marginStart="8dp" />
+    </LinearLayout>
+    <TextView android:id="@+id/w_count" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:text="3" android:textSize="52sp" android:textStyle="bold" android:textColor="#FF43210A" android:maxLines="1" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="22sp" android:autoSizeMaxTextSize="56sp" android:autoSizeStepGranularity="2sp" />
+    <TextView android:id="@+id/w_names" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Tom, Lina and one more" android:textSize="14sp" android:textColor="#FF43210A" android:maxLines="2" android:ellipsize="end" />
+  </LinearLayout>

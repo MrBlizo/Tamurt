@@ -216,11 +216,24 @@ export default function App() {
     document.addEventListener("visibilitychange", vis);
     return () => document.removeEventListener("visibilitychange", vis);
   }, [phone]);
+  // a widget on Android's home screen, or a shortcut of the app's icon (Widgets.kt)
+  const goFrom = (what: string) => {
+    if (what === "write") actions.newMessage();
+    else if (what === "note") newNoteTab(app);
+    else if (what === "event") {
+      openSpace("calendar");
+      setTimeout(() => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } }), 120);
+    } else if (what === "search" || what === "inbox") {
+      app.selectTab("mail");
+      setTimeout(() => window.dispatchEvent(new CustomEvent("tamurt-mail", { detail: what })), 60);
+    } else openSpace(what);
+  };
   // Share > Tamurt on Android, and email links on Android and Windows, start a new email
   useEffect(() => {
     if (!app.boot || app.boot.screenshot || !app.accounts.some((a) => a.kind !== "local")) return;
     const take = () => api.takeShared().then((sh) => {
       if (!sh) return;
+      if (sh.go) { goFrom(sh.go); return; }
       if (sh.openCalendar) { openSpace("calendar"); return; }
       if (sh.openNote) { openNote(app, sh.openNote); return; }
       if (sh.note) { sharedNote(app, sh).catch((e) => app.toast(errText(e), "error")); return; }
