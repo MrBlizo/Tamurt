@@ -543,3 +543,15 @@
 .phone-ui .survey-foot .btn { height: 52px; border-radius: 26px; font-size: 16px; }
 .phone-ui .survey-end svg { width: calc(100% + 44px); height: 280px; margin: -28px -22px 6px; }
 .phone-ui .survey-end .survey-foot { flex-direction: column; align-items: stretch; } .phone-ui .survey-end .survey-foot .btn { justify-content: center; margin: 0; } .phone-ui .survey-end .survey-foot > .grow { display: none; }
+
+/* ---- meetings (2.2) */
+.phone-ui .guests h3 { font-size: 17px; margin: 8px 0 6px; } .phone-ui .guest-add { height: 52px; border-radius: 26px; border: 0; background: var(--m3-container); padding: 0 18px; gap: 13px; font-size: 16px; } .phone-ui .guest-add input { font-size: 16px; min-height: 0; }
+.phone-ui .guest-row { min-height: 56px; gap: 14px; font-size: 16px; } .phone-ui .guest-face { width: 38px; height: 38px; font-size: 14px; } .phone-ui .guest-who small, .phone-ui .guest-said { font-size: 14px; } .phone-ui .guest-row .icon-btn { width: 48px; height: 48px; }
+.phone-ui .find-time { align-self: flex-start; height: 48px; padding: 0 20px 0 16px; border-radius: 24px; margin: 6px 0; font-weight: 600; font-size: 15.5px; gap: 10px; }
+.phone-ui .event-view .guests { margin-top: 12px; } .phone-ui .event-view .guests > .link-btn { min-height: 48px; font-size: 15.5px; gap: 13px; }
+.phone-ui .find-time-page { display: flex; flex-direction: column; background: var(--m3-surface); }
+.ft-list { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 12px; display: flex; flex-direction: column; gap: 8px; } .ft-list h3 { margin: 14px 8px 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ft-item { width: 100%; flex: none; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 0; border-radius: 20px; background: var(--m3-container); color: var(--text); font: inherit; font-size: 16px; text-align: start; } .ft-item.on { background: var(--accent-soft); }
+.ft-item > span:first-child { flex: 1; line-height: 1.4; } .ft-item b { display: block; font-weight: 600; } .ft-item small { font-size: 14px; color: var(--muted); } .ft-item .guest-face + .guest-face { margin-left: -22px; box-shadow: 0 0 0 2px var(--m3-container); }
+.ft-note { display: flex; gap: 12px; margin: 12px 8px 0; font-size: 14.5px; line-height: 1.45; color: var(--muted); } .ft-note svg { flex: none; margin-top: 1px; }
+.app.phone-ui .dialog .ev-form .row2 { gap: 14px; } .phone-ui .event-view:has(.guests) .dialog-footer .btn.danger { flex: 1 0 100%; order: 3; } .phone-ui .ev-time-set { gap: 14px; } .phone-ui .find-time { border: 0; background: var(--m3-container-high, var(--accent-soft)); }

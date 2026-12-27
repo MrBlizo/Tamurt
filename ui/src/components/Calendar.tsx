@@ -1,6 +1,6 @@
 import { LinkedNotes } from "./Notes";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Cloud, CloudOff, CornerDownRight, Globe, Mail, List, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search, AlignLeft, Copy, Pencil, Video } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Cloud, CloudOff, CornerDownRight, Globe, Mail, List, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Cake, Users, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search, AlignLeft, Copy, Pencil, Video } from "lucide-react";
 import { api, Account, errText, Rec } from "../api";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../store";
@@ -9,7 +9,9 @@ import { Dialog, Field, Toggle } from "./Dialog";
 import { menuAt, showMenu } from "./Menu";
 import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
 import { motion } from "motion/react";
-import { repeatText, RepeatFields, restOfRule, Scope, ScopeDialog } from "./Repeat";
+import { repeatText, Scope, ScopeDialog } from "./Repeat";
+import { ANSWERS, CancelDialog, Draft, EventEditor, EventRec, Face, panelHost, PanelLink, useHost, whenText } from "./EventEditor";
+import { BIRTHDAY_COLOR, BIRTHDAYS, birthdays, busyBlocks, guestName, timeIn, zoneCity } from "../meet";
 
 export interface CalData { name: string; color: string; visible: boolean; readOnly?: boolean; sync?: { accountId?: number; provider: string; url?: string; last?: number; tasks?: boolean; events?: boolean } }
 export interface TaskData { title: string; due: number | null; start?: number | null; priority: number; percent: number; completed: boolean; completedAt?: number | null; description: string; category?: string; uid?: string; parentUid?: string }
@@ -21,9 +23,11 @@ export function useCalData() {
   const [cals, setCals] = useState<Rec<CalData>[]>([]);
   const [events, setEvents] = useState<Rec<EventData>[]>([]);
   const [tasks, setTasks] = useState<Rec<TaskData>[]>([]);
+  const [contacts, setContacts] = useState<Rec[]>([]);
+  const showBirthdays = app.setting<boolean>("cal.birthdays") !== false;
   const load = async () => {
-    const [c, e, t] = await Promise.all([api.records<CalData>("calendar"), api.records<EventData>("event"), api.records<TaskData>("task")]);
-    setCals(c); setEvents(e); setTasks(t);
+    const [c, e, t, p] = await Promise.all([api.records<CalData>("calendar"), api.records<EventData>("event"), api.records<TaskData>("task"), api.records("contact")]);
+    setCals(c); setEvents(e); setTasks(t); setContacts(p.filter((x) => x.data.birthday));
   };
   useEffect(() => { load(); }, [app.dataVersion]);
   // a synced calendar (Google, Outlook) brought in changes from the server
@@ -32,11 +36,12 @@ export function useCalData() {
     listen("calendar-changed", () => load()).then((f) => { off = f; }).catch(() => {});
     return () => off?.();
   }, []);
+  const birthdaysIn = useCallback((from: number, to: number) => (showBirthdays ? birthdays(contacts, from, to) : []), [contacts, showBirthdays]);
   const visible = new Set(cals.filter((c) => c.data.visible).map((c) => c.id));
-  return { cals, events: events.filter((e) => visible.has(e.parentId) || !cals.length), allEvents: events, tasks: tasks.filter((t) => visible.has(t.parentId)), allTasks: tasks, load };
+  return { cals, events: events.filter((e) => visible.has(e.parentId) || !cals.length), allEvents: events, tasks: tasks.filter((t) => visible.has(t.parentId)), allTasks: tasks, load, hasBirthdays: contacts.length > 0, birthdaysIn };
 }
 
-const calColor = (cals: Rec<CalData>[], id: number) => cals.find((c) => c.id === id)?.data.color || "#0e9f9a";
+const calColor = (cals: Rec<CalData>[], id: number) => id === BIRTHDAYS ? BIRTHDAY_COLOR : cals.find((c) => c.id === id)?.data.color || "#0e9f9a";
 
 export function MiniMonth({ date, onPick, marks, weekStart }: { date: Date; onPick: (d: Date) => void; marks?: Set<number>; weekStart: number }) {
   const [cursor, setCursor] = useState(new Date(date.getFullYear(), date.getMonth(), 1));
@@ -65,7 +70,7 @@ export function MiniMonth({ date, onPick, marks, weekStart }: { date: Date; onPi
 }
 
 /** The email behind an event or task: opens it, wherever it is now. */
-function MailLink({ mail, onGo }: { mail?: FromMail; onGo: () => void }) {
+export function MailLink({ mail, onGo }: { mail?: FromMail; onGo: () => void }) {
   const app = useApp();
   if (!mail?.mid) return null;
   return <button className="link-btn mail-link" onClick={async () => {
@@ -75,100 +80,9 @@ function MailLink({ mail, onGo }: { mail?: FromMail; onGo: () => void }) {
   }}><Mail size={14} /> <span className="ellipsis">{mail.subject || "Open the email"}</span></button>;
 }
 
-/** `event.day`: which day of a repeating event was opened. */
-export function EventDialog({ event, onClose }: { event: Rec<Partial<EventData>> & { day?: Occurrence }; onClose: () => void }) {
-  const app = useApp();
-  const [cals, setCals] = useState<Rec<CalData>[]>([]);
-  useEffect(() => { api.records<CalData>("calendar").then(setCals); }, []);
-  const defLen = app.setting<number>("cal.defaultLength") * 60_000;
-  const now = Date.now();
-  const day = event.day?.repeats ? event.day : undefined;
-  const start0 = day?.start ?? event.data.start ?? Math.ceil(now / 1800_000) * 1800_000;
-  const first = useMemo<EventData>(() => ({
-    title: "", location: "", allDay: false, repeat: "none", rrule: "", repeatUntil: null,
-    reminder: app.setting<number>("cal.defaultReminder"), description: "", status: "confirmed", category: "", ...event.data, start: start0, end: day?.end ?? event.data.end ?? start0 + defLen,
-  } as EventData), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [was, setWas] = useState(first);
-  const [d, setD] = useState<EventData>(first);
-  const [cal, setCal] = useState(event.parentId || 0);
-  const [ask, setAsk] = useState<"Change" | "Delete" | null>(null);
-  const [master, setMaster] = useState<EventData | null>(null);
-  const [busy, setBusy] = useState(false);
-  // a day that Google or Outlook spread out, or one that was changed: how the whole event repeats is asked for
-  const [rule, setRule] = useState<"known" | "asking" | "unknown">(!day || (event.data.repeat && event.data.repeat !== "none") ? "known" : "asking");
-  useEffect(() => {
-    if (rule !== "asking") return;
-    const got = (m: EventData) => { setMaster(m); const r = { repeat: m.repeat, rrule: m.rrule || "", repeatUntil: m.repeatUntil ?? null }; setWas((x) => ({ ...x, ...r })); setD((x) => ({ ...x, ...r })); setRule("known"); };
-    (event.data.partOf != null ? api.records<EventData>("event").then((l) => l.find((e) => e.id === event.data.partOf)!.data) : api.seriesMaster(event.id)).then(got).catch(() => setRule("unknown"));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // a new event goes to a synced calendar when there is one, so it reaches the phone too
-  const usable = cals.filter((c) => (!c.data.readOnly && c.data.sync?.events !== false) || c.id === event.parentId);
-  useEffect(() => { if (!cal && cals.length) setCal(usable.find((c) => c.data.sync)?.id || usable[0]?.id || cals[0].id); }, [cals]);
-  const locked = !!event.id && !!cals.find((c) => c.id === event.parentId)?.data.readOnly;
-  const ruleChanged = (["repeat", "rrule", "repeatUntil"] as const).some((k) => (d[k] || "") !== (was[k] || ""));
-  const done = (text: string) => { app.invalidate(); app.toast(text, "ok"); onClose(); };
-  const ready = () => ({ ...d, end: d.end <= d.start ? d.start + (d.allDay ? DAY : defLen) : d.end });
-  const save = async () => {
-    if (!d.title.trim()) { app.toast("Please give the event a title", "error"); return; }
-    if (day && cal === event.parentId) { setAsk("Change"); return; }
-    await api.saveRecord({ id: event.id, kind: "event", parentId: cal, data: ready() });
-    done("Event saved");
-  };
-  const remove = async () => {
-    if (day) { setAsk("Delete"); return; }
-    await api.deleteRecord(event.id);
-    app.invalidate(); onClose();
-  };
-  const apply = async (scope: Scope) => {
-    setBusy(true);
-    try {
-      const x = ready();
-      const plan = event.data.series ? was.start : day!.plan;
-      const whole = master || ({ ...was, start: event.data.start! } as EventData);
-      const data = ask === "Delete" ? null : scope === "later" && !ruleChanged ? { ...x, rrule: restOfRule(whole, plan) } : x;
-      await api.changeSeries(event.id, plan, scope, data);
-      done(ask === "Delete" ? "Deleted" : "Event saved");
-    } catch (e) { app.toast(errText(e), "error"); setAsk(null); } finally { setBusy(false); }
-  };
-  if (ask) return <ScopeDialog verb={ask} title={d.title || "Event"} first={!event.data.series && !event.data.partOf && day!.plan <= (event.data.start || 0)} ruleChanged={ask === "Change" && ruleChanged} onPick={busy ? () => {} : apply} onClose={() => setAsk(null)} />;
-  const up = (p: Partial<EventData>) => setD((x) => ({ ...x, ...p }));
-  return (
-    <Dialog title={locked ? "Event" : event.id ? "Edit Event" : "New Event"} onClose={onClose} width={560}
-      footer={locked ? <><span className="muted small grow">This calendar can only be read.</span><button className="btn primary" onClick={onClose}>Close</button></> : <>
-        {event.id ? <button className="btn danger" onClick={remove}><Trash2 size={14} /> Delete</button> : null}
-        <div className="grow" />
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" onClick={save}>Save and Close</button>
-      </>}>
-      <fieldset className="plain-set" disabled={locked}>
-      <Field label="Title"><input autoFocus={!locked} value={d.title} onChange={(e) => up({ title: e.target.value })} onKeyDown={(e) => e.key === "Enter" && save()} dir="auto" /></Field>
-      <Field label="Location"><input value={d.location} onChange={(e) => up({ location: e.target.value })} dir="auto" /></Field>
-      <Field label="Calendar">
-        <select value={cal} disabled={!!event.data.partOf || !!event.data.series} onChange={(e) => setCal(Number(e.target.value))}>{(locked ? cals : usable).map((c) => <option key={c.id} value={c.id}>{c.data.name}</option>)}</select>
-      </Field>
-      <Toggle checked={d.allDay} onChange={(v) => up({ allDay: v, start: v ? startOfDay(d.start).getTime() : d.start, end: v ? startOfDay(d.start).getTime() + DAY : d.start + defLen })} label="All day event" />
-      <div className="row2">
-        <Field label="Start"><input type={d.allDay ? "date" : "datetime-local"} value={toLocalInput(d.start, !d.allDay)} onChange={(e) => { const s = fromLocalInput(e.target.value); if (s) up({ start: s, end: s + (d.end - d.start) }); }} /></Field>
-        <Field label="End"><input type={d.allDay ? "date" : "datetime-local"} value={toLocalInput(d.allDay ? d.end - DAY : d.end, !d.allDay)} onChange={(e) => { const s = fromLocalInput(e.target.value); if (s) up({ end: s + (d.allDay ? DAY : 0) }); }} /></Field>
-      </div>
-      {rule === "known" ? <RepeatFields d={d} set={up} weekStart={app.setting<number>("cal.weekStart")} />
-        : <p className="muted small"><Repeat size={13} /> {rule === "asking" ? "This event repeats. Asking the server how..." : "This event repeats. Go online to see or change how."}</p>}
-      <Field label="Reminder">
-        <select value={d.reminder ?? -1} onChange={(e) => up({ reminder: Number(e.target.value) < 0 ? null : Number(e.target.value) })}>
-          <option value={-1}>No reminder</option><option value={0}>At start time</option>
-          {[...new Set([5, 10, 15, 30, 60, 120, 1440, 2880, 10080, ...(d.reminder ? [d.reminder] : [])])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m % 1440 === 0 ? `${m / 1440} day${m > 1440 ? "s" : ""}` : m % 60 === 0 ? `${m / 60} hour${m > 60 ? "s" : ""}` : `${m} minutes`} before</option>)}
-        </select>
-      </Field>
-      <Field label="Description"><textarea rows={4} value={d.description} onChange={(e) => up({ description: e.target.value })} dir="auto" /></Field>
-      </fieldset>
-      <MailLink mail={(event.data as any).mail} onGo={onClose} />
-    </Dialog>
-  );
-}
-
 const MEETINGS = /^https:\/\/(?:[\w-]+\.)*(?:zoom\.us|zoom\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|gotomeeting\.com|bigbluebutton\.org)\/\S/i;
 /** The page of an online meeting in an event's place or text (src/remind.rs knows the same services). */
-export const joinLink = (d: Pick<EventData, "location" | "description">) => (`${d.location || ""} ${d.description || ""}`.replace(/&amp;/g, "&").match(/https:\/\/[^\s"'<>\\)]+/g) || []).map((u) => u.replace(/[.,;]+$/, "")).find((u) => MEETINGS.test(u)) || "";
+export const joinLink = (d: Pick<EventData, "location" | "description" | "join">) => (/^https:\/\/\S+$/.test(d.join || "") ? d.join! : "") || (`${d.location || ""} ${d.description || ""}`.replace(/&amp;/g, "&").match(/https:\/\/[^\s"'<>\\)]+/g) || []).map((u) => u.replace(/[.,;]+$/, "")).find((u) => MEETINGS.test(u)) || "";
 
 /** Plain text whose web addresses can be clicked. */
 export function Linked({ text }: { text: string }) {
@@ -182,24 +96,35 @@ export function Linked({ text }: { text: string }) {
 }
 
 /** The new copy of a deleted record: the servers know the old ids as deleted. */
-const again = <T extends Record<string, any>>(data: T) => { const { uid, remoteId, remoteList, partOf, origStart, series, skip, ...rest } = data as any; return { ...rest, uid: crypto.randomUUID() }; };
+const again = <T extends Record<string, any>>(data: T) => { const { uid, remoteId, remoteList, partOf, origStart, series, skip, guests, organizer, mine, seq, ...rest } = data as any; return { ...rest, uid: crypto.randomUUID() }; };
 
 /** An event to read: when, where, what, and the button to join. Editing is one step further. */
-export function EventView({ event, onClose }: { event: Rec<EventData> & { day?: Occurrence }; onClose: () => void }) {
+export function EventView({ event: opened, onClose }: { event: Rec<EventData> & { day?: Occurrence }; onClose: () => void }) {
   const app = useApp();
+  const isHost = useHost();
+  // an answer that comes in while it is open shows at once
+  const [event, setEvent] = useState(opened);
+  useEffect(() => {
+    const look = () => api.records<EventData>("event").then((l) => { const now = l.find((e) => e.id === opened.id); if (now) setEvent({ ...now, day: opened.day }); }).catch(() => {});
+    look();
+    const off = listen("calendar-changed", look);
+    return () => { off.then((f) => f()).catch(() => {}); };
+  }, [app.dataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cancel, setCancel] = useState(false);
   const [cals, setCals] = useState<Rec<CalData>[]>([]);
   useEffect(() => { api.records<CalData>("calendar").then(setCals); }, []);
   const d = event.data, start = event.day?.start ?? d.start, end = event.day?.end ?? d.end;
   const cal = cals.find((c) => c.id === event.parentId);
   const locked = !!cal?.data.readOnly;
   const join = joinLink(d);
-  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
-  const last = d.allDay ? end - 1 : end;
-  const when = d.allDay ? (sameDay(new Date(start), new Date(last)) ? `${day(start)}, all day` : `${day(start)} to ${day(last)}`)
-    : sameDay(new Date(start), new Date(end)) ? `${day(start)}, ${fmtTime(start)} to ${fmtTime(end)}` : `${day(start)}, ${fmtTime(start)} to ${day(end)}, ${fmtTime(end)}`;
+  const when = whenText(start, end, d.allDay) + (new Date(start).getFullYear() === new Date().getFullYear() ? "" : `, ${new Date(start).getFullYear()}`);
+  const zone2 = app.setting<string>("cal.zone2");
+  const guests = d.guests || [], host = isHost(d);
+  const coming = guests.filter((g) => g.status === "accepted").length;
   const text = /<[a-z][^>]*>/i.test(d.description || "") ? htmlToText(d.description) : d.description || "";
   const edit = () => { onClose(); app.openDialog("event", { event }); };
   const remove = async () => {
+    if (host && !event.day?.repeats) { setCancel(true); return; }
     onClose();
     if (event.day?.repeats) { app.openDialog("scope", { occurrence: event.day }); return; }
     await api.deleteRecord(event.id);
@@ -207,19 +132,26 @@ export function EventView({ event, onClose }: { event: Rec<EventData> & { day?: 
     app.toast("Event deleted", "info", { label: "Undo", run: async () => { await api.saveRecord({ id: 0, kind: "event", parentId: event.parentId, data: again(d) }); app.invalidate(); } });
   };
   const mins = d.reminder;
+  if (cancel) return <CancelDialog event={event} scope="" onBack={() => setCancel(false)} onClose={onClose} />;
   return (
     <Dialog title={d.title || "Event"} onClose={onClose} width={500} className="sheet event-view"
       footer={<>
-        {!locked && <button className="btn danger" title="Delete" onClick={remove}><Trash2 size={15} /> Delete</button>}
+        {!locked && <button className="btn danger" title={host ? "Cancel the meeting" : "Delete"} onClick={remove}>{!host && <Trash2 size={15} />} {host ? "Cancel the meeting" : "Delete"}</button>}
         <div className="grow" />
         {locked ? <button className="btn" onClick={onClose}>Close</button> : <button className="btn" onClick={edit}><Pencil size={15} /> Edit</button>}
         {join && <button className="btn primary" onClick={() => api.openExternal(join).catch((e) => app.toast(errText(e), "error"))}><Video size={16} /> Join</button>}
       </>}>
-      <div className="ev-line"><Clock size={17} /><span>{when}{(d.repeat && d.repeat !== "none") && <small>{repeatText(d)}</small>}</span></div>
+      <div className="ev-line"><Clock size={17} /><span>{when}{(d.repeat && d.repeat !== "none") && <small>{repeatText(d)}</small>}{zone2 && !d.allDay && <small>{timeIn(start, zone2)} to {timeIn(end, zone2)} in {zoneCity(zone2)}</small>}</span></div>
       {d.location && <div className="ev-line"><MapPin size={17} /><span dir="auto"><Linked text={d.location} /></span></div>}
       {mins != null && <div className="ev-line"><Bell size={17} /><span>{mins === 0 ? "Reminder when it starts" : `Reminder ${mins % 1440 === 0 ? `${mins / 1440} day${mins > 1440 ? "s" : ""}` : mins % 60 === 0 ? `${mins / 60} hour${mins > 60 ? "s" : ""}` : `${mins} minutes`} before`}</span></div>}
       {cal && <div className="ev-line"><CalendarDays size={17} /><span><i className="cal-swatch" style={{ background: cal.data.color }} /> {cal.data.name}{locked && <small>This calendar can only be read.</small>}</span></div>}
       {text.trim() && <div className="ev-line text"><AlignLeft size={17} /><span dir="auto"><Linked text={text.trim()} /></span></div>}
+      {guests.length > 0 && <section className="guests" aria-label="Guests">
+        <h3>{guests.length === 1 ? "1 guest" : `${guests.length} guests`}{coming ? `, ${coming === 1 ? "1 is" : `${coming} are`} coming` : ""}</h3>
+        {!host && d.organizer?.email && <div className="guest-row"><Face g={d.organizer} /><span className="guest-who"><b>{guestName(d.organizer)}</b></span><span className="guest-said">Organizer</span></div>}
+        {guests.map((g) => { const [t, cls, icon] = ANSWERS[g.status || ""]; return <div key={g.email} className="guest-row" title={g.email}><Face g={g} /><span className="guest-who"><b>{guestName(g)}</b></span><span className={"guest-said " + cls}>{icon} {t}</span></div>; })}
+        <button className="link-btn" onClick={() => { onClose(); app.openCompose({ to: [...guests, ...(!host && d.organizer ? [d.organizer] : [])].map((g) => (g.name ? `${g.name} <${g.email}>` : g.email)), subject: d.title }); }}><Mail size={15} /> {guests.length === 1 && host ? "Email the guest" : "Email everyone"}</button>
+      </section>}
       <MailLink mail={(d as any).mail} onGo={onClose} />
       <LinkedNotes kind="event" rec={event} title={d.title || "Event"} start={start} onGo={onClose} />
     </Dialog>
@@ -347,7 +279,7 @@ export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; on
   );
 }
 
-function CalendarSidebar({ cals, date, setDate, reload, events }: { cals: Rec<CalData>[]; date: Date; setDate: (d: Date) => void; reload: () => void; events: Occurrence[] }) {
+function CalendarSidebar({ cals, date, setDate, reload, events, birthdays: has }: { cals: Rec<CalData>[]; date: Date; setDate: (d: Date) => void; reload: () => void; events: Occurrence[]; birthdays: boolean }) {
   const app = useApp();
   const marks = useMemo(() => new Set(events.map((o) => startOfDay(o.start).getTime())), [events]);
   const stopItem = (c: Rec<CalData>) => {
@@ -392,6 +324,10 @@ function CalendarSidebar({ cals, date, setDate, reload, events }: { cals: Rec<Ca
           {c.data.sync && <span title={c.data.sync.url ? "A calendar on the web" : "Synced with the account's calendar"} className="cal-synced">{c.data.sync.url ? <Globe size={13} /> : <Cloud size={13} />}</span>}
         </label>
       ))}
+      {has && <label className="cal-item" title="From the birthdays in your address book">
+        <input type="checkbox" checked={app.setting<boolean>("cal.birthdays") !== false} onChange={(e) => app.setSetting("cal.birthdays", e.target.checked)} />
+        <span className="cal-swatch" style={{ background: BIRTHDAY_COLOR }} /><span className="ellipsis">Birthdays</span>
+      </label>}
       <CalendarSyncPanel compact onChange={reload} />
       <div className="cal-side-actions">
         <button className="link-btn" onClick={async () => {
@@ -434,7 +370,8 @@ function layoutLanes(list: Occurrence[]) {
 
 export function CalendarTab() {
   const app = useApp();
-  const { cals, events, load } = useCalData();
+  const { cals, events, load, birthdaysIn, hasBirthdays } = useCalData();
+  const isHost = useHost();
   const [date, setDate] = useState(startOfDay(Date.now()));
   const phone = usePhone();
   const savedView = app.setting<string>("cal.view");
@@ -467,10 +404,11 @@ export function CalendarTab() {
     return { from: g[0].getTime(), days: 42 };
   }, [view, date, weekStart, agendaDays]);
   const dayList = Array.from({ length: range.days }, (_, i) => { const d = new Date(range.from); d.setDate(d.getDate() + i); return d; });
-  const occ = useMemo(() => expandEvents(events, range.from - DAY, dayList[dayList.length - 1].getTime() + 2 * DAY), [events, range]);
+  const withBirthdays = (from: number, to: number) => [...birthdaysIn(from, to), ...expandEvents(events, from, to)];
+  const occ = useMemo(() => withBirthdays(range.from - DAY, dayList[dayList.length - 1].getTime() + 2 * DAY), [events, range, birthdaysIn]); // eslint-disable-line react-hooks/exhaustive-deps
   const qq = q.trim();
   const shownOcc = qq ? occ.filter((o) => `${o.data.title} ${o.data.location}`.toLowerCase().includes(qq.toLowerCase())) : occ;
-  const monthOcc = useMemo(() => expandEvents(events, date.getTime() - 45 * DAY, date.getTime() + 45 * DAY), [events, date]);
+  const monthOcc = useMemo(() => withBirthdays(date.getTime() - 45 * DAY, date.getTime() + 45 * DAY), [events, date, birthdaysIn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (scroller.current) scroller.current.scrollTop = app.setting<number>("cal.dayStart") * 48;
@@ -546,13 +484,31 @@ export function CalendarTab() {
     : view === "day" ? date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
     : `${dayList[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} - ${dayList[dayList.length - 1].toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
 
+  // ---- the editor beside the week (computers and tablets)
+  const [panel, setPanel] = useState<{ event: EventRec; key: number } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const move = useRef<PanelLink["move"]["current"]>(null), dirty = useRef(false);
+  const link = useMemo<PanelLink>(() => ({ draft: setDraft, move, dirty }), []);
+  const shut = () => { dirty.current = false; setPanel(null); setDraft(null); };
+  const here = app.active === "calendar" && !phone;
+  useEffect(() => {
+    if (!here) return;
+    const open = (event: EventRec) => {
+      const show = () => { dirty.current = false; setDraft(null); setPanel({ event, key: Date.now() }); if (event.data.start || event.day) { const t = event.day?.start ?? event.data.start!; if (t < range.from || t >= range.from + range.days * DAY) setDate(startOfDay(t)); } };
+      if (dirty.current) app.openDialog("confirm", { title: "Leave this event?", text: "What you changed in the event beside the calendar isn't saved yet.", okLabel: "Leave it", danger: true, onOk: show }); else show();
+    };
+    panelHost(open);
+    return () => panelHost(null);
+  }, [here, range]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openEvent = (o: Occurrence) => {
+    if (o.calId === BIRTHDAYS) { app.openTab({ id: "addressbook", kind: "addressbook", title: "Address Book", params: { contact: -o.recId } }); return; }
     const rec = events.find((e) => e.id === o.recId);
     if (rec) app.openDialog("eventView", { event: { ...rec, day: o } });
   };
   const editEvent = (o: Occurrence) => { const rec = events.find((e) => e.id === o.recId); if (rec) app.openDialog("event", { event: { ...rec, day: o } }); };
-  const canChange = (o: Occurrence) => !cals.find((c) => c.id === o.calId)?.data.readOnly;
-  const newAt = (t: number, allDay = false) => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: { start: t, end: allDay ? t + DAY : t + app.setting<number>("cal.defaultLength") * 60_000, allDay } } });
+  const canChange = (o: Occurrence) => o.calId !== BIRTHDAYS && !cals.find((c) => c.id === o.calId)?.data.readOnly;
+  const newAt = (t: number, allDay = false, fresh = false) => !fresh && panel && draft && move.current ? move.current(t, allDay ? t + DAY : t + (draft.allDay ? app.setting<number>("cal.defaultLength") * 60_000 : draft.end - draft.start)) : app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: { start: t, end: allDay ? t + DAY : t + app.setting<number>("cal.defaultLength") * 60_000, allDay } } });
 
   /** The time an event shows on one of its days: its start, its end on the last one, nothing in between. */
   const timeOn = (o: Occurrence, d?: Date) => {
@@ -563,23 +519,44 @@ export function CalendarTab() {
   const evChip = (o: Occurrence, d?: Date) => (
     <div key={o.key} className={"ev-chip" + (d && o.start < d.getTime() ? " goes-on" : "")} style={{ background: calColor(cals, o.calId) }} title={`${o.data.title}${o.data.location ? " - " + o.data.location : ""}`}
       onClick={(e) => { e.stopPropagation(); openEvent(o); }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); showMenu(e.clientX, e.clientY, [
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (o.calId === BIRTHDAYS) return; showMenu(e.clientX, e.clientY, [
         { label: canChange(o) ? "Edit..." : "Open...", onClick: () => (canChange(o) ? editEvent(o) : openEvent(o)) },
-        { label: "Duplicate", onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { const { uid, partOf, origStart, series, skip, ...data } = rec.data; await api.saveRecord({ ...rec, id: 0, parentId: canChange(o) ? rec.parentId : cals.find((c) => !c.data.readOnly)!.id, data: { ...data, title: data.title + " (copy)" } }); load(); } } },
-        { label: "Move to Calendar", disabled: !canChange(o) || o.data.partOf != null || !!o.data.series, submenu: cals.filter((c) => !c.data.readOnly && c.data.sync?.events !== false).map((c) => ({ label: c.data.name, color: c.data.color, onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { await api.saveRecord({ ...rec, parentId: c.id }); load(); } } })) },
+        { label: "Duplicate", onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { const data = again(rec.data) as EventData; await api.saveRecord({ ...rec, id: 0, parentId: canChange(o) ? rec.parentId : cals.find((c) => !c.data.readOnly)!.id, data: { ...data, repeat: rec.data.series ? "none" : data.repeat, title: data.title + " (copy)" } }); load(); } } },
+        { label: "Move to Calendar", disabled: !canChange(o) || o.data.partOf != null || !!o.data.series || !!o.data.guests?.length, submenu: cals.filter((c) => !c.data.readOnly && c.data.sync?.events !== false).map((c) => ({ label: c.data.name, color: c.data.color, onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { await api.saveRecord({ ...rec, parentId: c.id }); load(); } } })) },
         { separator: true },
-        { label: o.repeats ? "Delete..." : "Delete", disabled: !canChange(o), onClick: async () => { if (o.repeats) app.openDialog("scope", { occurrence: o }); else { await api.deleteRecord(o.recId); load(); } } },
+        { label: isHost(o.data) ? "Cancel the meeting..." : o.repeats ? "Delete..." : "Delete", disabled: !canChange(o), onClick: async () => { if (o.repeats) app.openDialog("scope", { occurrence: o }); else if (isHost(o.data)) app.openDialog("cancelMeeting", { event: { ...events.find((x) => x.id === o.recId), day: o }, scope: "" }); else { await api.deleteRecord(o.recId); load(); } } },
       ]); }}>
-      {timeOn(o, d) && !(phone && view === "month") && <span className="ev-time">{timeOn(o, d)}</span>} <span className="ev-name" dir="auto">{o.data.title}</span>
+      {o.calId === BIRTHDAYS && <Cake size={12} />}{timeOn(o, d) && !(phone && view === "month") && <span className="ev-time">{timeOn(o, d)}</span>} <span className="ev-name" dir="auto">{o.data.title}</span>
       {o.repeats && <Repeat size={10} />}{o.data.reminder != null && <Bell size={10} />}
     </div>
   );
 
   const PX = 48; // per hour
+  // the hours of a second place stand beside mine; on the day that is shown first, or today
+  const zone2 = phone ? "" : app.setting<string>("cal.zone2");
+  const zoneDay = dayList.find((d) => sameDay(d, Date.now())) || dayList[0];
+  const gutters = "wv-gutter" + (zone2 ? " two" : "");
+  // while an event is being edited, its place in the week can be dragged
+  const drag = (e: React.PointerEvent) => {
+    if (!draft || e.button !== 0) return;
+    const el = e.currentTarget as HTMLElement, len = draft.end - draft.start;
+    const cols = [...(scroller.current?.querySelectorAll<HTMLElement>(".wv-col") || [])];
+    const grip = e.clientY - el.getBoundingClientRect().top;
+    el.setPointerCapture(e.pointerId);
+    const mv = (m: PointerEvent) => {
+      const i = cols.findIndex((c) => { const b = c.getBoundingClientRect(); return m.clientX < b.right; });
+      const c = cols[i < 0 ? cols.length - 1 : i], d = dayList[i < 0 ? cols.length - 1 : i];
+      const min = Math.max(0, Math.min(24 * 60 - 15, Math.round(((m.clientY - grip - c.getBoundingClientRect().top) / PX) * 4) * 15));
+      const t = new Date(d); t.setHours(0, min, 0, 0);
+      move.current?.(t.getTime(), t.getTime() + len);
+    };
+    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  };
   const timeGrid = (
     <div className="week-view">
       <div className="wv-head">
-        <div className="wv-gutter">{app.setting("cal.weekNumbers") ? `W${weekNumber(dayList[0])}` : ""}</div>
+        <div className={gutters}>{zone2 ? <><span title="Here">{zoneCity(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span><span className="z2" title={zone2}>{zoneCity(zone2)}</span></> : app.setting("cal.weekNumbers") ? `W${weekNumber(dayList[0])}` : ""}</div>
         {dayList.map((d) => (
           <div key={d.getTime()} className={"wv-day-head" + (sameDay(d, Date.now()) ? " today" : "")} onClick={() => { setDate(d); app.setSetting("cal.view", "day"); }}>
             <span className="dow">{d.toLocaleDateString(undefined, { weekday: "short" })}</span> <span className="dnum">{d.getDate()}</span>
@@ -587,7 +564,7 @@ export function CalendarTab() {
         ))}
       </div>
       <div className="wv-allday">
-        <div className="wv-gutter small muted">all day</div>
+        <div className={gutters + " small muted allday"}>all day</div>
         {dayList.map((d) => (
           <div key={d.getTime()} className="wv-allday-cell" onDoubleClick={() => newAt(d.getTime(), true)}>
             {shownOcc.filter((o) => o.data.allDay && o.start < d.getTime() + DAY && o.end > d.getTime()).map((o) => evChip(o))}
@@ -596,11 +573,12 @@ export function CalendarTab() {
       </div>
       <div className="wv-scroll" ref={scroller}>
         <div className="wv-grid" style={{ height: 24 * PX }}>
-          <div className="wv-gutter hours">
+          <div className={gutters + " hours"}>
             {Array.from({ length: 24 }, (_, h) => <div key={h} className="hour-label" style={{ top: h * PX }}>{new Date(2020, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</div>)}
+            {zone2 && Array.from({ length: 24 }, (_, h) => { const t = new Date(zoneDay); t.setHours(h); return <div key={"z" + h} className="hour-label z2" style={{ top: h * PX }}>{timeIn(t.getTime(), zone2).replace(/:00(?=\s?[AP]M)/i, "")}</div>; })}
           </div>
           {dayList.map((d) => {
-            const dayOcc = shownOcc.filter((o) => !o.data.allDay && o.start < d.getTime() + DAY && o.end > d.getTime());
+            const dayOcc = shownOcc.filter((o) => !o.data.allDay && o.start < d.getTime() + DAY && o.end > d.getTime() && !(draft?.id && o.recId === draft.id && (draft.plan == null || o.plan === draft.plan)));
             const lanes = layoutLanes(dayOcc);
             const ds = app.setting<number>("cal.dayStart"), de = app.setting<number>("cal.dayEnd");
             return (
@@ -609,6 +587,8 @@ export function CalendarTab() {
                 <div className="off-hours" style={{ top: 0, height: ds * PX }} />
                 <div className="off-hours" style={{ top: de * PX, height: (24 - de) * PX }} />
                 {Array.from({ length: 24 }, (_, h) => <div key={h} className="hour-line" style={{ top: h * PX }} />)}
+                {draft && busyBlocks(draft.busy, draft.guests, d.getTime(), startOfDay(d.getTime() + DAY * 1.5).getTime()).map((b) => <div key={"b" + b.start} className="ev-busy" style={{ top: ((b.start - d.getTime()) / 3600_000) * PX, height: ((b.end - b.start) / 3600_000) * PX - 2 }}><span>{b.names.join(", ")} busy</span></div>)}
+                {draft && !draft.allDay && draft.start < d.getTime() + DAY && draft.end > d.getTime() && (() => { const s = Math.max(draft.start, d.getTime()), e = Math.min(draft.end, d.getTime() + DAY); return <div className="ev-draft" onPointerDown={drag} onDoubleClick={(ev) => ev.stopPropagation()} title="Drag to move it" style={{ top: ((s - d.getTime()) / 3600_000) * PX, height: Math.max(20, ((e - s) / 3600_000) * PX - 2) }}><b>{draft.title || "New event"}</b><span>{fmtTime(draft.start)} to {fmtTime(draft.end)}</span></div>; })()}
                 {sameDay(d, Date.now()) && <div className="now-line" style={{ top: ((Date.now() - d.getTime()) / 3600_000) * PX }} />}
                 {dayOcc.map((o) => {
                   const s = Math.max(o.start, d.getTime()), e = Math.min(o.end, d.getTime() + DAY);
@@ -618,7 +598,7 @@ export function CalendarTab() {
                       top: ((s - d.getTime()) / 3600_000) * PX, height: Math.max(18, ((e - s) / 3600_000) * PX - 2),
                       left: `${(L.lane / L.lanes) * 100}%`, width: `calc(${100 / L.lanes}% - 3px)`, background: calColor(cals, o.calId),
                     }} onClick={(ev) => { ev.stopPropagation(); openEvent(o); }} onDoubleClick={(ev) => ev.stopPropagation()} title={o.data.title}>
-                      <div className="ev-title">{o.data.title}</div>
+                      <div className="ev-title">{o.data.title}{!!o.data.guests?.length && <Users size={11} />}</div>
                       <div className="ev-meta">{fmtTime(o.start)} - {fmtTime(o.end)}{o.data.location && <> · <MapPin size={10} /> {o.data.location}</>}</div>
                     </div>
                   );
@@ -679,12 +659,12 @@ export function CalendarTab() {
 
   return (
     <div className="cal-tab">
-      <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={monthOcc} />
+      <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={monthOcc} birthdays={hasBirthdays} />
       <div className="cal-main" ref={mainRef}>
         {phoneHead}
-        {phone && <Fab icon={<CalendarPlus size={22} />} label="New event" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000))} />}
+        {phone && <Fab icon={<CalendarPlus size={22} />} label="New event" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000), false, true)} />}
         <div className="cal-toolbar">
-          <button className="btn primary" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000))}><CalendarPlus size={15} /> New Event</button>
+          <button className="btn primary" onClick={() => newAt(Math.max(date.getTime() + 9 * 3600_000, Math.ceil(Date.now() / 1800_000) * 1800_000), false, true)}><CalendarPlus size={15} /> New Event</button>
           <button className="btn btn-new-task" onClick={() => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } })}><ListTodo size={15} /> New Task</button>
           <span className="tb-sep" />
           <button className="btn" onClick={() => setDate(startOfDay(Date.now()))}>Today</button>
@@ -703,6 +683,7 @@ export function CalendarTab() {
           {view === "agenda" ? agenda : view === "month" || view === "multiweek" ? monthView : timeGrid}
         </div>
       </div>
+      {panel && !phone && <EventEditor key={panel.key} event={panel.event} panel={link} onClose={() => { shut(); load(); }} />}
     </div>
   );
 }
@@ -759,7 +740,7 @@ export function TasksTab() {
   const newTask = () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } });
   return (
     <div className="cal-tab tasks-tab">
-      <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={[]} />
+      <CalendarSidebar cals={cals} date={date} setDate={setDate} reload={load} events={[]} birthdays={false} />
       <div className="cal-main">
         {phone && (
           <>
@@ -840,10 +821,11 @@ export function TasksTab() {
 
 export function TodayPane() {
   const app = useApp();
-  const { cals, events, tasks, load } = useCalData();
+  const { cals, events, tasks, load, birthdaysIn } = useCalData();
   const [date, setDate] = useState(startOfDay(Date.now()));
   const [quick, setQuick] = useState("");
-  const occ = expandEvents(events, date.getTime(), date.getTime() + 6 * DAY);
+  const occ = [...birthdaysIn(date.getTime(), date.getTime() + 6 * DAY), ...expandEvents(events, date.getTime(), date.getTime() + 6 * DAY)];
+  const openIt = (o: Occurrence) => { if (o.calId === BIRTHDAYS) { app.openTab({ id: "addressbook", kind: "addressbook", title: "Address Book", params: { contact: -o.recId } }); return; } const rec = events.find((e) => e.id === o.recId); if (rec) app.openDialog("eventView", { event: { ...rec, day: o } }); };
   const groups: [string, Occurrence[]][] = [
     ["Today", occ.filter((o) => o.start < date.getTime() + DAY)],
     ["Tomorrow", occ.filter((o) => o.start >= date.getTime() + DAY && o.start < date.getTime() + 2 * DAY)],
@@ -861,7 +843,7 @@ export function TodayPane() {
             <div className="tp-group-label">{label}</div>
             {list.length === 0 && <div className="muted small tp-none">No events</div>}
             {list.map((o) => (
-              <div key={o.key} className="tp-event" onClick={() => { const rec = events.find((e) => e.id === o.recId); if (rec) app.openDialog("eventView", { event: { ...rec, day: o } }); }}>
+              <div key={o.key} className="tp-event" onClick={() => openIt(o)}>
                 <span className="cal-swatch" style={{ background: calColor(cals, o.calId) }} />
                 <span className="tp-time">{o.data.allDay ? "all day" : label === "Upcoming (5 days)" ? new Date(o.start).toLocaleDateString(undefined, { weekday: "short" }) + " " + fmtTime(o.start) : fmtTime(o.start)}</span>
                 <span className="ellipsis">{o.data.title}</span>
@@ -891,9 +873,13 @@ export { Download };
 /** "Delete..." in the menu of a repeating event. */
 export function DeleteDayDialog({ occurrence: o, onClose }: { occurrence: Occurrence; onClose: () => void }) {
   const app = useApp();
+  const isHost = useHost();
   const [busy, setBusy] = useState(false);
+  const [cancel, setCancel] = useState<Scope | "">("");
+  if (cancel) return <CancelDialog event={{ id: o.recId, kind: "event", parentId: o.calId, data: o.data, day: o }} scope={cancel} onClose={onClose} />;
   return <ScopeDialog verb="Delete" title={o.data.title} first={!o.data.series && o.data.partOf == null && o.plan <= o.data.start} onClose={onClose} onPick={async (scope) => {
     if (busy) return;
+    if (isHost(o.data)) { setCancel(scope); return; }
     setBusy(true);
     try { await api.changeSeries(o.recId, o.plan, scope, null); app.invalidate(); app.toast("Deleted", "ok"); } catch (e) { app.toast(errText(e), "error"); }
     onClose();

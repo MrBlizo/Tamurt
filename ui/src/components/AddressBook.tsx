@@ -84,7 +84,7 @@ export function ContactEditor({ value, onSave, onCancel, books, bookId, setBookI
 
 const letterOf = (c: Rec<any>) => ((c.data.displayName || c.data.email || "#").trim()[0] || "#").toUpperCase();
 
-export function AddressBookTab() {
+export function AddressBookTab({ params }: { params?: { contact?: number } }) {
   const phone = usePhone();
   const app = useApp();
   const actions = useMailActions();
@@ -105,6 +105,8 @@ export function AddressBookTab() {
     setBooks(b); setContacts(c); setLists(l);
   };
   useEffect(() => { load(); }, [app.dataVersion]);
+  // from a birthday in the calendar
+  useEffect(() => { if (params?.contact) { setBook("all"); setQ(""); setSelList(null); setSel(params.contact); } }, [params]);
 
   const shown = useMemo(() => {
     let list = contacts;

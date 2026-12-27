@@ -218,7 +218,15 @@ export interface EventData {
   /** one day of a repeating event that Google or Outlook spreads out */
   series?: string;
   reminder: number | null; description: string; status?: string; category?: string; uid?: string;
+  /** everybody invited but the organizer */
+  guests?: Guest[]; organizer?: { name: string; email: string } | null;
+  /** the calendar's own account organizes this meeting (Google, Outlook) */
+  mine?: boolean;
+  /** the page of its video call, from Google or Outlook */
+  join?: string;
 }
+/** status: "" while there is no answer */
+export interface Guest { name: string; email: string; status?: "" | "accepted" | "tentative" | "declined" }
 /** plan: when this day of a repeating event was planned */
 export interface Occurrence { recId: number; calId: number; data: EventData; start: number; end: number; key: string; plan: number; repeats: boolean }
 

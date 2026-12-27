@@ -28,9 +28,9 @@ function htmlOwn(html: string) {
   return doc.body.innerHTML;
 }
 
-interface Suggest { label: string; value: string; isList?: boolean; members?: string[] }
+export interface Suggest { label: string; value: string; isList?: boolean; members?: string[] }
 
-function useAddressSuggestions() {
+export function useAddressSuggestions() {
   const [items, setItems] = useState<Suggest[]>([]);
   useEffect(() => {
     Promise.all([api.records("contact"), api.records("list")]).then(([cs, ls]) => {

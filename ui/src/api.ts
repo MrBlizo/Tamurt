@@ -172,6 +172,12 @@ export const api = {
   searchWaiting: () => invoke<[number, number]>("search_waiting"),
   records: <T = any>(kind: string) => invoke<Rec<T>[]>("list_records", { kind }),
   saveRecord: (rec: Rec) => invoke<number>("save_record", { rec }),
+  /** saves a meeting and tells its guests; `words` go with it. `waiting`: why they haven't been told yet */
+  saveMeeting: (rec: Rec, words: string) => invoke<{ id: number; waiting: string }>("save_meeting", { rec, words }),
+  /** changes days of a repeating meeting, or cancels (data null; scope "" for one that doesn't repeat) */
+  changeMeeting: (id: number, day: number, scope: string, data: any | null, words: string) => invoke<{ id: number; waiting: string }>("change_meeting", { id, day, scope, data, words }),
+  /** when people are busy; who isn't in the answer doesn't share it */
+  guestTimes: (calendarId: number, emails: string[], from: number, to: number) => invoke<Record<string, [number, number][]>>("guest_times", { calendarId, emails, from, to }),
   deleteRecord: (id: number) => invoke("delete_record", { id }),
   setSetting: (key: string, value: any) => invoke("set_setting", { key, value }),
   importEml: (folderId: number, dataB64: string) => invoke<number>("import_eml", { folderId, dataB64 }),

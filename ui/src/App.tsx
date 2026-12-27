@@ -16,7 +16,8 @@ import { comboOf, doKey, hint, hit, keysOf, setKeys } from "./shortcuts";
 import { accentVars } from "./theme";
 import { AddressBookTab } from "./components/AddressBook";
 import { DavDialog, WebCalendarDialog } from "./components/AddCalendar";
-import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventDialog, EventView, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
+import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventView, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
+import { CancelDialog, EventDialog } from "./components/EventEditor";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
 import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialog, RestoreDialog, StartNews } from "./components/Safety";
@@ -124,6 +125,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
     case "filterEdit": return <FilterEditor accountId={p.accountId} filter={p.filter} onClose={close} />;
     case "event": return <EventDialog event={p.event} onClose={close} />;
     case "eventView": return <EventView event={p.event} onClose={close} />;
+    case "cancelMeeting": return <CancelDialog {...p} onClose={close} />;
     case "scope": return <DeleteDayDialog {...p} onClose={close} />;
     case "dav": return <DavDialog {...p} onClose={close} />;
     case "davChange": return <DavChangeDialog {...p} onClose={close} />;
@@ -177,7 +179,7 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "mail": return <MailTab tabId={tab.id} active={active} params={tab.params} />;
     case "message": return <MessageTab params={tab.params} tabId={tab.id} />;
     case "search": return <SearchTab params={tab.params} tabId={tab.id} />;
-    case "addressbook": return <AddressBookTab />;
+    case "addressbook": return <AddressBookTab params={tab.params} />;
     case "calendar": return <CalendarTab />;
     case "tasks": return <TasksTab />;
     case "notes": return <NotesTab params={tab.params} active={active} />;

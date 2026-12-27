@@ -42,7 +42,7 @@ const SETTINGS: [&str; 41] = [
     "notify.quiet", "notify.primaryOnly", "notify.showPreview", "compose.html", "compose.font", "compose.color", "compose.replyPosition", "compose.sigBelowQuote", "compose.forwardAs",
     "compose.autocomplete", "compose.collectAddresses", "compose.spellcheck", "compose.attachReminder", "compose.attachKeywords", "compose.autosaveMinutes", "compose.undoSeconds",
     "privacy.remoteContent", "privacy.remoteAllowed", "privacy.scamDetect", "privacy.trackers", "junk.trustContacts", "cal.weekStart", "cal.weekNumbers", "cal.dayStart", "cal.dayEnd", "cal.defaultLength",
-    "cal.defaultReminder", "cal.reminderSound", "keys.custom", "survey.done",
+    "cal.defaultReminder", "cal.reminderSound", "cal.zone2", "cal.birthdays", "keys.custom", "survey.done",
 ];
 /// Records without a name of their own that all devices agree on carry this one.
 const NAMELESS: [&str; 3] = ["filter", "snippet", "quickstep"];

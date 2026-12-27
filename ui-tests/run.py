@@ -19,6 +19,7 @@ from playwright.sync_api import sync_playwright
 import parts_19
 import parts_20
 import parts_21
+import parts_22
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
@@ -1225,6 +1226,7 @@ def main():
         parts_19.run(browser, url, MOCK, check, shot)
         parts_20.run(browser, url, MOCK, check, shot)
         parts_21.run(browser, url, MOCK, check, shot)
+        parts_22.run(browser, url, MOCK, check, shot)
         browser.close()
     httpd.shutdown()
     print(f"\n{len(failures)} failed" if failures else "\nall UI tests passed")

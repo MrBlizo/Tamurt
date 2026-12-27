@@ -83,6 +83,9 @@ export const DEFAULTS: Record<string, any> = {
   "notify.primaryOnly": true,
   "notify.quiet": QUIET,
   "cal.phoneView": "day",
+  /** a second time zone beside the hours ("" for none), and the birthdays of contacts */
+  "cal.zone2": "",
+  "cal.birthdays": true,
   "account.prefs": {},
   "lock.enabled": false,
   "lock.minutes": 10,

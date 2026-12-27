@@ -1,5 +1,6 @@
 import { LEVEL, useBack } from "../back";
 import { HelpButtons } from "./Survey";
+import { allZones } from "../meet";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, BadgeCheck, Check, Palette, PenLine, Lock, CalendarDays, Search, Play, Tag as TagIcon, Keyboard, Info, Plus, Trash2, Mail, Bell, BookOpen, RefreshCw, RotateCcw, Users, DatabaseBackup, Filter, Zap, X, ChevronRight } from "lucide-react";
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
@@ -411,6 +412,8 @@ export function SettingsTab({ params }: { params?: any }) {
               <Field label="Day starts at"><select value={s("cal.dayStart")} onChange={(e) => set("cal.dayStart", Number(e.target.value))}>{Array.from({ length: 13 }, (_, h) => <option key={h} value={h}>{h}:00</option>)}</select></Field>
               <Field label="Day ends at"><select value={s("cal.dayEnd")} onChange={(e) => set("cal.dayEnd", Number(e.target.value))}>{Array.from({ length: 12 }, (_, h) => h + 13).map((h) => <option key={h} value={h}>{h}:00</option>)}</select></Field>
             </div>
+            <Field label="Second time zone" hint="Its hours stand beside yours in the day and week, and on each event."><select value={s("cal.zone2") || ""} onChange={(e) => set("cal.zone2", e.target.value)}><option value="">None</option>{allZones().map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}</select></Field>
+            <Toggle checked={s("cal.birthdays") !== false} onChange={(v) => set("cal.birthdays", v)} label="Show the birthdays of your contacts" />
             <Field label="Default event length (minutes)"><input type="number" min={5} step={5} className="tiny-input" value={s("cal.defaultLength")} onChange={(e) => set("cal.defaultLength", Number(e.target.value))} /></Field>
             <h3>Reminders</h3>
             <Toggle checked={s("cal.alarmPopups")} onChange={(v) => set("cal.alarmPopups", v)} label="Remind me of events" />

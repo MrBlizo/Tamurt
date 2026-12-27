@@ -356,7 +356,7 @@ fn upcoming(c: &Connection, now: i64, to: i64) -> R<Vec<Due>> {
                 end: s + len,
                 all_day: d["allDay"].as_bool().unwrap_or(false),
                 location: place.to_string(),
-                join: join_link(&[place, text, d["url"].as_str().unwrap_or("")]).unwrap_or_default(),
+                join: join_link(&[d["join"].as_str().unwrap_or(""), place, text, d["url"].as_str().unwrap_or("")]).unwrap_or_default(),
                 mail: 0,
                 folder_id: 0,
                 note: String::new(),
