@@ -39,7 +39,10 @@ def picture(name, full=False):
     else:
         im.thumbnail((480, 1000))
         im.save(b, "JPEG", quality=70)
-    print(f"== {name} (base64 {'webp' if full else 'jpeg'}):", base64.b64encode(b.getvalue()).decode())
+    text = base64.b64encode(b.getvalue()).decode()
+    print(f"== {name} (base64 {'webp' if full else 'jpeg'}):")
+    for k in range(0, len(text), 4000):  # GitHub's log loses longer lines
+        print("  |" + text[k:k + 4000])
 
 
 W, H = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
