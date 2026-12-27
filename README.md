@@ -47,6 +47,7 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 
 **Calendar, contacts and tasks**
 - Kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars
+- Meetings: invite people beside the week, see their answers on the event, change or cancel it and tell them
 - Event reminders as notifications of Windows and Android, with a sound, Snooze and a Join button for online meetings
 - Agenda, sub-tasks, repeating events, and a page for each person with every email and file
 
@@ -68,6 +69,7 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 - The same tags, rules, signatures and settings on PC and phone, kept encrypted in your own mailbox
 - Accounts moved to a phone with a code, import from Thunderbird, updates by itself
 - Light and dark themes with six accent colours; Material design on Android with swipes and Share to Tamurt
+- Android: home screen widgets (next up, unread, newest email, note), icon shortcuts, and two panes on tablets
 
 Passwords and sign-in tokens are encrypted before they are saved: with Windows' per-user encryption (DPAPI), or with a key in the Android Keystore. Remote images in mail are blocked until you allow them.
 

@@ -203,6 +203,7 @@ def run(browser, url, mock, check, shot):
     P.locator(".offers button", has_text="Fri 10:00").click()
     check("10:00 to 11:00" in w.locator(".ev-draft").inner_text() and "Free" in P.locator(".guest-row").nth(0).inner_text(), "one click takes a time")
     # drag it an hour later: Tom and Elena are busy then
+    w.evaluate("() => { window.__drag = []; for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'dragstart', 'scroll', 'resize']) window.addEventListener(t, (e) => window.__drag.push([t, Math.round(e.clientY || 0), e.target.className || '', document.querySelector('.ev-draft')?.innerText.slice(-14)]), true); }")
     b = w.locator(".ev-draft").bounding_box()
     w.mouse.move(b["x"] + 20, b["y"] + 10); w.mouse.down(); w.mouse.move(b["x"] + 22, b["y"] + 40, steps=4); w.mouse.move(b["x"] + 22, b["y"] + 58, steps=4); w.mouse.up()
     w.wait_for_timeout(200)
@@ -210,7 +211,7 @@ def run(browser, url, mock, check, shot):
         w.locator(".ev-draft", has_text="11:00 to 12:00").wait_for(timeout=3000)  # a slow test machine
     except Exception:
         pass
-    check("11:00 to 12:00" in w.locator(".ev-draft").inner_text() and "Busy at this time" in P.locator(".guest-row").nth(0).inner_text(), f"dragging it in the week moves it, and says who is busy then: {w.locator('.ev-draft').inner_text()}")
+    check("11:00 to 12:00" in w.locator(".ev-draft").inner_text() and "Busy at this time" in P.locator(".guest-row").nth(0).inner_text(), f"dragging it in the week moves it, and says who is busy then: {w.locator('.ev-draft').inner_text()} {P.locator('.guest-row').nth(0).inner_text()}" + ("" if "11:00 to 12:00" in w.locator(".ev-draft").inner_text() else f" from {b}: {w.evaluate('window.__drag')}"))
     P.locator(".offers button", has_text="Fri 10:00").click()
     w.wait_for_timeout(700)
     shot(w, "71-invite")

@@ -39,6 +39,7 @@ def picture(name):
     print(f"== {name} (base64 jpeg):", base64.b64encode(b.getvalue()).decode())
 
 
+W, H = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 adb("logcat", "-c")
 for kind in ("next", "unread", "note", "mail"):
     adb("shell", "am", "start", "-W", "-n", f"{APP}/com.mrblizo.tamurt.MainActivity", "--es", "widget", kind)
@@ -64,7 +65,7 @@ for night in ("no", "yes"):
     adb("shell", "input", "keyevent", "KEYCODE_HOME")  # the first page
     time.sleep(3)
     picture(f"home screen, night {night}")
-    adb("shell", "input", "swipe", "900", "700", "100", "700", "200")
+    adb("shell", "input", "swipe", str(int(W * .9)), str(int(H * .3)), str(int(W * .1)), str(int(H * .3)), "250")
     time.sleep(3)
     picture(f"second page, night {night}")
 there = adb("shell", "dumpsys", "appwidget")
