@@ -152,8 +152,10 @@ export function EventEditor({ event, onClose, panel }: { event: EventRec; onClos
     (event.data.partOf != null ? api.records<EventData>("event").then((l) => l.find((e) => e.id === event.data.partOf)!.data) : api.seriesMaster(event.id)).then(got).catch(() => setRule("unknown"));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // a new event goes to a synced calendar when there is one, so it reaches the phone too
-  const usable = cals.filter((c) => (!c.data.readOnly && c.data.sync?.events !== false) || c.id === event.parentId);
-  useEffect(() => { if (!cal && cals.length) setCal(usable.find((c) => c.data.sync)?.id || usable[0]?.id || cals[0].id); }, [cals]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fits = (l: Rec<CalData>[]) => l.filter((c) => (!c.data.readOnly && c.data.sync?.events !== false) || c.id === event.parentId);
+  const usual = (l: Rec<CalData>[]) => fits(l).find((c) => c.data.sync)?.id || fits(l)[0]?.id || l[0]?.id || 0;
+  const usable = fits(cals);
+  useEffect(() => { if (!cal && cals.length) setCal(usual(cals)); }, [cals]); // eslint-disable-line react-hooks/exhaustive-deps
   const locked = !!event.id && !!cals.find((c) => c.id === event.parentId)?.data.readOnly;
 
   // who invites: the calendar's own account, or for Tamurt's own calendars any address of yours
@@ -189,6 +191,8 @@ export function EventEditor({ event, onClose, panel }: { event: EventRec; onClos
   // the week beside the panel shows this event as it is being written
   const dirty = JSON.stringify(d) !== JSON.stringify(was);
   useEffect(() => { if (panel) { panel.dirty.current = dirty; panel.move.current = locked ? null : (start, end) => up({ start, end }); } });
+  // gone, saved or not: nothing is left to ask about
+  useEffect(() => () => { if (panel) { panel.dirty.current = false; panel.move.current = null; } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { panel?.draft({ start: d.start, end: d.end, allDay: d.allDay, title: d.title, busy: guestBusy, guests, id: event.id, plan: day?.plan ?? null }); }, [d.start, d.end, d.allDay, d.title, guestBusy, d.guests]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => panel?.draft(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   useBack(times, () => setTimes(false), LEVEL.dialog);
@@ -203,7 +207,7 @@ export function EventEditor({ event, onClose, panel }: { event: EventRec; onClos
     setBusy(true);
     try {
       const x = ready();
-      const r = scope ? await api.changeMeeting(event.id, planOf(), scope, laterData(x, scope), words) : await api.saveMeeting({ id: event.id, kind: "event", parentId: cal, data: x }, words);
+      const r = scope ? await api.changeMeeting(event.id, planOf(), scope, laterData(x, scope), words) : await api.saveMeeting({ id: event.id, kind: "event", parentId: await home(), data: x }, words);
       app.invalidate();
       if (r.waiting) app.toast(`Saved. Your guests will hear when Tamurt reaches the calendar: ${r.waiting}`, "info");
       else app.toast(!guests.length ? "Your guests know it's off" : had.length ? "The change is on its way to your guests" : `${guests.length === 1 ? "Invitation" : `${guests.length} invitations`} sent`, "ok");
@@ -214,11 +218,13 @@ export function EventEditor({ event, onClose, panel }: { event: EventRec; onClos
   const laterData = (x: EventData, scope: Scope) => scope === "later" && !ruleChanged ? { ...x, rrule: restOfRule(master || ({ ...was, start: event.data.start! } as EventData), planOf()) } : x;
   /** Those who were invited before hear about it only after a question. */
   const tellOrSend = (scope: Scope | "") => { if (had.length && changed !== "guests") setTell({ scope }); else send(scope, ""); };
+  // Save pressed before the calendars were read: an event without one would not be shown
+  const home = async () => cal || usual(await api.records<CalData>("calendar"));
   const save = async () => {
     if (!d.title.trim()) { app.toast("Please give the event a title", "error"); return; }
     if (day && cal === event.parentId) { setAsk("Change"); return; }
     if (meeting && changed) { tellOrSend(""); return; }
-    await api.saveRecord({ id: event.id, kind: "event", parentId: cal, data: ready() });
+    await api.saveRecord({ id: event.id, kind: "event", parentId: await home(), data: ready() });
     done("Event saved");
   };
   const remove = async () => {

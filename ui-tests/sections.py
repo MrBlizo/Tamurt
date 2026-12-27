@@ -301,7 +301,7 @@ def productivity(app, ctx):
 
 # ---------------------------------------------------------------- 10. address book
 
-FIELD = "const f = (label, v) => T.set(T.all('.dialog .field, .ab-detail .field').find((x) => x.innerText.trim().startsWith(label)).querySelector('input, textarea'), v);"
+FIELD = "const f = (label, v) => T.set(T.all('.dialog .field, .ab-detail .field, .event-panel .field').find((x) => x.innerText.trim().startsWith(label)).querySelector('input, textarea'), v);"
 
 
 def address_book(app, ctx):

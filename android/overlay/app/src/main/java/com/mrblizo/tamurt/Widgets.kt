@@ -79,7 +79,8 @@ object Widgets {
       Native.setKey(KeyVault.dataKey(c))
       Native.widgets(db)
     }
-    draw(c, text)
+    // it could not be read just now: what the widgets show stays
+    if (db == null || text.isNotEmpty()) draw(c, text)
   }
 
   fun draw(c: Context, text: String) {
