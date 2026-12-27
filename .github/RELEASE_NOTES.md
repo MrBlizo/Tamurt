@@ -1,9 +1,9 @@
-**Tamurt 2.0.** Mail, contacts, calendar and tasks in one app, for Windows and Android.
+**Tamurt 2.1.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_2.0.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_2.1.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-2.0.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-2.1.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
@@ -12,9 +12,26 @@
 - Undo send, scheduled send, follow-up reminders, snooze, one-click unsubscribe, a Files view of every attachment
 - PDF, Word, Excel and PowerPoint files open inside Tamurt
 - Calendar, contacts and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other calendar servers
-- The same tags, filters, signatures and settings on your PC and phone
+- Notes with checklists and pictures, linked to your emails, events and tasks
+- The same notes, tags, filters, signatures and settings on your PC and phone
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird
 - Android: Material design, swipe actions, Share to Tamurt, instant mail
+
+### New in 2.1
+**Notes, beside your mail**
+- Notes have a place of their own on Windows and Android: headings, lists, checklists, links and pictures. They save by themselves.
+- Pin a note, give it your mail tags, find it from the search on top, and let it remind you on a day you choose.
+- Link a note to an email, an event, a task or a person. It is shown there too, and leads back.
+- Turn the open points of a checklist into tasks. Send a note as an email, or save it as a PDF or a text file.
+- **Quick note** in the menu of the tray icon, and **Note in Tamurt** in Android's Share list.
+- A deleted note can be brought back for 30 days. Notes you wrote on emails before 2.1 are moved in by themselves.
+
+**On all your devices**
+- With **Same on all my devices** turned on, your notes are the same on your PC and phone, encrypted in your own mailbox. When two devices change the same note, both versions are kept.
+- Snoozed emails and **Waiting for a reply** are now the same everywhere too. Update Tamurt on all your devices to get this.
+
+**One short survey**
+- After about a week Tamurt asks you once what you would like next. You see the whole email before it goes, and nothing is sent unless you press Send. You can also find it in Settings > About.
 
 ### New in 2.0.1
 **Notifications are your system's own**

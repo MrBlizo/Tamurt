@@ -2,7 +2,7 @@
 
 <h1 align="center">Tamurt</h1>
 
-<p align="center"><b>Your digital home.</b> Mail, contacts, calendar and tasks in one app for Windows and Android.</p>
+<p align="center"><b>Your digital home.</b> Mail, contacts, calendar, tasks and notes in one app for Windows and Android.</p>
 
 <p align="center">
   <a href="https://github.com/MrBlizo/tamurt/releases/latest"><b>Download for Windows and Android</b></a> &nbsp;|&nbsp;
@@ -49,6 +49,11 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 - Kept in sync with Google, Outlook, iCloud, Nextcloud and other CalDAV and CardDAV servers, plus web calendars
 - Event reminders as notifications of Windows and Android, with a sound, Snooze and a Join button for online meetings
 - Agenda, sub-tasks, repeating events, and a page for each person with every email and file
+
+**Notes**
+- Headings, checklists, links and pictures, saved as you write, with tags, pins and reminders
+- Linked to an email, event, task or person, and shown there too
+- A quick note from the Windows tray or Android's Share list
 
 **Search and files**
 - Search in every email and inside attached files, with words like `from:` and `has:attachment`, saved searches, and older mail from the server
