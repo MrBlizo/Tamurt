@@ -1,6 +1,7 @@
 """Puts Tamurt's four widgets on the emulator's home screen, as Settings > Home screen widgets
 does, and checks that Android draws them and lists the icon's shortcuts (android.yml)."""
 import base64
+import json
 import re
 import subprocess
 import sys
@@ -45,11 +46,27 @@ for kind in ("next", "unread", "note", "mail"):
     print(kind, "added" if tap({"add to home screen", "add automatically", "add"}) else "NOT added")
     time.sleep(3)
 adb("shell", "input", "keyevent", "KEYCODE_HOME")
-time.sleep(6)
-picture("home screen")
-adb("shell", "input", "swipe", "900", "1200", "100", "1200", "200")
-time.sleep(2)
-picture("home screen, second page")
+time.sleep(5)
+picture("empty widgets")
+# the same with something in them, by day and by night
+now = int(time.time() * 1000)
+sample = {"unread": 3, "names": "Tom, Lina and one more", "tasks": 2,
+          "events": [{"at": now + 1_800_000, "title": "Seminar", "place": "Room 204"}, {"at": now + 5_400_000, "title": "Roadmap review", "place": "Video call"}, {"at": now + 90_000_000, "title": "Flat viewing", "place": "Bern"}],
+          "mail": {"id": 1, "face": "#b8267f", "initials": "TK", "name": "Tom Keller", "subject": "Q1 roadmap: draft for Thursday", "at": now},
+          "note": {"sid": "x", "title": "Moving in", "text": "Bring the contract and one photo", "pinned": True}}
+adb("shell", "am", "start", "-W", "-n", f"{APP}/com.mrblizo.tamurt.MainActivity", "--es", "sample", base64.b64encode(json.dumps(sample).encode()).decode())
+time.sleep(3)
+for night in ("no", "yes"):
+    adb("shell", "cmd", "uimode", "night", night)
+    time.sleep(3)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(4)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")  # the first page
+    time.sleep(3)
+    picture(f"home screen, night {night}")
+    adb("shell", "input", "swipe", "900", "700", "100", "700", "200")
+    time.sleep(3)
+    picture(f"second page, night {night}")
 there = adb("shell", "dumpsys", "appwidget")
 mine = set(re.findall(APP.replace(".", r"\.") + r"/com\.mrblizo\.tamurt\.(\w+Widget)", there))
 print("Android knows the widgets:", sorted(mine))

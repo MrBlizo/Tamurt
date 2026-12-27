@@ -96,7 +96,9 @@ class MainActivity : TauriActivity() {
 
   /** Only in "Tamurt Test" (android.yml): the build's own check puts the widgets on the home screen. */
   private fun testWidgets(i: android.content.Intent?) {
-    if (packageName.endsWith(".test")) i?.getStringExtra("widget")?.let { Widgets.add(this, it) }
+    if (!packageName.endsWith(".test")) return
+    i?.getStringExtra("sample")?.let { Widgets.sample = String(android.util.Base64.decode(it, android.util.Base64.DEFAULT)) }
+    i?.getStringExtra("widget")?.let { Widgets.add(this, it) }
   }
 
   /** A reminder was tapped: the interface asks for this when it is ready (takeShared). */

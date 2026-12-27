@@ -83,8 +83,11 @@ object Widgets {
     if (db == null || text.isNotEmpty()) draw(c, text)
   }
 
+  /** Only in "Tamurt Test": made-up content, so the build's own check can look at full widgets. */
+  @Volatile var sample: String? = null
+
   fun draw(c: Context, text: String) {
-    val o = try { JSONObject(text) } catch (_: Exception) { JSONObject() }
+    val o = try { JSONObject(sample ?: text) } catch (_: Exception) { JSONObject() }
     val m = AppWidgetManager.getInstance(c) ?: return
     for (kind in KINDS.keys) for (id in ids(c, kind)) {
       try {
