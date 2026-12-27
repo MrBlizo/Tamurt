@@ -32,6 +32,7 @@ mod notify;
 mod mailto;
 mod providers;
 mod invite;
+mod meet;
 mod ical;
 mod vcard;
 mod dav;
@@ -392,6 +393,9 @@ pub fn run() {
             files::read_email_file,
             invite::read_invite,
             invite::invite_answer,
+            meet::save_meeting,
+            meet::change_meeting,
+            meet::guest_times,
             commands::save_attachment,
             commands::get_raw,
             commands::set_flag,

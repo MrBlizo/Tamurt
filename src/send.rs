@@ -74,7 +74,7 @@ pub struct Outgoing {
     pub date: i64,
     pub pgp_sign: bool,
     pub pgp_encrypt: bool,
-    /// an answer to an invitation (iCalendar, METHOD:REPLY)
+    /// an invitation, its cancellation, or the answer to one (iCalendar, with its METHOD)
     pub calendar: String,
 }
 
@@ -217,13 +217,15 @@ pub fn build_lettre(o: &Outgoing) -> R<lettre::Message> {
         Multi(MultiPart),
     }
     let body = if !o.calendar.is_empty() {
-        // calendars look for the answer in a text/calendar part beside the text (RFC 6047)
-        let ct = header::ContentType::parse("text/calendar; charset=utf-8; method=REPLY").map_err(err)?;
-        Body::Multi(
-            MultiPart::alternative()
-                .singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
-                .singlepart(SinglePart::builder().header(ct).body(o.calendar.clone())),
-        )
+        // calendars look for it in a text/calendar part beside the text (RFC 6047)
+        let method = o.calendar.lines().find_map(|l| l.trim_end().strip_prefix("METHOD:")).unwrap_or("REPLY");
+        let ct = header::ContentType::parse(&format!("text/calendar; charset=utf-8; method={method}")).map_err(err)?;
+        let both = MultiPart::alternative()
+            .singlepart(SinglePart::builder().header(header::ContentType::TEXT_PLAIN).body(text.clone()))
+            .singlepart(SinglePart::builder().header(ct).body(o.calendar.clone()));
+        // mail programs that don't know invitations can still open the file
+        let ics = header::ContentType::parse("application/ics").map_err(err)?;
+        Body::Multi(if method == "REPLY" { both } else { MultiPart::mixed().multipart(both).singlepart(Attachment::new("invite.ics".into()).body(o.calendar.clone(), ics)) })
     } else if o.attachments.is_empty() {
         if o.is_html {
             Body::Multi(alt())
@@ -410,7 +412,7 @@ pub struct Compose {
     pub pgp_encrypt: bool,
     /// send at this time (ms) instead of now
     pub send_at: Option<i64>,
-    /// an answer to an invitation: the calendar part that the organizer's calendar reads
+    /// an invitation, its cancellation, or the answer to one: the part that calendars read
     pub calendar: String,
     /// remind me if nobody replies within this many days (0 = no reminder)
     pub follow_up_days: i64,
@@ -959,6 +961,10 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
         }
     }
     if !is_junk {
+        // a guest's answer shows on the event
+        if let Err(e) = crate::meet::take_answers(c, id, &from_addr) {
+            eprintln!("an answer to an invitation: {e}");
+        }
         filters::run_for_message(c, acc.id, id, "newMail")?;
     }
     let (folder_id, snippet, category): (i64, String, String) = c

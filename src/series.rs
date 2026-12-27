@@ -57,7 +57,7 @@ fn turn_days(rule: &str, days: i64) -> String {
 /// changed is taken over, and times move as far as that day's did.
 pub fn carry_over(master: &Value, old: &Value, new: &Value) -> (Value, Duration) {
     let mut m = master.clone();
-    for k in ["title", "location", "description", "reminder", "category", "status"] {
+    for k in ["title", "location", "description", "reminder", "category", "status", "guests", "organizer", "mine"] {
         if !new[k].is_null() && new[k] != old[k] || (k == "reminder" && new.get(k).is_some() && new[k] != old[k]) {
             m[k] = new[k].clone();
         }
@@ -116,11 +116,27 @@ fn days(c: &Connection, master: i64) -> R<Vec<Record>> {
 /// Changes (`new`) or deletes (None) one day, this and later days, or all days of the
 /// repeating event that `id` is, or is a day of. `day` is when the chosen day was planned.
 /// Returns the account whose calendar must sync, if any.
-pub fn change(c: &Connection, id: i64, day: i64, scope: &str, new: Option<&Value>) -> R<Option<i64>> {
+///
+/// With `tell`, the guests of a meeting hear about it, with these words added (may be empty).
+/// Only Google and Outlook do that here; for other calendars meet.rs writes the emails.
+pub fn change(c: &Connection, id: i64, day: i64, scope: &str, new: Option<&Value>, tell: Option<&str>) -> R<Option<i64>> {
+    // Google and Outlook are asked over the network: no transaction is kept open for that
+    let parent = record(c, id)?.parent_id;
+    if calsync::synced_calendar(c, parent).and_then(|a| db::account(c, a).ok()).is_some_and(|a| a.kind != "dav") {
+        return change_in(c, id, day, scope, new, tell);
+    }
+    let tx = c.unchecked_transaction().map_err(err)?;
+    let done = change_in(c, id, day, scope, new, tell)?;
+    tx.commit().map_err(err)?;
+    Ok(done)
+}
+
+/// The same, inside a transaction of the caller's.
+pub(crate) fn change_in(c: &Connection, id: i64, day: i64, scope: &str, new: Option<&Value>, tell: Option<&str>) -> R<Option<i64>> {
     let rec = record(c, id)?;
     let account = calsync::synced_calendar(c, rec.parent_id);
     if rec.data["series"].as_str().is_some_and(|s| !s.is_empty()) {
-        return remote_change(c, &rec, account.ok_or("This calendar isn't synced any more.")?, scope, new).map(Some);
+        return remote_change(c, &rec, account.ok_or("This calendar isn't synced any more.")?, scope, new, tell).map(Some);
     }
     let master = match rec.data["partOf"].as_i64() {
         Some(m) => record(c, m)?,
@@ -129,11 +145,10 @@ pub fn change(c: &Connection, id: i64, day: i64, scope: &str, new: Option<&Value
     // Google and Outlook: one day of an event that Tamurt itself made and sent
     let by_day = account.and_then(|a| db::account(c, a).ok()).filter(|a| provider_for(a).is_some_and(|p| p != "dav"));
     if let (Some(acc), "one") = (&by_day, scope) {
-        return one_day_remote(c, acc, &master, day, new).map(Some);
+        return one_day_remote(c, acc, &master, day, new, tell).map(Some);
     }
     let first = master.data["start"].as_i64().unwrap_or(0);
     let scope = if scope == "later" && day <= first { "all" } else { scope };
-    let tx = c.unchecked_transaction().map_err(err)?;
     let kids = days(c, master.id)?;
     let of_day = kids.iter().find(|k| k.data["origStart"].as_i64() == Some(day));
     let mut m = master.data.clone();
@@ -210,7 +225,6 @@ pub fn change(c: &Connection, id: i64, day: i64, scope: &str, new: Option<&Value
         ("all", None) => {
             let account = calsync::note_deleting(c, master.id);
             c.execute("DELETE FROM records WHERE id=?1 OR (kind='event' AND json_extract(data,'$.partOf')=?1)", params![master.id]).map_err(err)?;
-            tx.commit().map_err(err)?;
             return Ok(account);
         }
         _ => return Err(format!("Unknown choice for a repeating event: {scope}")),
@@ -219,9 +233,7 @@ pub fn change(c: &Connection, id: i64, day: i64, scope: &str, new: Option<&Value
     if let Some(id) = also {
         calsync::note_saved(c, id);
     }
-    let account = calsync::note_saved(c, master.id);
-    tx.commit().map_err(err)?;
-    Ok(account)
+    Ok(calsync::note_saved(c, master.id))
 }
 
 // ---------------------------------------------------------------- Google and Outlook
@@ -343,7 +355,7 @@ fn body(provider: &str, d: &Value, before: &Value) -> Value {
     b
 }
 
-fn remote_change(c: &Connection, rec: &Record, account: i64, scope: &str, new: Option<&Value>) -> R<i64> {
+fn remote_change(c: &Connection, rec: &Record, account: i64, scope: &str, new: Option<&Value>, tell: Option<&str>) -> R<i64> {
     let acc = db::account(c, account)?;
     let provider = provider_for(&acc).ok_or("This account can't sync a calendar.")?;
     if scope == "one" {
@@ -353,10 +365,18 @@ fn remote_change(c: &Connection, rec: &Record, account: i64, scope: &str, new: O
                 for (k, v) in [("repeat", json!("none")), ("rrule", json!("")), ("remoteId", rec.data["remoteId"].clone()), ("series", rec.data["series"].clone())] {
                     d[k] = v;
                 }
+                if let Some(t) = tell {
+                    d["tell"] = json!({ "message": t });
+                }
                 db::save_record(c, &Record { data: d, ..rec.clone() })?;
                 calsync::note_saved(c, rec.id);
             }
             None => {
+                if let Some(t) = tell {
+                    let mut d = rec.data.clone();
+                    d["tell"] = json!({ "message": t });
+                    db::save_record(c, &Record { data: d, ..rec.clone() })?;
+                }
                 calsync::note_deleting(c, rec.id);
                 c.execute("DELETE FROM records WHERE id=?1", [rec.id]).map_err(err)?;
             }
@@ -374,24 +394,40 @@ fn remote_change(c: &Connection, rec: &Record, account: i64, scope: &str, new: O
     for k in ["repeat", "rrule", "repeatUntil"] {
         old[k] = master[k].clone();
     }
+    let google = provider == "google-calendar";
+    let said = calsync::say(provider, master["mine"].as_bool() == Some(true) || new.is_some_and(|n| n["mine"].as_bool() == Some(true)), tell.is_some());
+    let words = tell.unwrap_or("");
     match (scope, new) {
         ("all", None) => {
-            call(provider, "DELETE", &url, &t, None)?;
+            if tell.is_some() && !google {
+                call(provider, "POST", &format!("{url}/cancel"), &t, Some(&json!({ "comment": words })))?;
+            } else {
+                call(provider, "DELETE", &format!("{url}{said}"), &t, None)?;
+                crate::meet::word(c, &acc, &rec.data, "Cancelled", words)?;
+            }
         }
         ("all", Some(n)) => {
             let (d, _) = carry_over(&master, &old, n);
-            call(provider, "PATCH", &url, &t, Some(&body(provider, &d, &before)))?;
+            let mut b = body(provider, &d, &before);
+            if tell.is_some() {
+                calsync::invite_people(provider, &mut b, &d, &before);
+            }
+            call(provider, "PATCH", &format!("{url}{said}"), &t, Some(&b))?;
+            crate::meet::word(c, &acc, &d, "Changed", words)?;
         }
         ("later", n) => {
             // the new part first: if that fails, nothing is lost
             if let Some(n) = n {
                 let mut d = n.clone();
                 clean(&mut d);
-                call(provider, "POST", if provider == "google-calendar" { GOOGLE } else { GRAPH }, &t, Some(&body(provider, &d, &Value::Null)))?;
+                let mut b = body(provider, &d, &Value::Null);
+                calsync::invite_people(provider, &mut b, &d, &Value::Null);
+                call(provider, "POST", &format!("{}{said}", if google { GOOGLE } else { GRAPH }), &t, Some(&b))?;
             }
             let mut m = master.clone();
             end_before(&mut m, day);
-            call(provider, "PATCH", &url, &t, Some(&json!({ "recurrence": body(provider, &m, &before)["recurrence"] })))?;
+            call(provider, "PATCH", &format!("{url}{said}"), &t, Some(&json!({ "recurrence": body(provider, &m, &before)["recurrence"] })))?;
+            crate::meet::word(c, &acc, &rec.data, if new.is_some() { "Changed" } else { "Cancelled" }, words)?;
         }
         _ => return Err(format!("Unknown choice for a repeating event: {scope}")),
     }
@@ -400,7 +436,7 @@ fn remote_change(c: &Connection, rec: &Record, account: i64, scope: &str, new: O
 
 /// One day of a repeating event that Tamurt made and Google or Outlook has: the day is changed
 /// there, and from then on Tamurt shows the event's days as the server hands them out.
-fn one_day_remote(c: &Connection, acc: &db::Account, master: &Record, day: i64, new: Option<&Value>) -> R<i64> {
+fn one_day_remote(c: &Connection, acc: &db::Account, master: &Record, day: i64, new: Option<&Value>, tell: Option<&str>) -> R<i64> {
     let provider = provider_for(acc).ok_or("This account can't sync a calendar.")?;
     if master.data["remoteId"].as_str().unwrap_or("").is_empty() || master.data["dirty"].as_bool() == Some(true) {
         calsync::sync_account(c, acc)?;
@@ -420,6 +456,9 @@ fn one_day_remote(c: &Connection, acc: &db::Account, master: &Record, day: i64, 
         .filter_map(|x| if provider == "google-calendar" { calsync::google_event(x) } else { calsync::graph_event(x) })
         .find(|r| (r.start - day).abs() < 3_600_000 || (r.all_day && local_date(r.start) == local_date(day)))
         .ok_or("The server doesn't have that day any more. Sync the calendar and try again.")?;
+    let meeting = master.data["mine"].as_bool() == Some(true) && master.data["guests"].is_array();
+    let (words, url) = (tell.unwrap_or(""), event_url(provider, &hit.id));
+    let said = calsync::say(provider, meeting, tell.is_some());
     match new {
         Some(n) => {
             let mut d = n.clone();
@@ -428,10 +467,20 @@ fn one_day_remote(c: &Connection, acc: &db::Account, master: &Record, day: i64, 
             if let Some(o) = b.as_object_mut() {
                 o.remove("recurrence");
             }
-            call(provider, "PATCH", &event_url(provider, &hit.id), &t, Some(&b))?;
+            if tell.is_some() {
+                calsync::invite_people(provider, &mut b, &d, &call(provider, "GET", &url, &t, None)?);
+            }
+            call(provider, "PATCH", &format!("{url}{said}"), &t, Some(&b))?;
+            crate::meet::word(c, acc, &d, "Changed", words)?;
+        }
+        None if meeting && tell.is_some() && provider != "google-calendar" => {
+            call(provider, "POST", &format!("{url}/cancel"), &t, Some(&json!({ "comment": words })))?;
         }
         None => {
-            call(provider, "DELETE", &event_url(provider, &hit.id), &t, None)?;
+            call(provider, "DELETE", &format!("{url}{said}"), &t, None)?;
+            let mut d = master.data.clone();
+            (d["start"], d["end"]) = (json!(hit.start), json!(hit.end));
+            crate::meet::word(c, acc, &d, "Cancelled", words)?;
         }
     }
     // not "deleted": the server's own days take its place with the next sync
@@ -475,16 +524,16 @@ mod tests {
     #[test]
     fn only_this_day() {
         let (c, id) = db();
-        change(&c, id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 14:00", "Moved"))).unwrap();
+        change(&c, id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 14:00", "Moved")), None).unwrap();
         let l = all(&c);
         assert_eq!(l.len(), 2);
         let k = &l[1];
         assert_eq!((k.data["partOf"].as_i64(), k.data["origStart"].as_i64(), k.data["repeat"].as_str(), k.data["title"].as_str()), (Some(id), Some(ms("2026-12-10 09:00")), Some("none"), Some("Moved")));
         assert_eq!(l[0].data["title"], "Meeting", "the rest stays");
         // the same day again changes the same record; deleting it takes the day out
-        change(&c, k.id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 15:00", "Again"))).unwrap();
+        change(&c, k.id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 15:00", "Again")), None).unwrap();
         assert_eq!(all(&c).len(), 2);
-        change(&c, k.id, ms("2026-12-10 09:00"), "one", None).unwrap();
+        change(&c, k.id, ms("2026-12-10 09:00"), "one", None, None).unwrap();
         let l = all(&c);
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].data["skip"], json!([ms("2026-12-24 09:00"), ms("2026-12-10 09:00")]));
@@ -493,9 +542,9 @@ mod tests {
     #[test]
     fn this_and_later() {
         let (c, id) = db();
-        change(&c, id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 14:00", "Early change"))).unwrap();
-        change(&c, id, ms("2026-12-28 09:00"), "one", Some(&day("2026-12-28 14:00", "Late change"))).unwrap();
-        change(&c, id, ms("2026-12-21 09:00"), "later", Some(&day("2026-12-21 10:00", "New time"))).unwrap();
+        change(&c, id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 14:00", "Early change")), None).unwrap();
+        change(&c, id, ms("2026-12-28 09:00"), "one", Some(&day("2026-12-28 14:00", "Late change")), None).unwrap();
+        change(&c, id, ms("2026-12-21 09:00"), "later", Some(&day("2026-12-21 10:00", "New time")), None).unwrap();
         let l = all(&c);
         let by = |t: &str| l.iter().find(|r| r.data["title"] == t).unwrap_or_else(|| panic!("{t} is missing"));
         assert_eq!(by("Meeting").data["repeatUntil"], json!(ms("2026-12-21 09:00") - 1000));
@@ -503,24 +552,24 @@ mod tests {
         assert_eq!(by("New time").data["skip"], json!([ms("2026-12-24 10:00")]), "the day taken out stays out, at its new time");
         assert_eq!(by("Early change").data["partOf"], json!(id));
         assert_eq!((&by("Late change").data["partOf"], &by("Late change").data["origStart"]), (&json!(by("New time").id), &json!(ms("2026-12-28 10:00"))));
-        change(&c, by("New time").id, ms("2026-12-31 10:00"), "later", None).unwrap();
+        change(&c, by("New time").id, ms("2026-12-31 10:00"), "later", None, None).unwrap();
         assert!(all(&c).iter().any(|r| r.data["title"] == "New time" && r.data["repeatUntil"].as_i64() == Some(ms("2026-12-31 10:00") - 1000)));
     }
 
     #[test]
     fn all_days() {
         let (c, id) = db();
-        change(&c, id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 14:00", "Moved"))).unwrap();
+        change(&c, id, ms("2026-12-10 09:00"), "one", Some(&day("2026-12-10 14:00", "Moved")), None).unwrap();
         // Monday the 14th becomes Tuesday the 15th at 11: every day moves by one, two hours later
         let mut n = day("2026-12-15 11:00", "Meeting");
         n["location"] = json!("B");
-        change(&c, id, ms("2026-12-14 09:00"), "all", Some(&n)).unwrap();
+        change(&c, id, ms("2026-12-14 09:00"), "all", Some(&n), None).unwrap();
         let l = all(&c);
         let m = &l.iter().find(|r| r.id == id).unwrap().data;
         assert_eq!((m["start"].as_i64(), m["rrule"].as_str(), m["location"].as_str()), (Some(ms("2026-12-08 11:00")), Some("FREQ=WEEKLY;BYDAY=TU,FR"), Some("B")));
         assert_eq!(m["skip"], json!([ms("2026-12-25 11:00")]));
         assert_eq!(l.iter().find(|r| r.id != id).unwrap().data["origStart"], json!(ms("2026-12-11 11:00")));
-        change(&c, id, ms("2026-12-15 11:00"), "all", None).unwrap();
+        change(&c, id, ms("2026-12-15 11:00"), "all", None, None).unwrap();
         assert!(all(&c).is_empty(), "its changed days go with it");
     }
 

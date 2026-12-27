@@ -122,7 +122,7 @@ fn ensure_calendar(conn: &Connection, acc: &Account) -> R<Record> {
 }
 
 /// An event as the server has it, in Tamurt's terms.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Remote {
     pub id: String,
     /// the repeating event this day belongs to
@@ -134,6 +134,13 @@ pub struct Remote {
     pub end: i64,
     pub all_day: bool,
     pub reminder: Option<i64>,
+    /// everybody invited but the organizer: name, email, status (as in invite.rs)
+    pub guests: Vec<Value>,
+    pub organizer: Value,
+    /// this account organizes the meeting
+    pub mine: bool,
+    /// the page of the video call that belongs to the event
+    pub join: String,
 }
 
 pub(crate) fn local_midnight(d: NaiveDate) -> i64 {
@@ -154,6 +161,93 @@ fn rfc3339(ms: i64) -> String {
 
 // ---------------------------------------------------------------- Google Calendar
 
+/// Who is invited: (guests, organizer, whether that is this account).
+fn google_people(v: &Value) -> (Vec<Value>, Value, bool) {
+    let all: Vec<&Value> = v["attendees"].as_array().into_iter().flatten().filter(|a| a["resource"].as_bool() != Some(true)).collect();
+    if all.is_empty() {
+        return (vec![], Value::Null, false);
+    }
+    let guests = all
+        .iter()
+        .filter(|a| a["organizer"].as_bool() != Some(true))
+        .map(|a| {
+            let status = match a["responseStatus"].as_str() { Some("accepted") => "accepted", Some("tentative") => "tentative", Some("declined") => "declined", _ => "" };
+            json!({ "name": a["displayName"].as_str().unwrap_or(""), "email": a["email"].as_str().unwrap_or(""), "status": status })
+        })
+        .collect();
+    let o = &v["organizer"];
+    (guests, json!({ "name": o["displayName"].as_str().unwrap_or(""), "email": o["email"].as_str().unwrap_or("") }), o["self"].as_bool() == Some(true))
+}
+
+fn graph_people(v: &Value) -> (Vec<Value>, Value, bool) {
+    let who = |a: &Value| (a["emailAddress"]["name"].as_str().unwrap_or("").to_string(), a["emailAddress"]["address"].as_str().unwrap_or("").to_string());
+    let host = who(&v["organizer"]);
+    let guests: Vec<Value> = v["attendees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["type"].as_str() != Some("resource") && !who(a).1.eq_ignore_ascii_case(&host.1))
+        .map(|a| {
+            let status = match a["status"]["response"].as_str() { Some("accepted") => "accepted", Some("tentativelyAccepted") => "tentative", Some("declined") => "declined", _ => "" };
+            let (name, email) = who(a);
+            json!({ "name": if name.eq_ignore_ascii_case(&email) { String::new() } else { name }, "email": email, "status": status })
+        })
+        .collect();
+    if guests.is_empty() {
+        return (guests, Value::Null, false);
+    }
+    (guests, json!({ "name": host.0, "email": host.1 }), v["isOrganizer"].as_bool() == Some(true))
+}
+
+fn same_people(a: &[Value], b: &[Value]) -> bool {
+    let set = |l: &[Value]| l.iter().filter_map(|g| g["email"].as_str()).map(|e| e.trim().to_lowercase()).collect::<std::collections::BTreeSet<_>>();
+    set(a) == set(b)
+}
+
+/// Puts the guests of `d` into what goes to the server. `before` is the event as the server has
+/// it (Null for a new one): people it already knows keep their answers, unless the time changed
+/// and they are asked again, and rooms stay booked.
+pub(crate) fn invite_people(provider: &str, body: &mut Value, d: &Value, before: &Value) {
+    let Some(guests) = d["guests"].as_array().filter(|_| d["mine"].as_bool() == Some(true)) else { return };
+    let google = provider == "google-calendar";
+    let had = if google { google_people(before).0 } else { graph_people(before).0 };
+    let moved = google && !before.is_null() && google_event(before).is_some_and(|r| r.start != d["start"].as_i64().unwrap_or(0) || r.end != d["end"].as_i64().unwrap_or(0));
+    if !before.is_null() && same_people(guests, &had) && !moved {
+        return;
+    }
+    let email = |a: &Value| if google { a["email"].as_str() } else { a["emailAddress"]["address"].as_str() }.unwrap_or("").to_lowercase();
+    let known: Vec<&Value> = before["attendees"].as_array().into_iter().flatten().collect();
+    let fixed = |a: &&&Value| if google { a["resource"].as_bool() == Some(true) || a["organizer"].as_bool() == Some(true) } else { a["type"].as_str() == Some("resource") };
+    let mut list: Vec<Value> = known.iter().filter(fixed).map(|a| (*a).clone()).collect();
+    for g in guests {
+        let at = g["email"].as_str().unwrap_or("").trim().to_lowercase();
+        if at.is_empty() || list.iter().any(|a| email(a) == at) {
+            continue;
+        }
+        let mut a = known.iter().find(|a| email(a) == at).map(|a| (*a).clone()).unwrap_or_else(|| {
+            let name = g["name"].as_str().unwrap_or("");
+            if google {
+                json!({ "email": at, "displayName": name })
+            } else {
+                json!({ "type": "required", "emailAddress": { "address": at, "name": if name.is_empty() { &at } else { name } } })
+            }
+        });
+        if moved {
+            a["responseStatus"] = json!("needsAction");
+        }
+        list.push(a);
+    }
+    body["attendees"] = json!(list);
+}
+
+/// Added to an address of Google Calendar: whether it emails the guests. (Outlook always does.)
+pub(crate) fn say(provider: &str, meeting: bool, tell: bool) -> &'static str {
+    match (provider, meeting) {
+        ("google-calendar", true) => if tell { "?sendUpdates=all" } else { "?sendUpdates=none" },
+        _ => "",
+    }
+}
+
 pub fn google_event(v: &Value) -> Option<Remote> {
     if v["status"].as_str() == Some("cancelled") {
         return None;
@@ -172,7 +266,12 @@ pub fn google_event(v: &Value) -> Option<Remote> {
     } else {
         v["reminders"]["overrides"].as_array().and_then(|a| a.iter().filter_map(|o| o["minutes"].as_i64()).min())
     };
+    let (guests, organizer, mine) = google_people(v);
     Some(Remote {
+        guests,
+        organizer,
+        mine,
+        join: v["hangoutLink"].as_str().unwrap_or("").to_string(),
         id: v["id"].as_str()?.to_string(),
         series: v["recurringEventId"].as_str().unwrap_or("").to_string(),
         title: v["summary"].as_str().unwrap_or("(no title)").to_string(),
@@ -255,7 +354,12 @@ pub fn graph_event(v: &Value) -> Option<Remote> {
     } else {
         (Utc.from_utc_datetime(&s).timestamp_millis(), Utc.from_utc_datetime(&e).timestamp_millis())
     };
+    let (guests, organizer, mine) = graph_people(v);
     Some(Remote {
+        guests,
+        organizer,
+        mine,
+        join: v["onlineMeeting"]["joinUrl"].as_str().unwrap_or("").to_string(),
         id: v["id"].as_str()?.to_string(),
         series: v["seriesMasterId"].as_str().unwrap_or("").to_string(),
         title: v["subject"].as_str().filter(|s| !s.is_empty()).unwrap_or("(no title)").to_string(),
@@ -379,7 +483,7 @@ fn list_remote(provider: &str, token: &str) -> R<Vec<Remote>> {
         }
     } else {
         let mut url = format!(
-            "{GRAPH}/calendarView?startDateTime={}&endDateTime={}&$top=500&$select=id,subject,location,body,bodyPreview,start,end,isAllDay,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,isCancelled",
+            "{GRAPH}/calendarView?startDateTime={}&endDateTime={}&$top=500&$select=id,subject,location,body,bodyPreview,start,end,isAllDay,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,isCancelled,attendees,organizer,isOrganizer,onlineMeeting",
             enc(&rfc3339(from)),
             enc(&rfc3339(to))
         );
@@ -400,13 +504,23 @@ fn event_url(provider: &str, id: &str) -> String {
 }
 
 fn push_event(provider: &str, token: &str, d: &Value) -> R<String> {
-    let body = if provider == "google-calendar" { google_body(d) } else { graph_body(d) };
+    let google = provider == "google-calendar";
+    let mut body = if google { google_body(d) } else { graph_body(d) };
     let id = d["remoteId"].as_str().unwrap_or("");
+    let (meeting, tell) = (d["mine"].as_bool() == Some(true) && d["guests"].is_array(), d["tell"].is_object());
     let v = if id.is_empty() {
-        let url = if provider == "google-calendar" { GOOGLE.to_string() } else { format!("{GRAPH}/events") };
-        call(provider, "POST", &url, token, Some(&body))?
+        let url = if google { GOOGLE.to_string() } else { format!("{GRAPH}/events") };
+        invite_people(provider, &mut body, d, &Value::Null);
+        call(provider, "POST", &format!("{url}{}", say(provider, meeting, tell)), token, Some(&body))?
     } else {
-        call(provider, "PATCH", &event_url(provider, id), token, Some(&body))?
+        let url = event_url(provider, id);
+        if meeting && tell {
+            invite_people(provider, &mut body, d, &call(provider, "GET", &url, token, None)?);
+        } else if meeting && !google {
+            // Outlook emails the guests about every change, so only what is mine alone goes there
+            body = json!({ "isReminderOn": body["isReminderOn"], "reminderMinutesBeforeStart": body["reminderMinutesBeforeStart"] });
+        }
+        call(provider, "PATCH", &format!("{url}{}", say(provider, meeting, tell)), token, Some(&body))?
     };
     Ok(v["id"].as_str().unwrap_or(id).to_string())
 }
@@ -432,6 +546,13 @@ pub fn apply_remote(d: &mut Value, r: &Remote) -> bool {
     for (k, v) in new.as_object().unwrap() {
         if d[k] != *v {
             d[k] = v.clone();
+            changed = true;
+        }
+    }
+    // most events have none of these, and they shouldn't all be written again for that
+    for (k, v, some) in [("guests", json!(r.guests), !r.guests.is_empty()), ("organizer", r.organizer.clone(), !r.organizer.is_null()), ("mine", json!(r.mine), r.mine), ("join", json!(r.join), !r.join.is_empty())] {
+        if (some || !d[k].is_null()) && d[k] != v {
+            d[k] = v;
             changed = true;
         }
     }
@@ -531,7 +652,15 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
                 "task" => crate::acctsync::task_url(provider, del.data["list"].as_str().unwrap_or(""), id),
                 _ => event_url(provider, id),
             };
-            if let Err(e) = call(provider, "DELETE", &url, &token, None) {
+            let word = del.data["tell"]["message"].as_str().unwrap_or("");
+            let gone = match del.data["tell"].is_object() {
+                true if provider == "microsoft-calendar" => call(provider, "POST", &format!("{url}/cancel"), &token, Some(&json!({ "comment": word }))),
+                tell => call(provider, "DELETE", &format!("{url}{}", say(provider, tell, tell)), &token, None),
+            };
+            if gone.is_ok() && !word.is_empty() && provider == "google-calendar" {
+                crate::meet::word(conn, acc, &del.data["event"], "Cancelled", word)?;
+            }
+            if let Err(e) = gone {
                 // a service whose access wasn't given (contacts or tasks unticked) keeps its queue
                 if del.data["what"].as_str().unwrap_or("event") == "event" {
                     return Err(e);
@@ -554,7 +683,15 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
         };
         let mut d = rec.data.clone();
         d["remoteId"] = json!(id);
-        d.as_object_mut().map(|o| o.remove("dirty"));
+        if let Some(o) = d.as_object_mut() {
+            o.remove("dirty");
+            o.remove("tell");
+        }
+        // neither service passes on a few words with a change, so they go as an email
+        let word = rec.data["tell"]["message"].as_str().unwrap_or("").to_string();
+        if !word.is_empty() && !rec.data["remoteId"].as_str().unwrap_or("").is_empty() {
+            crate::meet::word(conn, acc, &rec.data, "Changed", &word)?;
+        }
         db::save_record(conn, &Record { data: d, ..rec })?;
         sent += 1;
     }
@@ -610,7 +747,11 @@ pub fn note_deleting(conn: &Connection, id: i64) -> Option<i64> {
         let home: String = conn
             .query_row("SELECT COALESCE(json_extract(h.data,'$.sync.href'),'') FROM records r JOIN records h ON h.id=r.parent_id WHERE r.id=?1", [id], |r| r.get(0))
             .unwrap_or_default();
-        let data = json!({ "home": home, "accountId": account, "remoteId": remote, "what": kind, "list": d["remoteList"].as_str().unwrap_or("") });
+        let mut data = json!({ "home": home, "accountId": account, "remoteId": remote, "what": kind, "list": d["remoteList"].as_str().unwrap_or("") });
+        if d["tell"].is_object() {
+            data["tell"] = d["tell"].clone();
+            data["event"] = json!({ "title": d["title"], "start": d["start"], "end": d["end"], "allDay": d["allDay"], "guests": d["guests"] });
+        }
         db::save_record(conn, &Record { id: 0, kind: "caldel".into(), parent_id: 0, data }).ok()?;
     }
     Some(account)
@@ -732,7 +873,7 @@ mod tests {
         let now = db::now_ms();
         let ev = |id: &str, title: &str, series: &str| Remote {
             id: id.into(), series: series.into(), title: title.into(), location: String::new(), description: String::new(),
-            start: now + DAY_MS, end: now + DAY_MS + 3_600_000, all_day: false, reminder: None,
+            start: now + DAY_MS, end: now + DAY_MS + 3_600_000, all_day: false, reminder: None, ..Default::default()
         };
         let w = (now - 10 * DAY_MS, now + 10 * DAY_MS);
         let o = merge(&c, cal, &[ev("a", "Seminar", ""), ev("b", "Lunch", "")], w).unwrap();

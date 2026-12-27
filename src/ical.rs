@@ -1,11 +1,11 @@
 //! iCalendar files (RFC 5545), read into Tamurt's events and tasks and written back.
 //!
 //! Calendar servers hand out one small file per event: the event itself and any days of it
-//! that were changed. Tamurt understands the usual fields. Everything else in the file (guests,
+//! that were changed. Tamurt understands the usual fields. Everything else in the file (rooms,
 //! video calls, other programs' notes) is kept as it came when a changed event goes back.
 
 use crate::calsync::{local_date, local_midnight, local_zone};
-use crate::invite::{fold, plain, prop, unfold, when, zone, Prop};
+use crate::invite::{address, fold, plain, prop, status_of, unfold, when, zone, Prop};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde_json::{json, Value};
@@ -197,6 +197,45 @@ fn trigger_minutes(c: &Comp, start: i64) -> Option<i64> {
         .min()
 }
 
+fn is_room(p: &Prop) -> bool {
+    matches!(p.param("CUTYPE").to_ascii_uppercase().as_str(), "ROOM" | "RESOURCE")
+}
+
+/// Who is invited, without the organizer and the rooms, and who organizes it.
+fn people(c: &Comp) -> (Vec<Value>, Value) {
+    let who = |p: &Prop| (plain(p.param("CN")), address(p.value));
+    let host = c.get("ORGANIZER").map(|p| who(&p));
+    let guests = c
+        .all("ATTENDEE")
+        .filter(|p| !is_room(p))
+        .map(|p| (who(&p), status_of(p.param("PARTSTAT"))))
+        .filter(|((_, e), _)| host.as_ref().is_none_or(|h| !h.1.eq_ignore_ascii_case(e)))
+        .map(|((name, email), status)| json!({ "name": if name.eq_ignore_ascii_case(&email) { String::new() } else { name }, "email": email, "status": status }))
+        .collect();
+    (guests, host.map(|(name, email)| json!({ "name": name, "email": email })).unwrap_or(Value::Null))
+}
+
+/// `ATTENDEE;CN="Tom Keller";...:mailto:tom@example.com`
+fn person_line(name: &str, p: &Value, more: &str) -> String {
+    let clean = |k: &str| p[k].as_str().unwrap_or("").chars().filter(|c| !c.is_control() && *c != '"').collect::<String>();
+    let (cn, email) = (clean("name"), clean("email"));
+    format!("{name};CN=\"{}\"{more}:mailto:{email}", if cn.is_empty() { &email } else { &cn })
+}
+
+/// The guests of `d` in the event. Tamurt emails them itself, so the server is told not to
+/// (SCHEDULE-AGENT, RFC 6638): otherwise they would be invited twice.
+fn put_people(c: &mut Comp, d: &Value) {
+    let rooms: Vec<String> = c.lines.iter().filter(|l| prop(l).is_some_and(|p| p.name == "ATTENDEE" && is_room(&p))).cloned().collect();
+    let guests: Vec<&Value> = d["guests"].as_array().into_iter().flatten().collect();
+    c.set("ATTENDEE", None);
+    c.set("ORGANIZER", (!guests.is_empty() && d["organizer"]["email"].is_string()).then(|| person_line("ORGANIZER", &d["organizer"], "")));
+    for g in guests {
+        let part = match g["status"].as_str() { Some("accepted") => "ACCEPTED", Some("tentative") => "TENTATIVE", Some("declined") => "DECLINED", _ => "NEEDS-ACTION" };
+        c.lines.push(person_line("ATTENDEE", g, &format!(";CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT={part};RSVP=TRUE;SCHEDULE-AGENT=CLIENT")));
+    }
+    c.lines.extend(rooms);
+}
+
 /// The event's own fields, as Tamurt keeps them.
 fn event_data(c: &Comp, lines: &[String]) -> Option<Value> {
     let s = c.get("DTSTART")?;
@@ -220,6 +259,9 @@ fn event_data(c: &Comp, lines: &[String]) -> Option<Value> {
         "status": match c.text("STATUS").to_ascii_uppercase().as_str() { "TENTATIVE" => "tentative", "CANCELLED" => "cancelled", _ => "confirmed" },
         "category": c.text("CATEGORIES").split(',').next().unwrap_or(""),
     });
+    let (guests, organizer) = people(c);
+    d["guests"] = json!(guests);
+    d["organizer"] = if guests.is_empty() { Value::Null } else { organizer };
     // a repeating event keeps its clock time where it takes place, also when clocks change here
     let tz = s.param("TZID");
     if !all_day && d["repeat"] != "none" {
@@ -387,6 +429,10 @@ fn put_event(c: &mut Comp, d: &Value, lines: &[String], orig: Option<i64>, maste
             c.kids.push(a);
         }
     }
+    let list = |v: &Value| v["guests"].as_array().cloned().unwrap_or_default();
+    if list(&old) != list(d) {
+        put_people(c, d);
+    }
     if differs("status") {
         c.set("STATUS", d["status"].as_str().filter(|s| !s.is_empty()).map(|s| format!("STATUS:{}", s.to_ascii_uppercase())));
     }
@@ -463,7 +509,7 @@ pub fn build(uid: &str, task: bool, data: &Value, days: &[(i64, Value)], base: &
             put_event(&mut master, data, &lines, None, None, &stamp);
         }
         let start = master.get("DTSTART").map(|p| zone(p.param("TZID"))).unwrap_or(None);
-        let all_day = data["allDay"].as_bool().unwrap_or(false);
+        let all_day = if whole { data } else { days.first().map_or(data, |d| &d.1) }["allDay"].as_bool().unwrap_or(false);
         let mut made = if whole { vec![master] } else { vec![] };
         for (at, d) in days {
             let mut c = old.iter().find(|c| orig_of(c) == Some(*at)).cloned().unwrap_or_else(fresh);

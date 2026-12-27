@@ -961,8 +961,8 @@ mod tests {
         let start = (db::now_ms() / day) * day + 9 * 3_600_000;
         let id = save(&pc, Record { id: 0, kind: "event".into(), parent_id: cal(&pc), data: json!({ "title": "Lab; meeting", "location": "Room 5", "description": "a\nb", "start": start, "end": start + 3_600_000, "allDay": false,
             "repeat": "custom", "rrule": "FREQ=DAILY;INTERVAL=2", "repeatUntil": null, "reminder": 15, "status": "confirmed", "skip": [] }) });
-        crate::series::change(&pc, id, start + 2 * day, "one", Some(&json!({ "title": "Moved", "location": "", "description": "", "start": start + 2 * day + 7_200_000, "end": start + 2 * day + 9_000_000, "allDay": false, "reminder": null, "status": "confirmed" }))).unwrap();
-        crate::series::change(&pc, id, start + 4 * day, "one", None).unwrap();
+        crate::series::change(&pc, id, start + 2 * day, "one", Some(&json!({ "title": "Moved", "location": "", "description": "", "start": start + 2 * day + 7_200_000, "end": start + 2 * day + 9_000_000, "allDay": false, "reminder": null, "status": "confirmed" })), None).unwrap();
+        crate::series::change(&pc, id, start + 4 * day, "one", None, None).unwrap();
         save(&pc, Record { id: 0, kind: "contact".into(), parent_id: book(&pc), data: json!({ "displayName": "Ana Lopes", "firstName": "Ana", "lastName": "Lopes", "email": "ana@x.example", "phoneMobile": "+41 79" }) });
         let parent = save(&pc, Record { id: 0, kind: "task".into(), parent_id: cal(&pc), data: json!({ "title": "Paper", "description": "", "due": null, "start": null, "priority": 1, "percent": 0, "completed": false, "uid": "paper-1", "parentUid": "" }) });
         assert!(parent > 0);

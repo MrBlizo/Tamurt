@@ -122,13 +122,13 @@ pub(crate) fn plain(v: &str) -> String {
     out.trim().to_string()
 }
 
-fn address(v: &str) -> String {
+pub(crate) fn address(v: &str) -> String {
     let v = v.trim();
     let v = if v.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("mailto:")) { &v[7..] } else { v };
     v.trim().to_string()
 }
 
-fn status_of(partstat: &str) -> String {
+pub(crate) fn status_of(partstat: &str) -> String {
     match partstat.to_ascii_uppercase().as_str() {
         "ACCEPTED" => "accepted",
         "TENTATIVE" => "tentative",

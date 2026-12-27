@@ -1108,7 +1108,7 @@ pub fn list_records(state: State<AppState>, kind: String) -> R<Vec<Record>> {
 
 /// After an event in a synced calendar changes in Tamurt, the account's calendar syncs
 /// in the background and the calendar screen is told when it's done.
-fn sync_calendar_soon(app: &tauri::AppHandle, path: std::path::PathBuf, account_id: i64) {
+pub(crate) fn sync_calendar_soon(app: &tauri::AppHandle, path: std::path::PathBuf, account_id: i64) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Ok(c) = db::open(&path) else { return };
@@ -1165,7 +1165,7 @@ pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -
 }
 
 /// What only syncing sets stays as it is in the database: the window may hold an older copy.
-fn keep_server_fields(c: &Connection, rec: &mut Record) {
+pub(crate) fn keep_server_fields(c: &Connection, rec: &mut Record) {
     let old: String = c.query_row("SELECT data FROM records WHERE id=?1", [rec.id], |r| r.get(0)).unwrap_or_default();
     let old: Value = serde_json::from_str(&old).unwrap_or(Value::Null);
     if let Some(o) = rec.data.as_object_mut() {
@@ -1175,6 +1175,9 @@ fn keep_server_fields(c: &Connection, rec: &mut Record) {
             }
         }
     }
+    if rec.data["guests"].is_array() {
+        crate::meet::keep_answers(&old, &mut rec.data);
+    }
 }
 
 /// One day, this and later days, or all days of a repeating event (series.rs). `data` null deletes.
@@ -1182,7 +1185,7 @@ fn keep_server_fields(c: &Connection, rec: &mut Record) {
 pub async fn change_series(app: tauri::AppHandle, state: State<'_, AppState>, id: i64, day: i64, scope: String, data: Option<Value>) -> R<()> {
     let path = state.db_path.clone();
     let p2 = path.clone();
-    let account = crate::send::blocking(move || crate::series::change(&db::open(&p2)?, id, day, &scope, data.as_ref())).await?;
+    let account = crate::send::blocking(move || crate::series::change(&db::open(&p2)?, id, day, &scope, data.as_ref(), None)).await?;
     if let Some(a) = account {
         sync_calendar_soon(&app, path, a);
     }
