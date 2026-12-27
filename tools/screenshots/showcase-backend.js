@@ -88,8 +88,29 @@
   const listeners = new Map();
   let cb = 1;
   const calls = [];
+  // notes: the same people as in the mail
+  const NOTE_TAGS = [["home", "Home", "#1f6feb"], ["work", "Work", "#c2410c"], ["travel", "Travel", "#7a3fc4"], ["recipes", "Recipes", "#2e8b57"]].map(([key, name, color], order) => ({ id: 900 + order, kind: "tag", parentId: 0, data: { key, name, color, order } }));
+  records.push(...NOTE_TAGS);
+  const ROOM = "a".repeat(32), ROOM_PIC = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='1040' height='400' viewBox='0 0 520 200'><rect width='520' height='200' fill='#e9f1ef'/><path d='M0 150c70-46 120-20 190-44s120-74 200-60 90 40 130 26v128H0z' fill='#cfe2dc'/><path d='M0 178c90-30 160 2 260-14s170-46 260-26v62H0z' fill='#b4d0c8'/><path d='M0 122c60 18 96-12 150 6s80 40 150 24' fill='none' stroke='#8fc3e6' stroke-width='7' stroke-linecap='round'/><path d='M84 96c40 30 70 4 112 18s64 30 104 6 40-52 96-58' fill='none' stroke='#e2701f' stroke-width='4' stroke-dasharray='2 10' stroke-linecap='round'/><g fill='#ffffff' stroke='#13695e' stroke-width='2.5' stroke-linejoin='round'><path d='M62 92V72l22-14 22 14v20z'/><path d='M382 58V34h16V18l7-8 7 8v16h16v24z'/></g><g fill='#1d2330' font-family='Inter, Roboto, sans-serif' font-size='15' font-weight='600'><text x='42' y='48'>Guesthouse</text><text x='370' y='82'>Spanish mosque</text><text x='206' y='156' font-weight='500' fill='#7a3a0c'>45 min</text></g></svg>`);
+  const points = (l) => '<ul class="pw-check">' + l.map(([t, d]) => `<li${d ? ' class="pw-done"' : ""}>${t}</li>`).join("") + "</ul>";
+  const about = (n) => ({ kind: "mail", id: `<note${n}@x>`, title: msgs.find((m) => m.id === n)?.subject || "" });
+  const note = (sid, title, html, ago, more = {}) => ({ sid, title, html, text: html.replace(/<li[^>]*>|<div>|<h3>/g, "\n").replace(/<[^>]*>/g, "").trim(), tags: [], pinned: false, links: [], remind: null, deleted: null, created: now - ago, updated: now - ago, rev: 1, ...more });
+  const pages = new Map([
+    note("chefchaouen", "Weekend in Chefchaouen", `<div>Two nights in the guesthouse near the blue square. Lina books tonight.</div><h3>To bring</h3>${points([["Camera for the walk to the mosque", 1], ["Warm jacket, it is cold on the terrace", 1], ["Cash for the guide"], ["Book the 08:30 bus"], ["Send Lina 45 euros"]])}<h3>The walk at sunset</h3><img data-pic="${ROOM}" alt="Picture">`, H, { pinned: true, tags: ["travel"], remind: day(3, 9, 0), links: [about(1), { kind: "event", id: "e1", title: "Dinner with Nadia", start: day(4, 20, 0) }] }),
+    note("agenda", "Agenda for Thursday", "<div>Roadmap first, then the two new members. Ask Tom who presents the sync work.</div>", 26 * H, { pinned: true, tags: ["work"], links: [about(2)] }),
+    note("harira", "Harira, the way Nadia makes it", "<div>Soak the chickpeas the evening before. Tomatoes, celery, coriander, a spoon of flour at the end. Lemon on the table, never in the pot.</div>", 50 * H, { tags: ["recipes"] }),
+    note("flat", "Questions for the flat viewing", points([["Is the heating included?"], ["Where can bicycles stay?"], ["When could we move in?"]]), 74 * H, { tags: ["home"], links: [{ kind: "contact", id: "karim", title: "Karim Benali" }] }),
+    note("running", "Running plan", "<div>Easy on Tuesday, hills on Thursday, long on Sunday with Omar.</div>", 9 * 24 * H, {}),
+    note("gifts", "Gift ideas", "<div>Tea glasses for Elena, a warm scarf for Tom, the record that Youssef played all summer.</div>", 20 * 24 * H, { tags: ["home"] }),
+  ].map((n) => [n.sid, n]));
   const handlers = {
-    bootstrap: () => ({ accounts: allAccounts, folders, tags: [], identities: allAccounts.map((a, i) => ({ id: 20 + i, kind: "identity", parentId: a.id, data: { name: a.fullName, email: a.email, replyTo: "", organization: "", signature: "", signatureHtml: false, isDefault: true, composeHtml: true } })), settings, screenshot: false, version: "1.0.0", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
+    notes_list: () => [...pages.values()],
+    note_save: ({ note }) => { const n = { ...note, rev: note.rev + 1 }; pages.set(n.sid, n); return n; },
+    notes_erase: () => null,
+    note_pic: ({ hash }) => (hash === ROOM ? ROOM_PIC : null),
+    note_mail: () => [0, 0],
+    sync_state: () => ({ on: true, joining: false, account: 1, last: now, error: "", mine: true }),
+    bootstrap: () => ({ accounts: allAccounts, folders, tags: NOTE_TAGS, identities: allAccounts.map((a, i) => ({ id: 20 + i, kind: "identity", parentId: a.id, data: { name: a.fullName, email: a.email, replyTo: "", organization: "", signature: "", signatureHtml: false, isDefault: true, composeHtml: true } })), settings, screenshot: false, version: "1.0.0", dataDir: "C:\\test", openOnStart: null, oauthBuiltIn: { google: true, microsoft: true } }),
     list_folders: () => folders,
     list_accounts: () => allAccounts,
     list_messages: ({ folderIds }) => msgs.filter((m) => folderIds.includes(m.folderId) && !m.snoozeUntil),

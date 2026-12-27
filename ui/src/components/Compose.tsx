@@ -182,7 +182,9 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       editor.current.innerHTML = cleanHtml(init.bodyHtml, { remote: app.setting<boolean>("privacy.remoteContent") }) || "<p><br></p>";
       const f = app.setting<string>("compose.font");
       editor.current.style.fontFamily = f;
-      editor.current.style.color = app.setting<string>("compose.color");
+      // the usual dark ink belongs to the light theme: without a colour of one's own, the theme decides
+      const ink = app.setting<string>("compose.color");
+      editor.current.style.color = ink === "#1d2330" ? "" : ink;
     }
   }, [data.isHtml]);
 

@@ -168,6 +168,17 @@ def run(browser, url, mock, check, shot):
     d.wait_for_timeout(700)
     shot(d, "63-notes-dark")
 
+    # ---- what is written is readable in the dark theme too
+    for phone in (False, True):
+        e = window(w=412 if phone else 1200, h=860, phone=phone, more="&theme=dark")
+        (e.locator(".m3-fab") if phone else e.locator(".btn", has_text="New message")).first.click()
+        e.wait_for_timeout(900)
+        e.locator(".compose-editor").first.click(position={"x": 20, "y": 12})
+        e.keyboard.type("Hello")
+        ink = e.evaluate("""(() => { const p = document.querySelector('.compose-editor'); const c = getComputedStyle(p.querySelector('p, div') || p).color.match(/[\\d.]+/g).map(Number); return (c[0] + c[1] + c[2]) / 3; })()""")
+        check(ink > 170, f"writing in the dark theme is light on dark ({'phone' if phone else 'PC'}, {ink})")
+        e.close()
+
     # ---- the small window from the tray
     q = window("window.__ownWhat = { kind: 'note' };", w=420, h=360, wait=".quick-note", more="&own=own-1")
     q.locator("textarea").fill("Ask the landlord about the bicycle room\nTomas knows a good plumber")

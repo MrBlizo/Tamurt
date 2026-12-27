@@ -25,6 +25,11 @@ SAMPLE = [
 ]
 
 
+# A Thursday morning, whenever the pictures are taken: the week is full and the day has a meeting.
+CLOCK = """(() => { const Real = Date, by = new Real(2027, 0, 7, 9, 50).getTime() - Real.now();
+window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + by); } static now() { return Real.now() + by; } }; })()"""
+
+
 def files():
     out = []
     for i, (name, src, mail, words) in enumerate(SAMPLE):
@@ -73,6 +78,17 @@ def event(g, phone):
 
 def tasks(g, phone):
     (g.locator(".m3-nav-item", has_text="Tasks") if phone else g.locator(".space-btn[data-space=tasks]")).first.click()
+
+
+def notes(g, phone):
+    (g.locator(".m3-nav-item", has_text="Notes") if phone else g.locator(".space-btn[data-space=notes]")).first.click()
+
+
+def note(g, phone):
+    notes(g, phone)
+    if phone:
+        pause(g, 600)
+        g.locator(".note-tile", has_text="Chefchaouen").click()
 
 
 def view(g, phone):
@@ -148,7 +164,7 @@ def as_on_a_phone(pic):
     return out
 
 
-SCENES = {f.__name__: f for f in (mail, read, calendar, event, tasks, view, search, write, privacy)}
+SCENES = {f.__name__: f for f in (mail, read, calendar, event, tasks, notes, note, view, search, write, privacy)}
 
 
 def main():
@@ -164,6 +180,7 @@ def main():
                 opts = {"viewport": {"width": 412, "height": 892}, "device_scale_factor": 2, "user_agent": take.ANDROID} if phone else {"viewport": {"width": 1440, "height": 860}, "device_scale_factor": 1.5}
                 for name in want:
                     ctx = browser.new_context(color_scheme=theme, **opts)
+                    ctx.add_init_script(CLOCK)
                     ctx.add_init_script(take.MOCK)
                     ctx.add_init_script(sample)
                     g = ctx.new_page()
