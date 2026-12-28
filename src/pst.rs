@@ -117,7 +117,6 @@ pub struct Folder {
     /// "Inbox", "Projects/2026"
     pub path: String,
     pub items: Vec<u32>,
-    pub trash: bool,
 }
 
 pub struct Pst {
@@ -454,7 +453,7 @@ impl Pst {
     pub fn folders(&mut self) -> R<Vec<Folder>> {
         let store = self.nodes.get(&0x21).copied().and_then(|n| self.props(n).ok()).map(|p| p.0).unwrap_or_default();
         let end = |k: u16| store.get(&k).filter(|v| v.data.len() >= 24).map(|v| le32(&v.data, 20));
-        let (top, bin) = (end(0x35e0).unwrap_or(0x122), end(0x35e3).unwrap_or(0));
+        let top = end(0x35e0).unwrap_or(0x122);
         let mut kids: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (id, n) in &self.nodes {
             // folders (2) and items (4) know what they are in; the top folder is in itself
@@ -465,9 +464,9 @@ impl Pst {
         // a file whose top folder is lost still has the rest
         let top = if kids.contains_key(&top) { top } else { 0x122 };
         let mut out = vec![];
-        let mut todo = vec![(top, String::new(), false)];
+        let mut todo = vec![(top, String::new())];
         let mut seen = std::collections::HashSet::new();
-        while let Some((id, path, trash)) = todo.pop() {
+        while let Some((id, path)) = todo.pop() {
             if !seen.insert(id) {
                 continue;
             }
@@ -480,7 +479,7 @@ impl Pst {
             }
             names.sort_by(|a, b| b.0.to_lowercase().cmp(&a.0.to_lowercase()));
             for (name, k) in names {
-                todo.push((k, if path.is_empty() { name } else { format!("{path}/{name}") }, trash || k == bin));
+                todo.push((k, if path.is_empty() { name } else { format!("{path}/{name}") }));
             }
             let items: Vec<u32> = list.into_iter().filter(|k| k & 0x1f == 4).collect();
             if !path.is_empty() {
@@ -489,7 +488,7 @@ impl Pst {
                 if path.is_empty() {
                     continue;
                 }
-                out.push(Folder { path, items, trash });
+                out.push(Folder { path, items });
             }
         }
         Ok(out)
@@ -522,7 +521,7 @@ mod tests {
                         Err(_) => bad += 1,
                     }
                 }
-                if !f.items.is_empty() { println!("{}{}: {classes:?} files {files} (emails {inner}, empty {empty}) people {people} bad {bad}", f.path, if f.trash { " [trash]" } else { "" }); }
+                if !f.items.is_empty() { println!("{}: {classes:?} files {files} (emails {inner}, empty {empty}) people {people} bad {bad}", f.path); }
             }
             println!("{:?}", t.elapsed());
         }

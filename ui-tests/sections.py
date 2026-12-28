@@ -341,7 +341,7 @@ def calendar(app, ctx):
               const ok = !!T.all('.ev-chip', 'Group meeting').length; T.click('.cal-toolbar button', 'Today'); return ok""", "the invitation added from the email is in the calendar (January 2027)")
     app.ok("T.set('.cal-toolbar input[placeholder=\"Search events\"]', 'StudentLodge'); await T.sleep(500); const ok = T.text().includes('Visit StudentLodge'); T.set('.cal-toolbar input[placeholder=\"Search events\"]', ''); return ok", "searching events")
     app.ok("""const n = Date.now(); await T.invoke('save_record', { rec: { id: 0, kind: 'event', parentId: 1, data: { title: 'Call Beatrice', start: n + 9 * 60000, end: n + 40 * 60000, allDay: false, repeat: 'none', reminder: 15, location: 'Zoom', description: 'https://uni.zoom.us/j/1' } } });
-              for (let i = 0; i < 80; i++) { await T.sleep(1000); const due = await T.invoke('reminders_due', {}); if (due.length) { await T.sleep(3000); return due[0].join.includes('zoom.us') && !T.all('.dialog').length; } } return 'no reminder'""", "the engine finds a reminder with its meeting link, and nothing opens in the window")
+              for (let i = 0; i < 80; i++) { await T.sleep(1000); const due = (await T.invoke('reminders_due', {})).filter((x) => x.title === 'Call Beatrice'); if (due.length) { await T.sleep(3000); return due[0].join.includes('zoom.us') && !T.all('.dialog').length; } } return 'no reminder'""", "the engine finds a reminder with its meeting link, and nothing opens in the window")
     app.ok("""T.rclick('.ev-chip', 'Visit StudentLodge'); await T.menu('Delete'); await T.sleep(400); if (T.all('.dialog').length) T.click(T.all('.dialog-footer .btn', 'Delete')[0]); await T.sleep(800);
               return !T.all('.ev-chip', 'Visit StudentLodge').length""", "deleting an event")
     app.ok("""T.click('.cal-side button[title="New Calendar"]'); await T.menu('New calendar'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'PhD'); T.click('.dialog-footer .btn.primary'); await T.sleep(800); return T.all('.cal-side', 'PhD').length > 0""", "New Calendar")
@@ -350,7 +350,7 @@ def calendar(app, ctx):
 # ---------------------------------------------------------------- 12. tasks
 
 def tasks(app, ctx):
-    q = "T.all('input[placeholder=\"Click here to add a new task\"], input[placeholder=\"Add a task\"]')[0]"
+    q = "T.all('.quick-add.in-tasks input')[0]"
     app.ok("T.key('4', {ctrlKey: true}, document.body); await T.sleep(500); return !!" + q, "Ctrl+4 opens Tasks")
     app.ok(f"const i = {q}; T.set(i, 'Buy bed sheets for the room'); T.key('Enter', {{}}, i); await T.sleep(800); return T.text().includes('Buy bed sheets')", "adding a task")
     app.ok("""const row = T.all('.task-row', 'Buy bed sheets')[0]; T.click(row.querySelector('.tc-done')); await T.sleep(800);
@@ -472,6 +472,37 @@ def notes(app, ctx):
     app.ok("const f = await T.invoke('search_messages', {q: {text: 'has:note'}}); return f.length === 1", "has:note finds the emails with a note")
 
 
+# ---------------------------------------------------------------- 3.0: Today, importing files
+
+def today(app, ctx):
+    app.ok("T.key('7', {ctrlKey: true}, document.body); await T.wait('.td-date h1'); return !!T.one('.td-grid')", "Ctrl+7 opens Today")
+    app.ok("""const i = T.one('.td-lists .quick-add input'); T.set(i, 'E2E call the landlord today 23:30'); await T.sleep(200); T.key('Enter', {}, i); await T.wait('.td-task', 'E2E call the landlord');
+              const t = (await T.invoke('list_records', {kind: 'task'})).find((x) => x.data.title === 'E2E call the landlord'); const d = new Date(t.data.due); return d.getHours() === 23 && d.getMinutes() === 30 && d.getDate() === new Date().getDate()""", "a task in plain words gets its day and time")
+    app.ok("""const i = T.one('.td-lists .quick-add input'); T.set(i, 'E2E lab meeting today 6:00-7:00'); await T.sleep(200); T.key('Enter', {}, i); await T.wait('.td-ev', 'E2E lab meeting'); return true""", "a time from-to becomes an event on the hours")
+    app.ok("""const g = T.one('.td-grid').getBoundingClientRect(), row = T.all('.td-task', 'E2E call the landlord')[0], grid = T.one('.td-grid'), dt = new DataTransfer(), ev = (t, el, o = {}) => el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, ...o }));
+              ev('dragstart', row); ev('dragover', grid, { clientX: g.x + 80, clientY: g.y + 4 }); ev('drop', grid, { clientX: g.x + 80, clientY: g.y + 4 }); ev('dragend', row); await T.wait('.td-ev.plan', 'E2E call the landlord');
+              const t = (await T.invoke('list_records', {kind: 'task'})).find((x) => x.data.title === 'E2E call the landlord'), e = (await T.invoke('list_records', {kind: 'event'})).find((x) => x.data.title === 'E2E call the landlord'); return e.data.taskId === t.id""", "a task dropped on an hour has its place there")
+    app.ok("""T.click(T.all('.td-task', 'E2E call the landlord')[0].querySelector('.tick')); await T.sleep(900); return (await T.invoke('list_records', {kind: 'task'})).find((x) => x.data.title === 'E2E call the landlord').data.completed === true && !!T.one('.td-ev.plan.done')""", "ticking it off")
+    app.ok("""await T.invoke('set_setting', {key: 'today.brief', value: new Date(Date.now() - 60000).toTimeString().slice(0, 5)}); const d = await T.invoke('reminders_due', {}); const m = d.find((x) => x.kind === 'morning'); await T.invoke('set_setting', {key: 'today.brief', value: ''}); return m && /event/.test(m.location) ? true : JSON.stringify(d)""", "the overview of the day comes at its time")
+
+
+def move_in(app, ctx):
+    import json
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.mkdtemp())
+    (d / "Old mail.mbox").write_text("From a@x Mon Jan  4 10:00:00 2027\nFrom: Ada <ada@x.example>\nTo: me@x.example\nSubject: E2E from an archive\nDate: Mon, 4 Jan 2027 10:00:00 +0000\nMessage-ID: <arch1@x>\n\nHello from long ago\n\nFrom b@x Mon Jan  4 11:00:00 2027\nFrom: Bo <bo@x.example>\nSubject: E2E second one\nDate: Mon, 4 Jan 2027 11:00:00 +0000\nMessage-ID: <arch2@x>\n\nAnd another\n")
+    (d / "team.vcf").write_text("BEGIN:VCARD\nVERSION:3.0\nFN:E2E Moved Person\nEMAIL:moved@x.example\nEND:VCARD\n")
+    (d / "trips.ics").write_text("BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:t1@x\nSUMMARY:E2E old trip\nDTSTART:20270201T100000Z\nDTEND:20270201T110000Z\nEND:VEVENT\nEND:VCALENDAR\n")
+    paths = json.dumps([str(p) for p in sorted(d.iterdir())])
+    app.ok(f"const f = await T.invoke('movein_look', {{paths: {paths}}}); window.__f = f; return f.length === 3 && f.reduce((s, x) => s + x.emails, 0) === 2 && f.some((x) => x.contacts === 1) && f.some((x) => x.events === 1) ? true : JSON.stringify(f)", "a look tells what is in the files")
+    go = f"await T.invoke('movein_run', {{paths: {paths}, choice: {{mail: true, contacts: true, calendar: true, notes: true, without: []}}}})"
+    app.ok(f"const r = {go}; return r.emails === 2 && r.contacts === 1 && r.events === 1 && !r.problems.length ? true : JSON.stringify(r)", "emails, a contact and an event come in")
+    app.ok(f"const r = {go}; return r.emails === 0 && r.contacts === 0 && r.events === 0 ? true : JSON.stringify(r)", "importing the same files again adds nothing")
+    app.ok("const f = await T.invoke('search_messages', {q: {text: 'from an archive'}}); return f.length === 1 && f[0].fromAddr === 'ada@x.example'", "search finds an imported email")
+    app.ok("T.key('k', {ctrlKey: true}, document.body); await T.wait('.command-palette'); const i = T.one('.cp-input input'); T.set(i, 'Import files from Outlook'); await T.wait('.cp-item', 'Import files'); T.key('Enter', {}, i); await T.wait('.dialog', 'Outlook files (.pst, .ost)'); T.click('.dialog-footer button', 'Cancel'); return true", "the import page opens")
+
+
 # ---------------------------------------------------------------- 17. restart
 
 def restart(app, ctx):
@@ -504,5 +535,7 @@ SECTIONS = [
     ("keyboard offline menu", keyboard_offline),
     ("everyday tools and windows", everyday),
     ("notes", notes),
+    ("today", today),
+    ("import files", move_in),
     ("restart", restart),
 ]
