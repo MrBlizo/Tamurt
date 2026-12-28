@@ -239,7 +239,7 @@ object Notifier {
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     fun open(reply: Boolean): PendingIntent {
       val i = Intent(c, MainActivity::class.java).putExtra(KEY, key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      if (waiting) i.setAction(OPEN_MAIL).putExtra(MESSAGE, mail).putExtra(REPLY, reply) else i.setAction(if (noteOf(key).isEmpty()) OPEN_CALENDAR else OPEN_NOTE)
+      if (waiting) i.setAction(OPEN_MAIL).putExtra(MESSAGE, mail).putExtra(REPLY, reply) else i.setAction(if (key.endsWith("|morning")) GO + "today" else if (noteOf(key).isEmpty()) OPEN_CALENDAR else OPEN_NOTE)
       return PendingIntent.getActivity(c, if (reply) key.hashCode() + 1 else key.hashCode(), i, flags)
     }
     val n = base(c, REMINDERS).setCategory(NotificationCompat.CATEGORY_REMINDER).setContentTitle(title).setContentText(text)

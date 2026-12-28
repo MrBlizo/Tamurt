@@ -290,7 +290,7 @@ pub struct Due {
     pub at: i64,
     /// the note that rings (notes.rs)
     pub note: String,
-    /// "event", "mail" for a sent email that waits for an answer, or "note"
+    /// "event", "mail" for a sent email that waits for an answer, "note", or "morning" for the overview of the day
     pub kind: &'static str,
 }
 
@@ -382,6 +382,61 @@ fn sound(c: &Connection) -> bool {
     db::setting_bool(c, "cal.reminderSound", true)
 }
 
+const MORNING: &str = "morning";
+
+/// When the overview of the day comes next ("today.brief": "08:00", empty = off); one counts
+/// until three hours after its time. "today.briefWork" leaves Saturday and Sunday out.
+fn mornings(c: &Connection, now: i64) -> Vec<i64> {
+    let at = db::get_setting(c, "today.brief");
+    let Some(t) = at.as_ref().and_then(|v| v.as_str()).and_then(|s| chrono::NaiveTime::parse_from_str(s, "%H:%M").ok()) else { return vec![] };
+    let work = db::setting_bool(c, "today.briefWork", false);
+    let today = wall(now, None).date();
+    (0..5)
+        .map(|n| today + Duration::days(n))
+        .filter(|d| !work || d.weekday().number_from_monday() < 6)
+        .filter_map(|d| match Local.from_local_datetime(&d.and_time(t)) {
+            LocalResult::Single(x) | LocalResult::Ambiguous(x, _) => Some(x.timestamp_millis()),
+            LocalResult::None => None,
+        })
+        .filter(|x| now - x < 3 * 60 * MIN)
+        .take(2)
+        .collect()
+}
+
+/// "Thursday, 7 January" and "2 events, the first at 10:30: Seminar. 3 tasks. 4 unread emails."
+fn morning_text(c: &Connection, now: i64) -> R<(String, String)> {
+    let day = wall(now, None);
+    let title = day.format("%A, %-d %B").to_string();
+    let start = day.date().and_hms_opt(0, 0, 0).and_then(|d| Local.from_local_datetime(&d).earliest()).map_or(now, |d| d.timestamp_millis());
+    let v = crate::widgets::day(c, now, start)?;
+    if v["locked"] == true {
+        return Ok((title, "Open Tamurt to see your day.".into()));
+    }
+    let n = |k: &str, one: &str, more: &str| match v[k].as_i64().unwrap_or(0) {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        x => Some(format!("{x} {more}")),
+    };
+    let events: Vec<&Value> = v["events"].as_array().map(|e| e.iter().filter(|e| e["at"].as_i64().unwrap_or(0) < start + DAY).collect()).unwrap_or_default();
+    let mut out = vec![];
+    let timed = events.iter().find(|e| e["allDay"] != true);
+    if let Some(e) = timed.or(events.first()) {
+        let what = e["title"].as_str().unwrap_or("Event");
+        let when = if e["allDay"] == true { "all day".into() } else { format!("{}{}", if events.len() > 1 { "the first at " } else { "at " }, wall(e["at"].as_i64().unwrap_or(0), None).format("%H:%M")) };
+        out.push(format!("{} {}, {when}: {what}", events.len(), if events.len() == 1 { "event" } else { "events" }));
+    }
+    out.extend(n("tasks", "task", "tasks"));
+    let late = crate::waiting::list(c)?.iter().filter(|w| w.due < start + DAY).count();
+    if late > 0 {
+        out.push(format!("{late} {} no reply yet", if late == 1 { "email has" } else { "emails have" }));
+    }
+    if out.is_empty() {
+        out.push("Nothing planned today".into());
+    }
+    out.extend(n("unread", "unread email", "unread emails"));
+    Ok((title, out.join(". ") + "."))
+}
+
 /// Reminders to show now, and when the next one comes (looking eight days ahead).
 pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
     let (mut list, mut next): (Vec<Due>, Option<i64>) = (vec![], None);
@@ -399,6 +454,20 @@ pub fn due(c: &Connection, now: i64) -> R<(Vec<Due>, Option<i64>)> {
             next = Some(next.map_or(n.at, |x| x.min(n.at)));
         } else {
             list.push(Due { key: n.key, title: n.title, start: n.at, end: n.at, all_day: false, location: n.text, join: String::new(), mail: 0, folder_id: 0, note: n.sid, at: n.at, kind: "note" });
+        }
+    }
+    for at in mornings(c, now) {
+        let key = key_of(at, MORNING);
+        let at = match state(c)["until"][&key].as_i64() {
+            Some(u) if u < 0 => 0,
+            Some(u) => u,
+            None => at,
+        };
+        if at > now {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        } else if at > 0 && now - at < 3 * 60 * MIN {
+            let (title, text) = morning_text(c, now)?;
+            list.push(Due { key, title, start: at, end: at, all_day: false, location: text, join: String::new(), mail: 0, folder_id: 0, note: String::new(), at, kind: "morning" });
         }
     }
     if !on(c) {
@@ -475,6 +544,9 @@ pub fn line(d: &Due, now: i64) -> String {
         let subject = if d.location.trim().is_empty() { "(no subject)" } else { d.location.trim() };
         return format!("{subject}, sent {}", wall(d.start, None).format("%a %-d %b"));
     }
+    if d.kind == MORNING {
+        return d.location.clone();
+    }
     if d.kind == "note" {
         return if d.location.trim().is_empty() { "A note you wanted to be reminded of".into() } else { d.location.clone() };
     }
@@ -502,6 +574,8 @@ pub fn buttons(d: &Due) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut v = vec![];
     if d.kind == "note" {
         v.extend([("Remind me in an hour", "In an hour", "snooze-60"), ("Remind me tomorrow", "Tomorrow", "tomorrow")]);
+    } else if d.kind == MORNING {
+        v.push(("Remind me in an hour", "In an hour", "snooze-60"));
     } else if d.kind == "mail" {
         if d.mail > 0 {
             v.push(("Follow up", "Follow up", "reply"));
@@ -660,6 +734,37 @@ mod tests {
             let want: Vec<i64> = x["starts"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
             assert_eq!(got, want, "{}", x["event"]);
         }
+    }
+
+    #[test]
+    fn the_morning_overview() {
+        let c = db();
+        let set = |k: &str, v: Value| db::set_setting(&c, k, &v).unwrap();
+        set("cal.alarmPopups", json!(false));
+        // a Friday
+        let (six, eight) = (ms("2027-01-08 06:00"), ms("2027-01-08 08:00"));
+        assert_eq!(due(&c, eight).unwrap().0.len(), 0, "off until it is wanted");
+        set("today.brief", json!("08:00"));
+        set("today.briefWork", json!(true));
+        add(&c, json!({ "title": "Seminar", "start": ms("2027-01-08 10:30"), "end": ms("2027-01-08 11:30"), "location": "Room 204" }));
+        for h in ["13:00", "14:00", "15:00", "16:00"] {
+            add(&c, json!({ "title": "Call", "start": ms(&format!("2027-01-08 {h}")), "end": ms(&format!("2027-01-08 {h}")) + 30 * MIN }));
+        }
+        add(&c, json!({ "title": "Tomorrow's", "start": ms("2027-01-09 09:00"), "end": ms("2027-01-09 10:00") }));
+        db::save_record(&c, &db::Record { id: 0, kind: "task".into(), parent_id: 1, data: json!({ "title": "Rent", "due": ms("2027-01-08 17:00"), "completed": false }) }).unwrap();
+        assert_eq!(fresh(&c, six).unwrap().1, Some(eight));
+        let (new, next) = fresh(&c, eight).unwrap();
+        assert_eq!((new.len(), new[0].title.as_str(), new[0].kind), (1, "Friday, 8 January", "morning"));
+        assert_eq!(line(&new[0], eight), "5 events, the first at 10:30: Seminar. 1 task.");
+        assert_eq!(next, Some(ms("2027-01-11 08:00")), "the weekend stays quiet");
+        assert!(fresh(&c, eight + MIN).unwrap().0.is_empty(), "told once");
+        self::set(&c, &[new[0].key.clone()], eight + 60 * MIN, eight + MIN).unwrap();
+        assert_eq!(due(&c, eight + 2 * MIN).unwrap().1, Some(eight + 60 * MIN));
+        let (again, _) = fresh(&c, eight + 60 * MIN).unwrap();
+        self::set(&c, &[again[0].key.clone()], -1, eight + 61 * MIN).unwrap();
+        assert!(due(&c, eight + 62 * MIN).unwrap().0.is_empty());
+        assert!(due(&c, ms("2027-01-11 12:00")).unwrap().0.is_empty(), "a computer switched on at noon says nothing");
+        assert_eq!(due(&c, ms("2027-01-11 09:00")).unwrap().0[0].location, "1 task.");
     }
 
     #[test]

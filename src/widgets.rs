@@ -54,7 +54,7 @@ fn people(names: &[String], unread: i64) -> String {
 }
 
 /// The next events from `now` to the end of the day after next, the earliest first.
-fn next_events(c: &Connection, now: i64, today: i64) -> R<Vec<Value>> {
+fn next_events(c: &Connection, now: i64, today: i64, most: usize) -> R<Vec<Value>> {
     let hidden: HashSet<i64> = db::records(c, "calendar")?.iter().filter(|r| r.data["visible"].as_bool() == Some(false)).map(|r| r.id).collect();
     let events = db::records(c, "event")?;
     // days that were changed stand as events of their own
@@ -85,12 +85,21 @@ fn next_events(c: &Connection, now: i64, today: i64) -> R<Vec<Value>> {
     }
     // what lasts all day stands after what has a time on the same day
     out.sort_by_key(|e| (if e["allDay"] == true { e["at"].as_i64().unwrap_or(0).max(today) + DAY - 1 } else { e["at"].as_i64().unwrap_or(0) }, e["title"].to_string()));
-    out.truncate(3);
+    out.truncate(most);
     Ok(out)
 }
 
 /// `today`: when the day of `now` began, on this phone's clock.
 pub fn content(c: &Connection, now: i64, today: i64) -> R<Value> {
+    build(c, now, today, 3)
+}
+
+/// The same with every event of the day, for the overview in the morning (remind.rs).
+pub fn day(c: &Connection, now: i64, today: i64) -> R<Value> {
+    build(c, now, today, 200)
+}
+
+fn build(c: &Connection, now: i64, today: i64, most: usize) -> R<Value> {
     let locked = db::setting_bool(c, "lock.enabled", false) && db::get_setting(c, "lock.pinHash").is_some();
     const INBOX: &str = "FROM messages m JOIN folders f ON f.id=m.folder_id WHERE f.role='inbox' AND m.snooze_until=0";
     let unread: i64 = c.query_row(&format!("SELECT COUNT(*) {INBOX} AND m.is_read=0"), [], |r| r.get(0)).map_err(err)?;
@@ -128,7 +137,7 @@ pub fn content(c: &Connection, now: i64, today: i64) -> R<Value> {
         let title = if s("title").is_empty() && !lines.is_empty() { lines.remove(0) } else { s("title") };
         json!({ "sid": s("sid"), "title": if title.is_empty() { "Note" } else { &title }, "text": lines.join("\n").chars().take(240).collect::<String>(), "pinned": n["pinned"] == true })
     });
-    Ok(json!({ "locked": false, "today": today, "unread": unread, "names": people(&names, unread), "mail": mail, "events": next_events(c, now, today)?, "tasks": tasks, "open": open.len(), "todo": todo, "note": note }))
+    Ok(json!({ "locked": false, "today": today, "unread": unread, "names": people(&names, unread), "mail": mail, "events": next_events(c, now, today, most)?, "tasks": tasks, "open": open.len(), "todo": todo, "note": note }))
 }
 
 /// Ticks a task off, with its open parts; false when it is gone or done already.

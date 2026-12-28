@@ -28,6 +28,8 @@ pub struct Waiting {
     pub to: String,
     pub sent: i64,
     pub due: i64,
+    /// an email somebody sent you, that waits for their next one
+    pub theirs: bool,
 }
 
 /// Reminders that an answer has just ended: their notification goes (remind.rs).
@@ -70,7 +72,7 @@ fn automatic(from: &str, subject: &str) -> bool {
 }
 
 /// Has somebody else answered this email?
-fn answered(c: &Connection, me: &[String], message_id: &str, sent: i64) -> R<bool> {
+fn answered(c: &Connection, me: &[String], message_id: &str, sent: i64, since: i64) -> R<bool> {
     if message_id.is_empty() {
         return Ok(false);
     }
@@ -78,11 +80,11 @@ fn answered(c: &Connection, me: &[String], message_id: &str, sent: i64) -> R<boo
     // Clocks differ, so the search starts a day early.
     let mut st = c
         .prepare_cached(
-            "SELECT from_addr, subject FROM messages WHERE in_reply_to=?1
-             UNION ALL SELECT from_addr, subject FROM messages WHERE date>=?2 AND in_reply_to<>?1 AND instr(refs, ?1)>0",
+            "SELECT from_addr, subject FROM messages WHERE in_reply_to=?1 AND date>=?3
+             UNION ALL SELECT from_addr, subject FROM messages WHERE date>=MAX(?2, ?3) AND in_reply_to<>?1 AND instr(refs, ?1)>0",
         )
         .map_err(db::err)?;
-    let rows = st.query_map(params![message_id, sent - DAY], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db::err)?;
+    let rows = st.query_map(params![message_id, sent - DAY, since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db::err)?;
     for (from, subject) in rows.flatten() {
         if !me.contains(&from.to_lowercase()) && !automatic(&from, &subject) {
             return Ok(true);
@@ -120,7 +122,7 @@ pub fn list(c: &Connection) -> R<Vec<Waiting>> {
         let due = r.data["due"].as_i64().unwrap_or(0);
         let sent = r.data["sent"].as_i64().unwrap_or(due - 8 * DAY); // reminders from before 2.0.1
         let mid = r.data["messageId"].as_str().unwrap_or("").to_string();
-        if answered(c, me.as_deref().unwrap_or_default(), &mid, sent)? {
+        if answered(c, me.as_deref().unwrap_or_default(), &mid, sent, r.data["since"].as_i64().unwrap_or(0))? {
             r.data["done"] = json!(true);
             r.data["replied"] = json!(true);
             db::save_record(c, &r)?;
@@ -138,6 +140,7 @@ pub fn list(c: &Connection) -> R<Vec<Waiting>> {
             to: who(r.data["to"].as_str().unwrap_or("")),
             sent,
             due,
+            theirs: r.data["since"].as_i64().is_some(),
         });
     }
     out.sort_by_key(|w| w.due);
@@ -163,9 +166,9 @@ pub fn set(c: &Connection, ids: &[i64], due: i64) -> R<()> {
     let me = own(c)?;
     let (mut done, mut why) = (0, "");
     for id in ids {
-        let Some((account, mid, subject, to, from, date)) = c
-            .query_row("SELECT account_id, message_id, subject, to_addrs, from_addr, date FROM messages WHERE id=?1", [id], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?))
+        let Some((account, mid, subject, to, from, date, from_name)) = c
+            .query_row("SELECT account_id, message_id, subject, to_addrs, from_addr, date, from_name FROM messages WHERE id=?1", [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(6)?))
             })
             .optional()
             .map_err(db::err)?
@@ -178,9 +181,18 @@ pub fn set(c: &Connection, ids: &[i64], due: i64) -> R<()> {
             done += 1;
             continue;
         }
-        if mid.is_empty() || !me.contains(&from.to_lowercase()) {
-            why = "Tamurt can only wait for an answer to an email you sent.";
-        } else if answered(c, &me, &mid, date)? {
+        let mine = me.contains(&from.to_lowercase());
+        if mid.is_empty() {
+            why = "This email has no number of its own, so Tamurt can't tell which email answers it.";
+        } else if !mine {
+            // an email somebody sent you: what counts is what they write from now on
+            let name = if from_name.trim().is_empty() { from } else { format!("\"{}\"", from_name.trim().replace('"', "")) };
+            start(c, account, &mid, &subject, &name, date, due)?;
+            let mut r = db::records(c, KIND)?.into_iter().find(|r| r.data["messageId"].as_str() == Some(mid.as_str())).ok_or("The reminder was not saved.")?;
+            r.data["since"] = json!(db::now_ms());
+            db::save_record(c, &r)?;
+            done += 1;
+        } else if answered(c, &me, &mid, date, 0)? {
             why = "Somebody has already answered this email.";
         } else {
             start(c, account, &mid, &subject, &to, date, due)?;
@@ -272,11 +284,28 @@ mod tests {
         mail(&c, 12, "<x3>", "b@y.example", "Re: Quote", t + 2, "<a2@me>", "<a@me> <a2@me>");
         assert_eq!(list(&c).unwrap().iter().map(|w| w.mail).collect::<Vec<_>>(), [b]);
         assert!(set(&c, &[a], t + 4 * DAY).is_err(), "it was answered already");
-        assert!(set(&c, &[mail(&c, 10, "<in>", "n@x.example", "Hi", t, "", "")], t + DAY).is_err(), "not mine");
         // the email moved: it is still found
         c.execute("UPDATE messages SET folder_id=10 WHERE id=?1", [b]).unwrap();
         assert_eq!(list(&c).unwrap()[0].folder_id, 10);
         set(&c, &[b], 0).unwrap();
+        assert!(list(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_email_from_somebody_waits_for_their_next_one() {
+        let c = db();
+        let now = db::now_ms();
+        let first = mail(&c, 10, "<in>", "n@x.example", "Report", now - 5 * DAY, "", "");
+        // what came before, and what I answer, doesn't count
+        mail(&c, 10, "<in2>", "n@x.example", "Re: Report", now - 4 * DAY, "<in>", "<in>");
+        set(&c, &[first], now + 2 * DAY).unwrap();
+        mail(&c, 11, "<out>", "me@work.example", "Re: Report", now + 1000, "<in>", "<in>");
+        let l = list(&c).unwrap();
+        assert_eq!((l.len(), l[0].mail, l[0].theirs, l[0].due), (1, first, true, now + 2 * DAY));
+        // moving it to another day keeps what it waits for
+        answer(&c, &l[0].key, now + 3 * DAY).unwrap();
+        assert!(list(&c).unwrap()[0].theirs);
+        mail(&c, 10, "<in3>", "n@x.example", "Re: Report", now + 2000, "<out>", "<in> <out>");
         assert!(list(&c).unwrap().is_empty());
     }
 
