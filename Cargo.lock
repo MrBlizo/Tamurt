@@ -5279,6 +5279,7 @@ dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "calamine",
+ "cfb 0.17.0",
  "chrono",
  "chrono-tz",
  "encoding_rs",

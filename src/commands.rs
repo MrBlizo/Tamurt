@@ -1216,6 +1216,13 @@ pub(crate) fn import_ics(c: &Connection, calendar_id: i64, text: &str) -> R<(usi
         return Err("There are no events or tasks in this file. Choose an .ics calendar file.".into());
     }
     let tx = c.unchecked_transaction().map_err(err)?;
+    let done = add_entries(c, calendar_id, &entries)?;
+    tx.commit().map_err(err)?;
+    Ok(done)
+}
+
+/// Puts events and tasks into a calendar; those that are there already are updated.
+pub(crate) fn add_entries(c: &Connection, calendar_id: i64, entries: &[crate::ical::Entry]) -> R<(usize, Option<i64>)> {
     let mut here: std::collections::HashMap<(String, i64), i64> = Default::default();
     for kind in ["event", "task"] {
         for r in db::records(c, kind)?.into_iter().filter(|r| r.parent_id == calendar_id) {
@@ -1247,7 +1254,6 @@ pub(crate) fn import_ics(c: &Connection, calendar_id: i64, text: &str) -> R<(usi
             n += 1;
         }
     }
-    tx.commit().map_err(err)?;
     Ok((n, account))
 }
 

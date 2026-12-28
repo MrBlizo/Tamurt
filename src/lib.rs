@@ -20,6 +20,8 @@ mod tray;
 mod hello;
 mod focused;
 mod graphmail;
+mod pst;
+mod movein;
 mod calsync;
 mod acctsync;
 mod apk_update;
@@ -344,6 +346,11 @@ pub fn run() {
             hello::hello_available,
             hello::hello_verify,
             send::focused_on,
+            movein::movein_nearby,
+            movein::movein_pick,
+            movein::movein_look,
+            movein::movein_run,
+            movein::movein_stop,
             send::add_shared_mailbox,
             send::company_people,
             send::focused_off,

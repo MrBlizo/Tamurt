@@ -32,7 +32,7 @@ pub fn migrate(c: &Connection) -> R<()> {
     .map_err(err)
 }
 
-fn hash(parts: &[&str]) -> String {
+pub(crate) fn hash(parts: &[&str]) -> String {
     let mut h = Sha256::new();
     for p in parts {
         h.update((p.len() as u64).to_le_bytes());

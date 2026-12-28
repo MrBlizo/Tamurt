@@ -58,6 +58,8 @@ chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 pdf-extract = "0.12"
 flate2 = "1"
+# emails saved by Outlook as single files (.msg)
+cfb = "0.17"
 fs2 = "0.4"
 # answers of CalDAV and CardDAV servers
 roxmltree = "0.21"

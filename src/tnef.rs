@@ -48,7 +48,7 @@ fn zeroless(b: &[u8]) -> &[u8] {
     b.iter().position(|c| *c == 0).map_or(b, |i| &b[..i])
 }
 
-fn page(n: u32) -> &'static encoding_rs::Encoding {
+pub(crate) fn page(n: u32) -> &'static encoding_rs::Encoding {
     use encoding_rs::*;
     match n {
         932 => SHIFT_JIS,
@@ -223,7 +223,7 @@ pub fn mime_of(name: &str) -> &'static str {
 }
 
 /// Outlook's packed RTF (MS-OXRTFCP).
-fn unpack(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unpack(data: &[u8]) -> Option<Vec<u8>> {
     let mut c = Cur(data);
     let (_, raw, kind, _) = (c.u32()?, c.u32()? as usize, c.u32()?, c.u32()?);
     if kind == 0x414c_454d {
@@ -264,7 +264,7 @@ fn unpack(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The HTML that Outlook hid inside the RTF, or else the bare words: (html, text).
-fn from_rtf(rtf: &[u8]) -> (String, String) {
+pub(crate) fn from_rtf(rtf: &[u8]) -> (String, String) {
     let head = String::from_utf8_lossy(&rtf[..rtf.len().min(400)]).into_owned();
     let is_html = head.contains("\\fromhtml");
     // for each open group: hidden words, formatting for RTF readers only, inside an HTML tag, bytes a \u stands for
