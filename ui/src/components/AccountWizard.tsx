@@ -176,7 +176,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         </>;
       case "found":
         return <>
-          <button className="btn wiz-alt" onClick={() => setStep("manual")}>Configure manually</button>
+          <button className="btn wiz-alt" onClick={() => { if (graph) chooseImap(); setStep("manual"); }}>Configure manually</button>
           <div className="grow" />
           <button className="btn" onClick={onClose}>Cancel</button>
           {detect?.source === "bridgeOff" && <button className="btn" onClick={runDetect}>Check again</button>}

@@ -19,7 +19,7 @@ import { signatureHtml, signatureText } from "../mailActions";
 import { fieldsIn, fillFields } from "../fields";
 import { turnSelection, turnWhileWriting } from "../direction";
 import { exec, OnTop, PictureBar } from "./RichText";
-import { FillDialog, MergeDialog, SnippetsDialog, useSnippets, writingMenu } from "./Writing";
+import { FillDialog, MergeDialog, OfferTimes, SnippetsDialog, useSnippets, writingMenu } from "./Writing";
 
 /** What the person wrote, without the email they answer. */
 function htmlOwn(html: string) {
@@ -183,6 +183,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
   const plainBox = useRef<HTMLTextAreaElement>(null);
   const snippets = useSnippets();
   const [asking, setAsking] = useState<Snippet | null>(null);
+  const [offering, setOffering] = useState(false);
   const [merge, setMerge] = useState<ComposeData | null>(null);
   const [managing, setManaging] = useState(false);
   const suggestions = useAddressSuggestions();
@@ -350,7 +351,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
     putSnippet(hitOne.data);
     return true;
   };
-  const snippetItems = () => writingMenu(snippets, (s) => putSnippet(s), (f) => insertHtml(`{{${f}}}`), () => setManaging(true));
+  const snippetItems = () => writingMenu(snippets, (s) => putSnippet(s), (f) => insertHtml(`{{${f}}}`), () => setManaging(true), () => setOffering(true));
 
   /** One email to each person, instead of one email to all of them. */
   const startMerge = () => setMerge(collect());
@@ -698,6 +699,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
       </div>
       <PictureBar editor={editor} onChange={() => setDirty(true)} />
       {managing && <OnTop><SnippetsDialog onClose={() => setManaging(false)} /></OnTop>}
+      {offering && <OnTop><OfferTimes onInsert={insertHtml} onClose={() => setOffering(false)} /></OnTop>}
       {asking && <OnTop><FillDialog snippet={asking} known={known} onInsert={insertHtml} onClose={() => setAsking(null)} /></OnTop>}
       {merge && <OnTop><MergeDialog compose={merge} onClose={() => setMerge(null)} onSent={mergeSent} /></OnTop>}
       {confirmClose && (

@@ -116,7 +116,7 @@ function useDay(date: Date) {
   const from = date.getTime(), to = addDays(date, 1).getTime(), isToday = sameDay(date, now);
   const occ = useMemo(() => [...cal.birthdaysIn(from, to), ...expandEvents(cal.events, from, to)].sort((a, b) => a.start - b.start || a.end - b.end), [cal.events, cal.birthdaysIn, from, to]);
   const timed = occ.filter((o) => !o.data.allDay), allDay = occ.filter((o) => o.data.allDay);
-  const top = cal.tasks.filter((t) => !t.data.parentUid || !cal.tasks.some((x) => x.data.uid === t.data.parentUid && !x.data.completed));
+  const top = cal.tasks.filter((t) => !t.data.parentUid || !cal.tasks.some((x) => x.data.uid === t.data.parentUid && (!x.data.completed || t.data.completed)));
   const of = (t: Task) => (t.data.due ? t.data.due >= from && t.data.due < to : false) || !!planOf(t, timed);
   // what is late comes first, then what has its hour
   const rank = (t: Task) => (planOf(t, timed) ? 1 : t.data.due && t.data.due < from ? 0 : 2);
@@ -304,6 +304,7 @@ export function TodayTab() {
         {head}
         <Agenda d={d} show={show} />
         {lists}
+        <Morning />
         <Fab icon={<Plus size={24} />} label="New event" small={down} onClick={() => newEvent()} />
       </div>
     );

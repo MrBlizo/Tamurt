@@ -262,12 +262,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   // mark as read when shown
   useEffect(() => {
     if (readTimer.current) window.clearTimeout(readTimer.current);
-    if (!single || single.read || !showMsgPane) return;
+    // not while another page is in front of it
+    if (!active || !single || single.read || !showMsgPane) return;
     const mode = app.setting<string>("read.markRead");
     if (mode === "never") return;
     const delay = mode === "delay" ? app.setting<number>("read.markReadDelay") * 1000 : 0;
     readTimer.current = window.setTimeout(() => { api.setFlag([single.id], "read", true).then(() => app.invalidate()); }, delay);
-  }, [single?.id, showMsgPane]);
+  }, [single?.id, showMsgPane, active]);
 
   const selectRow = (id: number, e?: { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean }) => {
     if (e?.shiftKey && anchor != null) {
@@ -436,6 +437,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const restored = useRef(false);
   useEffect(() => {
     if (restored.current || tabId !== "mail" || !rows.length) return;
+    // a phone begins with the list: an email nobody opened must not count as read
+    if (phone && !wide) { restored.current = true; return; }
     restored.current = true;
     const last = app.setting<number | undefined>("view.lastMessage");
     const target = rows.find((r) => r.m.id === last) || (last === undefined ? rows[0] : undefined);

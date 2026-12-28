@@ -20,6 +20,7 @@ import parts_19
 import parts_20
 import parts_21
 import parts_22
+import parts_30
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
@@ -661,6 +662,8 @@ def main():
         for title, part, what in [("Contacts", ".ab-list", "the contact list"), ("Tasks", ".task-table", "the task list"), ("Settings", ".m3-card", "the settings")]:
             if title == "Settings":
                 ph.locator(".m3-nav-item", has_text="Mail").first.click(); ph.wait_for_timeout(300); ph.locator(".m3-headrow > .m3-me").click(); ph.wait_for_timeout(400); ph.locator(".m3-acc-row", has_text="Settings").click()
+            elif title == "Contacts":  # in the menu: the bar has Today in its place
+                ph.evaluate("window.dispatchEvent(new Event('tamurt-folders'))"); ph.wait_for_timeout(500); ph.locator(".m3-drawer-more .m3-row", has_text=title).click()
             else: ph.locator(".m3-nav-item", has_text=title).first.click()
             ph.wait_for_timeout(500)
             b = ph.locator(part).first.bounding_box()
@@ -1227,6 +1230,7 @@ def main():
         parts_20.run(browser, url, MOCK, check, shot)
         parts_21.run(browser, url, MOCK, check, shot)
         parts_22.run(browser, url, MOCK, check, shot)
+        parts_30.run(browser, url, MOCK, check, shot)
         browser.close()
     httpd.shutdown()
     print(f"\n{len(failures)} failed" if failures else "\nall UI tests passed")

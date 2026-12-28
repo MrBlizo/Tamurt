@@ -7,7 +7,9 @@ import { cleanHtml } from "../cleanHtml";
 import { fieldKey, fieldsIn, fillFields, isEmail, MergePerson, parseTable, peopleOf, withNames } from "../fields";
 import { useApp } from "../store";
 import { reloadShared, useShared } from "./Everyday";
-import { addrOf, escapeHtml, fileToB64, htmlToText, nameOf } from "../util";
+import { addrOf, DAY, escapeHtml, expandEvents, fileToB64, fmtTime, htmlToText, nameOf } from "../util";
+import { freeTimes } from "../meet";
+import { useCalData } from "./Calendar";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { MenuItem } from "./Menu";
 import { whenText } from "./Productivity";
@@ -24,13 +26,14 @@ const say = () => reloadShared("snippet");
 /** The fields every email can use without a table. */
 const COMMON = ["first name", "name", "date", "my name", "my email"];
 
-export function writingMenu(snippets: Rec<Snippet>[], use: (s: Snippet) => void, field: (name: string) => void, manage: () => void): MenuItem[] {
+export function writingMenu(snippets: Rec<Snippet>[], use: (s: Snippet) => void, field: (name: string) => void, manage: () => void, times?: () => void): MenuItem[] {
   return [
     { header: true, label: "Snippets" },
     ...(snippets.length ? snippets.slice(0, 40).map((s) => ({ label: s.data.name, shortcut: s.data.short ? `${s.data.short} + Tab` : undefined, onClick: () => use(s.data) })) : [{ label: "Text you write often, ready to insert", disabled: true }]),
     { label: snippets.length ? "Edit snippets..." : "Make a snippet...", onClick: manage },
     { separator: true },
     { label: "Insert field", submenu: COMMON.map((f) => ({ label: `{{${f}}}`, onClick: () => field(f) })) },
+    ...(times ? [{ label: "Offer times from your calendar...", onClick: times }] : []),
   ];
 }
 
@@ -100,6 +103,37 @@ export function FillDialog({ snippet, known, onInsert, onClose }: { snippet: Sni
         <button type="submit" hidden />
       </form>
       <div className="fill-preview" dangerouslySetInnerHTML={{ __html: cleanHtml(fillFields(snippet.html, value, true), { remote: false }) }} />
+    </Dialog>
+  );
+}
+
+// ------------------------------------------------------------------ times to offer
+
+/** Free times out of the calendar, to put into an email. Nothing is booked and nobody sees the calendar. */
+export function OfferTimes({ onInsert, onClose }: { onInsert: (html: string) => void; onClose: () => void }) {
+  const app = useApp();
+  const { events } = useCalData();
+  const [len, setLen] = useState(app.setting<number>("cal.defaultLength") || 60);
+  const [off, setOff] = useState<Set<number>>(new Set());
+  const [more, setMore] = useState(0);
+  const slots = useMemo(() => {
+    const now = Date.now();
+    // from the next whole hour but one: nobody can take a time that is about to begin
+    const from = Math.ceil(now / 3_600_000 + 1) * 3_600_000;
+    const busy = expandEvents(events, now, now + 40 * DAY).filter((o) => !o.data.allDay).map((o) => [o.start, o.end] as [number, number]);
+    return freeTimes({ busy, from, len: len * 60_000, dayStart: app.setting("cal.dayStart"), dayEnd: app.setting("cal.dayEnd"), count: 6 + more, perDay: 2 });
+  }, [events, len, more]); // eslint-disable-line react-hooks/exhaustive-deps
+  const picked = slots.filter((s) => !off.has(s));
+  const text = (s: number) => `${new Date(s).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}, ${fmtTime(s)} - ${fmtTime(s + len * 60_000)}`;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g, " ");
+  const insert = () => { onInsert(`<p>I'm free at these times (${escapeHtml(zone)} time):</p><ul>${picked.map((s) => `<li>${escapeHtml(text(s))}</li>`).join("")}</ul>`); onClose(); };
+  return (
+    <Dialog title="Offer times" onClose={onClose} width={460}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!picked.length} onClick={insert}>{picked.length === 1 ? "Insert 1 time" : `Insert ${picked.length} times`}</button></>}>
+      <Field label="How long"><select value={len} onChange={(e) => { setLen(Number(e.target.value)); setOff(new Set()); }}>{[...new Set([15, 30, 45, 60, 90, 120, len])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`}</option>)}</select></Field>
+      <div className="offer-list">{slots.map((s) => <Toggle key={s} checked={!off.has(s)} onChange={(v) => setOff((x) => { const n = new Set(x); if (v) n.delete(s); else n.add(s); return n; })} label={text(s)} />)}</div>
+      {!slots.length ? <p className="muted">No free time on the working days of the next four weeks.</p> : more < 18 && <button className="link-btn" onClick={() => setMore(more + 6)}>Show more times</button>}
+      <p className="muted small">Working days between {app.setting<number>("cal.dayStart")}:00 and {app.setting<number>("cal.dayEnd")}:00, without your events. Nothing is booked: add the event when somebody has chosen.</p>
     </Dialog>
   );
 }

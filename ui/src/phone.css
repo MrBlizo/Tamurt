@@ -657,3 +657,4 @@
 .phone-ui.wide .today-page { padding-bottom: 24px; } .phone-ui.wide .td-cols { gap: 28px; padding: 22px 24px; grid-template-columns: minmax(280px, 1.1fr) minmax(290px, 1fr); }
 .phone-ui .quick-add.in-tasks { margin: 0 16px 8px; border-radius: 26px; background: var(--m3-container-high); border: 0; padding: 4px 8px 4px 18px; }
 .phone-ui .quick-add.dt-add { display: block; }
+.phone-ui .today-page > .td-morning { margin: 26px 16px 0; padding: 18px; border: 0; border-radius: 18px; background: var(--m3-container); } .phone-ui .td-morning .toggle-line { min-height: 32px; font-size: 16px; font-weight: 500; } .phone-ui .td-at { grid-template-columns: auto 1fr; max-width: none; } .phone-ui .td-at :is(input, select) { min-height: 44px; font-size: 16px; }

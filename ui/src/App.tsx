@@ -313,12 +313,27 @@ export default function App() {
     else if (kind === "message" && arg) app.openTab({ kind: "message", title: "Message", params: { id: Number(arg) } });
   }, [app.boot, app.accounts]);
 
+  // the page the person wants to begin with
+  const begun = useRef(false);
+  useEffect(() => {
+    if (!app.boot || begun.current) return;
+    begun.current = true;
+    if (!app.boot.screenshot && app.setting("app.startOn") === "today" && app.active === "mail") openSpace("today");
+  }, [app.boot]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // one time: the bar of a phone that was arranged before Notes existed gets it, if there is room
   useEffect(() => {
     if (!app.boot || app.boot.screenshot || app.setting<boolean>("phone.hasNotes")) return;
     const bar = app.boot.settings["phone.tabs"] as string[] | undefined;
     if (bar && !bar.includes("notes") && bar.length < 5) app.setSetting("phone.tabs", [...bar, "notes"]);
     app.setSetting("phone.hasNotes", true);
+  }, [app.boot]);
+  // the same for the Today page: it takes the place of Contacts when the bar is full
+  useEffect(() => {
+    if (!app.boot || app.boot.screenshot || app.setting<boolean>("phone.hasToday")) return;
+    const bar = app.boot.settings["phone.tabs"] as string[] | undefined;
+    if (bar && !bar.includes("today")) { const rest = bar.length < 5 ? bar : bar.filter((k) => k !== "addressbook"); if (rest.length < 5) app.setSetting("phone.tabs", [rest[0], "today", ...rest.slice(1)]); }
+    app.setSetting("phone.hasToday", true);
   }, [app.boot]);
 
   // one time: move existing installs to the Outlook-style list (list on the left, message on the right)

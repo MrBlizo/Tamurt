@@ -9,6 +9,7 @@ import { LockSettings } from "./Productivity";
 import { invoke } from "@tauri-apps/api/core";
 import { api, Cert, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
+import { Morning } from "./Today";
 import { accountColor, ACCOUNT_COLORS, ACCOUNT_COLOR_NAMES, fileToB64, isAndroid, pickColour, usePhone, useWide } from "../util";
 import { ACCENTS } from "../theme";
 import { AccountPref, playSound, Quiet, QUIET, SOUNDS } from "../sounds";
@@ -412,6 +413,9 @@ export function SettingsTab({ params }: { params?: any }) {
             <h3>Sync with your accounts</h3>
             <p className="muted small">Keep the calendar, contacts and tasks of a Gmail or Outlook account the same in Tamurt, on your phone and on the web (Google Calendar, Contacts and Tasks; Outlook calendar, contacts and To Do). Changes go both ways.</p>
             <CalendarSyncPanel />
+            <h3>Today</h3>
+            <Field label="Open Tamurt on"><select value={s("app.startOn") || "mail"} onChange={(e) => set("app.startOn", e.target.value)}><option value="mail">Mail</option><option value="today">Today</option></select></Field>
+            <Morning />
             <h3>Display</h3>
             <Field label="Start the week on"><select value={s("cal.weekStart")} onChange={(e) => set("cal.weekStart", Number(e.target.value))}>{[0, 1, 6].map((d) => <option key={d} value={d}>{new Date(2023, 0, 1 + d).toLocaleDateString(undefined, { weekday: "long" })}</option>)}</select></Field>
             <Toggle checked={s("cal.weekNumbers")} onChange={(v) => set("cal.weekNumbers", v)} label="Show week numbers" />
