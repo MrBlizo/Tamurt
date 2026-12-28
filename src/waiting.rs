@@ -160,6 +160,16 @@ pub fn start(c: &Connection, account: i64, message_id: &str, subject: &str, to: 
     Ok(())
 }
 
+/// The server gave an email that waits for an answer another Message-ID.
+pub fn renamed(c: &Connection, old: &str, new: &str) -> R<()> {
+    for mut r in db::records(c, KIND)?.into_iter().filter(|r| r.data["messageId"].as_str() == Some(old)) {
+        r.data["messageId"] = json!(new);
+        db::save_record(c, &r)?;
+        crate::setsync::changed();
+    }
+    Ok(())
+}
+
 /// Waits for an answer to emails you sent before; `due` 0 stops waiting. Among several, those
 /// that can't wait (answered, or not yours) are passed over.
 pub fn set(c: &Connection, ids: &[i64], due: i64) -> R<()> {
@@ -288,6 +298,21 @@ mod tests {
         c.execute("UPDATE messages SET folder_id=10 WHERE id=?1", [b]).unwrap();
         assert_eq!(list(&c).unwrap()[0].folder_id, 10);
         set(&c, &[b], 0).unwrap();
+        assert!(list(&c).unwrap().is_empty());
+    }
+
+    #[test]
+    fn microsoft_names_a_sent_email_anew_and_answers_still_count() {
+        let c = db();
+        let t = 1_800_000_000_000;
+        let a = mail(&c, 11, "<a@me>", "me@work.example", "Quote", t, "", "");
+        c.execute("UPDATE messages SET remote_uid=0 WHERE id=?1", [a]).unwrap();
+        set(&c, &[a], t + 3 * DAY).unwrap();
+        assert_eq!(crate::net::adopt_sent(&c, 11, "<new@prod.outlook.com>", "Other", t, 5).unwrap(), None);
+        assert_eq!(crate::net::adopt_sent(&c, 11, "<new@prod.outlook.com>", "Quote", t + 4000, 5).unwrap(), Some(a), "the server's copy is the same email");
+        assert_eq!(crate::net::adopt_sent(&c, 11, "<n2@prod.outlook.com>", "Quote", t + 4000, 6).unwrap(), None, "and only once");
+        assert_eq!(list(&c).unwrap()[0].mail, a);
+        mail(&c, 10, "<x3>", "n@x.example", "Re: Quote", t + 9000, "<new@prod.outlook.com>", "<new@prod.outlook.com>");
         assert!(list(&c).unwrap().is_empty());
     }
 

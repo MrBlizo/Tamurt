@@ -1241,6 +1241,28 @@ pub fn mutf7_decode(s: &str) -> String {
     out
 }
 
+/// Microsoft's outgoing servers keep a copy of what they send in Sent: a second one from Tamurt
+/// would show every email twice.
+pub fn keeps_sent(acc: &Account) -> bool {
+    let out = acc.out_host.to_ascii_lowercase();
+    acc.in_host.contains("gmail") || is_bridge(acc) || crate::graphmail::is_graph(acc) || (is_outlook(acc) && (out.contains("office365") || out.contains("outlook.")))
+}
+
+/// The email Tamurt sent, when the server lists its copy with a Message-ID of its own (Microsoft
+/// does that). It takes the new one over, since answers name that; so does its reminder.
+pub fn adopt_sent(c: &Connection, folder: i64, message_id: &str, subject: &str, date: i64, uid: i64) -> R<Option<i64>> {
+    let mine: Option<(i64, String)> = c
+        .query_row("SELECT id, message_id FROM messages WHERE folder_id=?1 AND remote_uid=0 AND subject=?2 AND abs(date-?3)<600000 ORDER BY abs(date-?3) LIMIT 1", params![folder, subject, date], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(err)?;
+    let Some((id, old)) = mine else { return Ok(None) };
+    c.execute("UPDATE messages SET remote_uid=?2, message_id=CASE WHEN ?3='' THEN message_id ELSE ?3 END WHERE id=?1", params![id, uid, message_id]).map_err(err)?;
+    if !message_id.is_empty() && !old.is_empty() && old != message_id {
+        crate::waiting::renamed(c, &old, message_id)?;
+    }
+    Ok(Some(id))
+}
+
 fn is_outlook(acc: &Account) -> bool {
     let h = acc.in_host.to_ascii_lowercase();
     h.contains("outlook.") || h.contains("office365") || h.contains("hotmail") || h.ends_with("live.com")
@@ -1560,6 +1582,7 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
         }
         // never synced by this engine yet (a new account, or mail from before 0.4): no notifications
         let first_fill = old_next == 0;
+        let own_sent = is_outlook(acc) && conn.query_row("SELECT role FROM folders WHERE id=?1", [fid], |r| r.get::<_, String>(0)).map_err(err)? == "sent";
         for chunk in missing.chunks(100) {
             let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
             let fetched = s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])").map_err(err)?;
@@ -1590,6 +1613,9 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
                         tx.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1", params![d, uid]).map_err(err)?;
                         continue;
                     }
+                }
+                if own_sent && adopt_sent(&tx, fid, &nm.message_id, &nm.subject, nm.date, uid)?.is_some() {
+                    continue;
                 }
                 let unread = !nm.read;
                 let id = db::insert_message(&tx, &nm)?;

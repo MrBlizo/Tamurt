@@ -648,8 +648,8 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
     filters::run_for_message(c, acc.id, sent_id, "afterSend")?;
     if acc.kind == "imap" {
         let sent_path: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [sent], |r| r.get(0)).unwrap_or_default();
-        // Gmail, Proton and Microsoft 365 store sent mail themselves
-        if !sent_path.is_empty() && !acc.in_host.contains("gmail") && !net::is_bridge(&acc) && !crate::graphmail::is_graph(&acc) {
+        // Gmail, Proton and Microsoft store sent mail themselves
+        if !sent_path.is_empty() && !net::keeps_sent(&acc) {
             let _ = net::imap_append(c, &acc, &sent_path, &raw);
         }
     }

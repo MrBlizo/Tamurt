@@ -481,19 +481,11 @@ fn apply(tx: &Connection, account: i64, p: &Place, v: &Value, turn: i64, first: 
     }
     let n = to_new(v, p.fid, account, uid);
     // an email that Tamurt put or sent here itself: it only learns its number
-    let mut mine: Option<i64> = if n.message_id.is_empty() { None } else {
+    let mine: Option<i64> = if n.message_id.is_empty() { None } else {
         tx.query_row("SELECT id FROM messages WHERE folder_id=?1 AND message_id=?2 AND remote_uid=0", params![p.fid, n.message_id], |r| r.get(0)).optional().map_err(err)?
     };
-    if mine.is_none() && p.role == "sent" {
-        // Microsoft may give a sent email a Message-ID of its own
-        mine = tx
-            .query_row(
-                "SELECT id FROM messages WHERE folder_id=?1 AND remote_uid=0 AND subject=?2 AND abs(date-?3)<600000 ORDER BY abs(date-?3) LIMIT 1",
-                params![p.fid, n.subject, n.date],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(err)?;
+    if mine.is_none() && p.role == "sent" && crate::net::adopt_sent(tx, p.fid, &n.message_id, &n.subject, n.date, uid)?.is_some() {
+        return Ok(());
     }
     if let Some(id) = mine {
         tx.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1", params![id, uid]).map_err(err)?;
