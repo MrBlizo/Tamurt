@@ -1135,10 +1135,17 @@ pub fn save_account(state: State<AppState>, a: AccountInput) -> R<i64> {
 #[tauri::command]
 pub fn delete_account(state: State<AppState>, id: i64) -> R<()> {
     let c = conn!(state);
+    remove_account(&c, id)
+}
+
+/// Removes an account with everything Tamurt keeps of it on this device: mail, files, the
+/// synced calendar, contacts and tasks, and the sign-in. The provider keeps its own copy.
+pub fn remove_account(c: &Connection, id: i64) -> R<()> {
     let kind: String = c.query_row("SELECT kind FROM accounts WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     if kind == "local" {
         return Err("The local folders can't be removed.".into());
     }
+    crate::calsync::turn_off(c, id)?;
     c.execute("DELETE FROM messages WHERE account_id=?1", [id]).map_err(err)?;
     c.execute("DELETE FROM folders WHERE account_id=?1", [id]).map_err(err)?;
     c.execute("DELETE FROM records WHERE kind IN ('identity','filter') AND parent_id=?1", [id]).map_err(err)?;

@@ -897,6 +897,23 @@ mod tests {
     }
 
     #[test]
+    fn removing_an_account_takes_its_synced_copies_along() {
+        let (c, cal) = db();
+        c.execute("INSERT INTO accounts(id,kind,name,email,cal_refresh) VALUES(1,'imap','Gmail','me@gmail.com','sealed')", []).unwrap();
+        let save = |kind: &str, parent: i64, data: Value| db::save_record(&c, &Record { id: 0, kind: kind.into(), parent_id: parent, data }).unwrap();
+        let book = save("book", 0, json!({ "name": "me@gmail.com", "sync": { "accountId": 1 } }));
+        save("event", cal, json!({ "title": "Talk" }));
+        save("task", cal, json!({ "title": "Call back" }));
+        save("contact", book, json!({ "name": "Ana" }));
+        let own = save("calendar", 0, json!({ "name": "My Calendar" }));
+        save("event", own, json!({ "title": "Mine" }));
+        crate::send::remove_account(&c, 1).unwrap();
+        let left = |kind: &str| db::records(&c, kind).unwrap().len();
+        assert_eq!((left("event"), left("task"), left("contact"), left("book"), left("calendar")), (1, 0, 0, 0, 1));
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM accounts WHERE id=1", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
     fn edits_and_deletions_in_tamurt_are_queued() {
         let (c, cal) = db();
         let id = db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: cal, data: json!({ "title": "Talk", "remoteId": "r9" }) }).unwrap();

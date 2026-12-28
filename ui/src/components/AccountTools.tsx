@@ -265,7 +265,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
         <span className="grow" />
         <button className="btn" onClick={() => app.openDialog("filters", { accountId: accId })}><Filter size={14} /> Rules</button>
         {form.kind !== "local" && <button className="btn danger" onClick={() => app.openDialog("confirm", {
-          title: "Remove Account", text: `Remove "${form.name}" and all of its local messages from Tamurt? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
+          title: "Remove Account", text: `Remove "${form.name}" from Tamurt, with its emails and its synced calendar, contacts and tasks? Nothing is deleted on the server.`, okLabel: "Remove", danger: true,
           onOk: async () => { await api.deleteAccount(form.id); setAccId(0); await app.refresh(); app.invalidate(); },
         })}>Remove account</button>}
       </div>

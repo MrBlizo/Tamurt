@@ -28,7 +28,7 @@
 <main id="main">
 <article class="wrap">
 <h1>Privacy policy</h1>
-<p class="when">Last updated: 27 December 2026</p>
+<p class="when">Last updated: 28 December 2026</p>
 
 <p>Tamurt is an email, calendar, contacts, tasks and notes app for Windows and Android, made by MrBlizo. This policy explains what happens to your information when you use it. In short: Tamurt runs on your own device, talks directly to your email provider, and sends nothing to us.</p>
 
@@ -59,9 +59,30 @@
 </ul>
 
 <h2>Google user data</h2>
-<p>When you sign in with Google, Tamurt asks for access to your Gmail (<code>https://mail.google.com/</code>) so it can read, send, move and delete your mail over IMAP and SMTP, the same things you do in the app. If you also turn on calendar sync, Tamurt asks for access to your Google Calendar events (<code>calendar.events</code>), Google Contacts (<code>contacts</code>) and Google Tasks (<code>tasks</code>), so it can show them in Tamurt and save the changes you make in Tamurt back to your account. Tamurt uses this access only to provide these features to you on your own device. Google user data is not sent to MrBlizo or to anyone else, is not used for advertising, is not sold, and is not read by any person other than you.</p>
-<p>Tamurt's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
-<p>You can remove Tamurt's access at any time in your Google Account under <a href="https://myaccount.google.com/permissions">Security › Third-party apps and services</a>, or by removing the account in Tamurt.</p>
+<h3>What Tamurt accesses, and why</h3>
+<ul>
+  <li><strong>Gmail</strong> (<code>https://mail.google.com/</code>), when you sign in with Google: your emails, their attachments and your folders, so you can read, write, send, move and delete your mail in Tamurt over IMAP and SMTP.</li>
+  <li><strong>Google Calendar</strong> (<code>calendar.events</code>), only if you turn on "Sync with your accounts": your events, so you can see, add, change and delete them in Tamurt.</li>
+  <li><strong>Google Contacts</strong> (<code>contacts</code>), with the same sync: your contacts, so you can see, add, change and delete them in Tamurt and find addresses while you write.</li>
+  <li><strong>Google Tasks</strong> (<code>tasks</code>), with the same sync: your tasks, so you can see, add, change and delete them in Tamurt.</li>
+  <li><strong>Your email address</strong> (<code>openid</code>, <code>email</code>), with the same sync: to check that you signed in with the right account.</li>
+</ul>
+<p>Tamurt uses this data only to give you these features on your own device.</p>
+<h3>Sharing</h3>
+<p>Google user data is not sent to MrBlizo or to any other company. It is not sold, not used for advertising, and not read by any person other than you. Tamurt has no AI features: no Google user data is sent to an AI service or used to train AI models. Your data goes to other people only when you send it yourself, for example in an email or an invitation.</p>
+<h3>Protection</h3>
+<p>Tamurt talks to Google only over encrypted connections (TLS), and checks Google's certificate each time. Sign-in tokens are encrypted on your device, with Windows' per-user encryption (DPAPI) or with a key kept in the Android Keystore. Your data is kept in your own Windows user folder or in the app's private storage on Android, and you can encrypt the whole database and lock the app in Settings.</p>
+<h3>How long it is kept, and how to delete it</h3>
+<p>Tamurt keeps the copy on your device for as long as the account is in Tamurt. You can delete it yourself at any time:</p>
+<ul>
+  <li>Turn off "Sync with your accounts" for the account: its calendar, contacts and tasks are deleted from your device, with their sign-in.</li>
+  <li>Remove the account in Tamurt's settings: its emails, attachments and sign-in are deleted from your device. If you use sync, turn it off first.</li>
+  <li>Uninstall Tamurt and, on Windows, delete the folder <code>%APPDATA%\com.mrblizo.tamurt</code>: everything is deleted from your device.</li>
+</ul>
+<p>We hold no copy, so there is nothing for us to delete. If you need help, write to <a href="mailto:welcome.tamurt@proton.me">welcome.tamurt@proton.me</a>.</p>
+<h3>Limited Use</h3>
+<p>Tamurt's use and transfer of raw or derived user data received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<p>You can remove Tamurt's access at any time in your Google Account under <a href="https://myaccount.google.com/permissions">Security › Third-party apps and services</a>.</p>
 
 <h2>Children</h2>
 <p>Tamurt is not directed at children under 13 and does not knowingly collect information from anyone.</p>
