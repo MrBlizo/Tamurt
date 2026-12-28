@@ -210,6 +210,35 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_widgets<'a>(mut env: JNIEn
     env.new_string(r.unwrap_or_else(|e| { eprintln!("widgets: {e}"); String::new() })).unwrap_or_default()
 }
 
+/// A circle in the tasks widget was tapped (Widgets.kt).
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_taskDone<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>, id: jni::sys::jint) {
+    let p: String = env.get_string(&path).map(|s| s.into()).unwrap_or_default();
+    let r = std::panic::catch_unwind(|| crate::widgets::tick_task(&crate::db::open(std::path::Path::new(&p))?, id as i64));
+    match r {
+        Ok(Ok(true)) => {
+            if let Some(app) = crate::app_handle() {
+                let _ = tauri::Emitter::emit(app, "calendar-changed", 0);
+            }
+        }
+        Ok(Err(e)) => eprintln!("task: {e}"),
+        _ => {}
+    }
+}
+
+/// After a tick: the account's own task list hears of it too.
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_syncTasks<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>) {
+    let p: String = env.get_string(&path).map(|s| s.into()).unwrap_or_default();
+    let _ = std::panic::catch_unwind(|| {
+        if let Ok(c) = crate::db::open(std::path::Path::new(&p)) {
+            if !crate::db::setting_bool(&c, "app.offline", false) {
+                crate::calsync::sync_all(&c, crate::dav::WEB_AGE).1.iter().for_each(|e| eprintln!("calendar sync: {e}"));
+            }
+        }
+    });
+}
+
 /// Tells the Kotlin side where Tamurt's database is, for the background check.
 pub fn remember_db_path(path: &std::path::Path) -> Result<(), String> {
     with_notifier(|env, class| {

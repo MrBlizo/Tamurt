@@ -4,11 +4,14 @@
   <color name="w_ink">#FF1D2330</color>
   <color name="w_soft">#FF3B4658</color>
   <color name="w_mute">#FF4C5668</color>
+  <color name="w_late">#FFB3261E</color>
   <dimen name="w_round">28dp</dimen>
   <string name="w_next_about">The date, your next events and today\'s tasks.</string>
   <string name="w_unread_about">How many emails are unread, and from whom.</string>
   <string name="w_note_about">Your pinned note, and a button for a new one.</string>
   <string name="w_mail_about">The newest email.</string>
+  <string name="w_tasks_about">What you have to do. Tap a circle when it is done.</string>
+  <string name="w_tasks_name">Tasks</string>
   <string name="w_next_name">Next up</string>
   <string name="w_unread_name">Unread</string>
   <string name="w_note_name">Note</string>

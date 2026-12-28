@@ -152,9 +152,11 @@ WIDGETS = "".join(f'''        <receiver
                 android:name="android.appwidget.provider"
                 android:resource="@xml/w_{kind}" />
         </receiver>
-''' for kind, cls in (("next", "NextWidget"), ("mail", "MailWidget"), ("unread", "UnreadWidget"), ("note", "NoteWidget")))
+''' for kind, cls in (("next", "NextWidget"), ("mail", "MailWidget"), ("unread", "UnreadWidget"), ("note", "NoteWidget"), ("tasks", "TasksWidget")))
 if ".NextWidget" not in m:
     m = m.replace("</application>", WIDGETS + "    </application>", 1)
+if ".TaskTickReceiver" not in m:
+    m = m.replace("</application>", '        <receiver android:name=".TaskTickReceiver" android:exported="false" />\n    </application>', 1)
 manifest.write_text(m)
 print(f"patched {manifest.relative_to(ROOT)}")
 

@@ -2,7 +2,7 @@
 //! what comes next, unread mail, the newest email and a note. With the app lock on, only
 //! the date and the number of unread emails leave Tamurt.
 
-use crate::db::{self, err, R};
+use crate::db::{self, err, Record, R};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -114,7 +114,12 @@ pub fn content(c: &Connection, now: i64, today: i64) -> R<Value> {
         })
         .optional()
         .map_err(err)?;
-    let tasks = db::records(c, "task")?.iter().filter(|t| t.data["completed"].as_bool() != Some(true) && t.data["due"].as_i64().is_some_and(|d| d > 0 && d < today + DAY)).count();
+    let mut open: Vec<Record> = db::records(c, "task")?.into_iter().filter(|t| t.data["completed"].as_bool() != Some(true)).collect();
+    let due = |t: &Record| t.data["due"].as_i64().filter(|d| *d > 0);
+    let tasks = open.iter().filter(|t| due(t).is_some_and(|d| d < today + DAY)).count();
+    // what is due comes first; without a day, the important ones
+    open.sort_by_key(|t| (due(t).unwrap_or(i64::MAX), t.data["priority"].as_i64().filter(|p| *p > 0).unwrap_or(5), t.id));
+    let todo: Vec<Value> = open.iter().take(6).map(|t| json!({ "id": t.id, "title": t.data["title"].as_str().unwrap_or("Task"), "due": due(t).unwrap_or(0) })).collect();
     let notes = crate::notes::list(c)?;
     let live = || notes.iter().filter(|n| n["deleted"].is_null() && n["links"].as_array().is_none_or(|l| l.is_empty() || n["pinned"] == true));
     let note = live().find(|n| n["pinned"] == true).or_else(|| live().next()).map(|n| {
@@ -123,7 +128,25 @@ pub fn content(c: &Connection, now: i64, today: i64) -> R<Value> {
         let title = if s("title").is_empty() && !lines.is_empty() { lines.remove(0) } else { s("title") };
         json!({ "sid": s("sid"), "title": if title.is_empty() { "Note" } else { &title }, "text": lines.join("\n").chars().take(240).collect::<String>(), "pinned": n["pinned"] == true })
     });
-    Ok(json!({ "locked": false, "today": today, "unread": unread, "names": people(&names, unread), "mail": mail, "events": next_events(c, now, today)?, "tasks": tasks, "note": note }))
+    Ok(json!({ "locked": false, "today": today, "unread": unread, "names": people(&names, unread), "mail": mail, "events": next_events(c, now, today)?, "tasks": tasks, "open": open.len(), "todo": todo, "note": note }))
+}
+
+/// Ticks a task off, with its open parts; false when it is gone or done already.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn tick_task(c: &Connection, id: i64) -> R<bool> {
+    let all = db::records(c, "task")?;
+    let Some(t) = all.iter().find(|t| t.id == id && t.data["completed"].as_bool() != Some(true)) else { return Ok(false) };
+    let uid = t.data["uid"].as_str().unwrap_or("");
+    let parts = all.iter().filter(|k| !uid.is_empty() && k.parent_id == t.parent_id && k.data["parentUid"].as_str() == Some(uid) && k.data["completed"].as_bool() != Some(true));
+    for r in std::iter::once(t).chain(parts) {
+        let mut r = r.clone();
+        r.data["completed"] = json!(true);
+        r.data["percent"] = json!(100);
+        r.data["completedAt"] = json!(db::now_ms());
+        let id = db::save_record(c, &r)?;
+        crate::calsync::note_saved(c, id);
+    }
+    Ok(true)
 }
 
 /// The same with this device's clock, for Widgets.kt.
@@ -242,6 +265,30 @@ mod tests {
             rec(&c, "task", 0, json!({ "title": "x", "due": due, "completed": done }));
         }
         assert_eq!(content(&c, TODAY + 9 * H, TODAY).unwrap()["tasks"], 2);
+    }
+
+    #[test]
+    fn tasks_are_listed_and_ticked() {
+        let c = db();
+        let t = |title: &str, due: i64, more: Value| {
+            let mut d = json!({ "title": title, "due": if due == 0 { Value::Null } else { json!(due) }, "completed": false, "percent": 0, "priority": 5 });
+            for (k, x) in more.as_object().unwrap() {
+                d[k] = x.clone();
+            }
+            rec(&c, "task", 0, d)
+        };
+        t("Some day", 0, json!({}));
+        t("Important", 0, json!({ "priority": 1 }));
+        t("Friday", TODAY + 2 * DAY, json!({}));
+        let draft = t("Draft", TODAY + 17 * H, json!({ "uid": "u1" }));
+        t("Late", TODAY - DAY, json!({}));
+        t("Read it once more", 0, json!({ "parentUid": "u1" }));
+        let v = content(&c, TODAY + 9 * H, TODAY).unwrap();
+        let names = |v: &Value| v["todo"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&v), ["Late", "Draft", "Friday", "Important", "Some day", "Read it once more"]);
+        assert_eq!((v["tasks"].as_i64(), v["open"].as_i64()), (Some(2), Some(6)));
+        assert!(tick_task(&c, draft).unwrap() && !tick_task(&c, draft).unwrap() && !tick_task(&c, 9999).unwrap());
+        assert_eq!(names(&content(&c, TODAY, TODAY).unwrap()), ["Late", "Friday", "Important", "Some day"], "its part goes with it");
     }
 
     #[test]

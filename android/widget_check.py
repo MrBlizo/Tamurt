@@ -1,4 +1,4 @@
-"""Puts Tamurt's four widgets on the emulator's home screen, as Settings > Home screen widgets
+"""Puts Tamurt's widgets on the emulator's home screen, as Settings > Home screen widgets
 does, and checks that Android draws them and lists the icon's shortcuts (android.yml)."""
 import base64
 import json
@@ -47,7 +47,7 @@ def picture(name, full=False):
 
 W, H = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 adb("logcat", "-c")
-for kind in ("next", "mail", "unread", "note"):
+for kind in ("next", "mail", "unread", "note", "tasks"):
     adb("shell", "am", "start", "-W", "-n", f"{APP}/com.mrblizo.tamurt.MainActivity", "--es", "widget", kind)
     time.sleep(5)
     print(kind, "added" if tap({"add to home screen", "add automatically", "add"}) else "NOT added")
@@ -58,7 +58,8 @@ picture("empty widgets")
 # the same with something in them, by day and by night
 now = int(time.time() * 1000)
 hour = (now // 3_600_000 + 1) * 3_600_000
-sample = {"unread": 3, "names": "Tom, Lina and one more", "tasks": 2,
+sample = {"unread": 3, "names": "Tom, Lina and one more", "tasks": 2, "open": 4,
+          "todo": [{"id": 1, "title": "Send the draft", "due": now}, {"id": 2, "title": "Book the train", "due": now}, {"id": 3, "title": "Pay the rent", "due": now + 3 * 86_400_000}, {"id": 4, "title": "Call Lina", "due": 0}],
           "events": [{"at": hour, "title": "Seminar", "place": "Room 204"}, {"at": hour + 5_400_000, "title": "Roadmap review", "place": "Video call"}, {"at": now + 90_000_000, "title": "Flat viewing", "place": "Bern"}],
           "mail": {"id": 1, "face": "#b8267f", "initials": "TK", "name": "Tom Keller", "subject": "Q1 roadmap: draft for Thursday", "at": now},
           "note": {"sid": "x", "title": "Moving in", "text": "Bring the contract and one photo", "pinned": True}}
@@ -90,4 +91,4 @@ labels = [w for w in ("Write an email", "New event", "New note") if w in short]
 print("shortcuts:", labels)
 print(adb("logcat", "-d", "-s", "Tamurt:*", "AndroidRuntime:*", "RustStdoutStderr:*")[-3000:])
 crash = adb("logcat", "-d", "-b", "crash")
-sys.exit("The app crashed:\n" + crash if APP in crash else 0 if len(mine) == 4 and len(labels) == 3 else "A widget or a shortcut is missing.")
+sys.exit("The app crashed:\n" + crash if APP in crash else 0 if len(mine) == 5 and len(labels) == 3 else "A widget or a shortcut is missing.")

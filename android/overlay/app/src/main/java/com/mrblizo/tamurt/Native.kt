@@ -20,4 +20,10 @@ object Native {
 
   /** What the home screen widgets show, as JSON (src/widgets.rs); "" when it can't be read. */
   @JvmStatic external fun widgets(dbPath: String): String
+
+  /** A task was ticked in the widget (src/widgets.rs tick_task). */
+  @JvmStatic external fun taskDone(dbPath: String, id: Int)
+
+  /** Brings the accounts' calendars and tasks up to date. */
+  @JvmStatic external fun syncTasks(dbPath: String)
 }

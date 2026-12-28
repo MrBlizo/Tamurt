@@ -3,6 +3,7 @@ package com.mrblizo.tamurt
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -40,6 +41,36 @@ class NoteWidget : TamurtWidget()
 /** The newest email. */
 class MailWidget : TamurtWidget()
 
+/** What there is to do, to tick off without opening Tamurt. */
+class TasksWidget : TamurtWidget()
+
+/** A circle was tapped in the tasks widget. */
+class TaskTickReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, i: Intent) {
+    val c = context.applicationContext
+    val id = i.getIntExtra("task", 0)
+    val db = Notifier.dbPath(c) ?: return
+    if (id == 0) return
+    val hold = goAsync()
+    val worker = thread(name = "task-tick") {
+      Notifier.init(c)
+      Native.setKey(KeyVault.dataKey(c))
+      // the tick shows at once; the task leaves the list a moment later
+      Widgets.ticked = id
+      Widgets.refresh(c)
+      Native.taskDone(db, id)
+      Thread.sleep(900)
+      Widgets.ticked = 0
+      Widgets.refresh(c)
+      Native.syncTasks(db)
+    }
+    thread(name = "task-tick-hold") {
+      worker.join(TimeUnit.SECONDS.toMillis(8))
+      hold.finish()
+    }
+  }
+}
+
 /** The widgets on the home screen. What they show comes from Rust as one JSON text (src/widgets.rs). */
 abstract class TamurtWidget : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = later(context)
@@ -59,7 +90,7 @@ abstract class TamurtWidget : AppWidgetProvider() {
 }
 
 object Widgets {
-  private val KINDS = mapOf("next" to NextWidget::class.java, "unread" to UnreadWidget::class.java, "note" to NoteWidget::class.java, "mail" to MailWidget::class.java)
+  private val KINDS = mapOf("next" to NextWidget::class.java, "unread" to UnreadWidget::class.java, "note" to NoteWidget::class.java, "mail" to MailWidget::class.java, "tasks" to TasksWidget::class.java)
 
   private fun ids(c: Context, kind: String): IntArray =
     try {
@@ -83,6 +114,9 @@ object Widgets {
     if (db == null || text.isNotEmpty()) draw(c, text)
   }
 
+  /** The task whose circle was just tapped: it shows its tick until it leaves. */
+  @Volatile var ticked = 0
+
   /** Only in "Tamurt Test": made-up content, so the build's own check can look at full widgets. */
   @Volatile var sample: String? = null
 
@@ -102,6 +136,7 @@ object Widgets {
     "next" -> next(c, o, size)
     "unread" -> unread(c, o)
     "note" -> note(c, o)
+    "tasks" -> tasks(c, o, size)
     else -> mail(c, o)
   }
 
@@ -121,7 +156,7 @@ object Widgets {
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-  // ---------------------------------------------------------------- the four widgets
+  // ---------------------------------------------------------------- the widgets
 
   private fun day(form: String, ms: Long) = SimpleDateFormat(form, Locale.ENGLISH).format(Date(ms))
 
@@ -199,6 +234,63 @@ object Widgets {
     val sid = n?.optString("sid") ?: ""
     v.setOnClickPendingIntent(R.id.w_root, if (sid.isEmpty()) go(c, "notes") else open(c, Notifier.OPEN_NOTE, sid.hashCode()) { putExtra(Notifier.KEY, "0|page:$sid") })
     v.setOnClickPendingIntent(R.id.w_add, go(c, "note"))
+    return v
+  }
+
+  private val TASKS = arrayOf(
+    intArrayOf(R.id.w_t1, R.id.w_t1_box, R.id.w_t1_title, R.id.w_t1_due), intArrayOf(R.id.w_t2, R.id.w_t2_box, R.id.w_t2_title, R.id.w_t2_due),
+    intArrayOf(R.id.w_t3, R.id.w_t3_box, R.id.w_t3_title, R.id.w_t3_due), intArrayOf(R.id.w_t4, R.id.w_t4_box, R.id.w_t4_title, R.id.w_t4_due),
+    intArrayOf(R.id.w_t5, R.id.w_t5_box, R.id.w_t5_title, R.id.w_t5_due), intArrayOf(R.id.w_t6, R.id.w_t6_box, R.id.w_t6_title, R.id.w_t6_due),
+  )
+
+  private fun tasks(c: Context, o: JSONObject, size: Bundle?): RemoteViews {
+    val v = RemoteViews(c.packageName, R.layout.w_tasks)
+    val list = o.optJSONArray("todo")
+    val open = o.optInt("open", 0)
+    val today = o.optInt("tasks", 0)
+    v.setTextViewText(R.id.w_kind, if (today > 0) "$today today" else if (open > 0) "$open open" else "")
+    val port = c.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+    val high = size?.getInt(if (port) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+    val fit = (((if (high > 0) high else 240) - 62) / 44).coerceIn(1, TASKS.size)
+    val now = System.currentTimeMillis()
+    for ((k, r) in TASKS.withIndex()) {
+      val t = if (k < fit) list?.optJSONObject(k) else null
+      v.show(r[0], t != null)
+      if (t == null) continue
+      val id = t.optInt("id")
+      val due = t.optLong("due")
+      val done = id == ticked
+      v.setImageViewResource(r[1], if (done) R.drawable.w_ic_done else R.drawable.w_ic_open)
+      v.setContentDescription(r[1], "Done: " + t.optString("title"))
+      v.setTextViewText(r[2], t.optString("title"))
+      v.setInt(r[2], "setPaintFlags", Paint.ANTI_ALIAS_FLAG or if (done) Paint.STRIKE_THRU_TEXT_FLAG else 0)
+      val late = due in 1 until now && !DateUtils.isToday(due)
+      val day = when {
+        due <= 0 -> ""
+        DateUtils.isToday(due) -> "Today"
+        DateUtils.isToday(due - DateUtils.DAY_IN_MILLIS) -> "Tomorrow"
+        due > now && due - now < 6 * DateUtils.DAY_IN_MILLIS -> day("EEE", due)
+        else -> day("d MMM", due)
+      }
+      v.setTextViewText(r[3], day)
+      v.setTextColor(r[3], c.getColor(if (late) R.color.w_late else R.color.w_mute))
+      v.show(r[3], day.isNotEmpty())
+      v.setOnClickPendingIntent(
+        r[1],
+        PendingIntent.getBroadcast(c, id, Intent(c, TaskTickReceiver::class.java).putExtra("task", id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+      )
+      v.setOnClickPendingIntent(r[0], go(c, "tasks"))
+    }
+    val quiet = when {
+      o.optBoolean("locked") -> "Tamurt is locked. Tap to open it."
+      list == null -> "Open Tamurt to see your tasks."
+      list.length() == 0 -> "Nothing to do. Enjoy it."
+      else -> ""
+    }
+    v.show(R.id.w_quiet, quiet.isNotEmpty())
+    v.setTextViewText(R.id.w_quiet, quiet)
+    v.setOnClickPendingIntent(R.id.w_root, go(c, "tasks"))
+    v.setOnClickPendingIntent(R.id.w_add, go(c, "task"))
     return v
   }
 

@@ -273,7 +273,7 @@ export function SettingsTab({ params }: { params?: any }) {
         {phone && !wide && <Toggle checked={s("phone.hideBar") !== false} onChange={(v) => set("phone.hideBar", v)} label="Hide the bottom bar while reading" />}
         {isAndroid && <>
           <h3>Home screen widgets</h3>
-          <div className="widget-picks">{([["next", "Next up", "The date, your events and today's tasks"], ["mail", "Newest email", "Who wrote, and about what"], ["unread", "Unread", "How many, and from whom"], ["note", "Note", "Your pinned note, and a button for a new one"]] as const).map(([k, l, t]) => (
+          <div className="widget-picks">{([["next", "Next up", "The date, your events and today's tasks"], ["mail", "Newest email", "Who wrote, and about what"], ["unread", "Unread", "How many, and from whom"], ["tasks", "Tasks", "What you have to do, to tick off right there"], ["note", "Note", "Your pinned note, and a button for a new one"]] as const).map(([k, l, t]) => (
             <button key={k} onClick={() => api.addWidget(k).catch((e) => app.toast(errText(e), "info"))}><b>{l}</b><span>{t}</span><Plus size={20} /></button>))}</div>
           <p className="muted small">With the app lock on, widgets show only the date and how many emails are unread.</p>
         </>}
