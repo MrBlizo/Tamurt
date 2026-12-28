@@ -784,7 +784,7 @@ fn pictures(c: &Connection, s: &mut ImapSession, acc: &Account, code: &str) -> R
 /// Starts it. Without a code: this is the first device, and the answer is the code for the others.
 pub fn begin(c: &Connection, account: i64, code: Option<&str>, fresh: bool) -> R<String> {
     let acc = db::account(c, account)?;
-    if acc.kind != "imap" {
+    if acc.kind != "imap" || crate::graphmail::is_graph(&acc) {
         return Err("Your settings need an account whose mail stays on the server (IMAP).".into());
     }
     if let Some(code) = code {

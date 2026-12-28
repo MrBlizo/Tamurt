@@ -19,6 +19,7 @@ mod tray;
 mod tray;
 mod hello;
 mod focused;
+mod graphmail;
 mod calsync;
 mod acctsync;
 mod apk_update;
@@ -63,6 +64,8 @@ mod unsub;
 mod scheduler;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod graph_tests;
 mod shot;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod widgets;
@@ -341,6 +344,8 @@ pub fn run() {
             hello::hello_available,
             hello::hello_verify,
             send::focused_on,
+            send::add_shared_mailbox,
+            send::company_people,
             send::focused_off,
             send::calendar_sync_on,
             commands::take_shared,

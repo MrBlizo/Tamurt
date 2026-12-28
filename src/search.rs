@@ -628,6 +628,11 @@ pub fn on_server(conn: &Connection, acc: &db::Account, q: &SearchQuery) -> R<Vec
         let v = st.query_map([acc.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
         v
     };
+    if crate::graphmail::is_graph(acc) {
+        let words: Vec<String> = clauses.iter().filter_map(|c| server_word(c, false)).collect();
+        let ids = crate::graphmail::search(conn, acc, &words.join(" "))?;
+        return kept(conn, q, clauses, false, &ids);
+    }
     let mut s = crate::net::imap_connect(conn, acc)?;
     let (started, mut ids) = (Instant::now(), vec![]);
     for (fid, path) in folders {
@@ -646,7 +651,11 @@ pub fn on_server(conn: &Connection, acc: &db::Account, q: &SearchQuery) -> R<Vec
         ids.extend(st.query_map([fid], |r| r.get::<_, i64>(0)).map_err(err)?.flatten());
     }
     let _ = s.logout();
-    // everything the server was not asked is checked here
+    kept(conn, q, clauses, gmail, &ids)
+}
+
+/// Of the emails the server found, those that also fit everything it was not asked.
+fn kept(conn: &Connection, q: &SearchQuery, clauses: Vec<Clause>, gmail: bool, ids: &[i64]) -> R<Vec<Hit>> {
     let rest: Vec<Clause> = clauses.into_iter().filter(|c| server_word(c, gmail).is_none()).collect();
     let (cond, p) = where_of(conn, q, &rest);
     let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");

@@ -365,6 +365,12 @@ pub fn oauth_provider(name: &str) -> Option<OAuthProvider> {
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
             scope: "openid email offline_access https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/Contacts.ReadWrite https://graph.microsoft.com/Tasks.ReadWrite",
         }),
+        // work and school mail where IMAP is switched off, and shared mailboxes (graphmail.rs)
+        "microsoft-mail" | "microsoft-mail-shared" => Some(OAuthProvider {
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            scope: if name == "microsoft-mail" { crate::graphmail::SCOPE } else { crate::graphmail::SHARED_SCOPE },
+        }),
         "google" => Some(OAuthProvider {
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
             token_url: "https://oauth2.googleapis.com/token",
@@ -467,7 +473,7 @@ pub fn built_in_keys(provider: &str) -> Option<(&'static str, &'static str)> {
 
 fn client_keys(conn: &Connection, provider: &str) -> R<(String, String)> {
     let provider = match provider {
-        "microsoft-graph" | "microsoft-calendar" | "microsoft-autoreply" => "microsoft",
+        "microsoft-graph" | "microsoft-calendar" | "microsoft-autoreply" | "microsoft-mail" | "microsoft-mail-shared" => "microsoft",
         "google-calendar" => "google",
         p => p,
     };
@@ -587,6 +593,8 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
         "google-calendar" => "calendar.events",
         "microsoft-calendar" => "Calendars.ReadWrite",
         "microsoft-autoreply" => "MailboxSettings.ReadWrite",
+        "microsoft-mail" => "Mail.ReadWrite",
+        "microsoft-mail-shared" => "Mail.ReadWrite.Shared",
         _ => "IMAP.AccessAsUser.All",
     };
     if !granted.is_empty() && !granted.contains(mail_scope) {
@@ -602,7 +610,7 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
     }
     // The account picked in the browser must be the one being added.
     let chosen = id_token_email(resp["id_token"].as_str().unwrap_or(""));
-    if !chosen.is_empty() && !login_hint.trim().is_empty() && !chosen.eq_ignore_ascii_case(login_hint.trim()) {
+    if !chosen.is_empty() && !login_hint.trim().is_empty() && !chosen.eq_ignore_ascii_case(login_hint.trim()) && !(provider.starts_with("microsoft-mail") && same_office(&chosen, login_hint.trim())) {
         return Err(format!(
             "You signed in as {chosen} in the browser, but this account is {}. Try again and choose {} in the account list.",
             login_hint.trim(),
@@ -614,6 +622,13 @@ pub fn oauth_sign_in(conn: &Connection, provider: &str, login_hint: &str) -> R<T
         refresh: resp["refresh_token"].as_str().unwrap_or("").into(),
         expires_in: resp["expires_in"].as_i64().unwrap_or(3600),
     })
+}
+
+/// At work people often sign in with another address than the one they write with
+/// (jdoe@uni.example and jane.doe@chem.uni.example).
+fn same_office(a: &str, b: &str) -> bool {
+    let d = |x: &str| x.rsplit('@').next().map(|d| base_domain(&d.to_lowercase())).unwrap_or_default();
+    !d(a).is_empty() && d(a) == d(b) && !["outlook.com", "hotmail.com", "live.com", "msn.com", "gmail.com"].contains(&d(a).as_str())
 }
 
 /// Swaps a refresh token for an access token for one scope (Microsoft gives each
@@ -665,14 +680,30 @@ pub fn access_token(conn: &Connection, acc: &Account) -> R<String> {
     if !secret.is_empty() {
         form.push(("client_secret", secret));
     }
+    if crate::graphmail::is_graph(acc) {
+        form.push(("scope", if crate::graphmail::is_shared(acc) { crate::graphmail::SHARED_SCOPE } else { crate::graphmail::SCOPE }.to_string()));
+    }
     let pairs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let resp: serde_json::Value = agent()?.post(p.token_url).send_form(&pairs).map_err(err)?.into_json().map_err(err)?;
+    let resp: serde_json::Value = match agent()?.post(p.token_url).send_form(&pairs) {
+        Ok(r) => r.into_json().map_err(err)?,
+        Err(ureq::Error::Status(s, r)) if s < 500 => {
+            let why = r.into_json::<serde_json::Value>().unwrap_or_default();
+            let code = why["error"].as_str().unwrap_or("");
+            // the sign-in ended (a new password, access taken back): only the person can renew it
+            return Err(if code == "invalid_grant" || code == "interaction_required" { "The sign-in ended. Sign in again in Settings > Accounts.".into() } else { format!("The sign-in could not be renewed ({}).", if code.is_empty() { s.to_string() } else { code.into() }) });
+        }
+        Err(e) => return Err(err(e)),
+    };
     let access = resp["access_token"].as_str().unwrap_or("").to_string();
     if access.is_empty() {
         return Err("Could not refresh the sign-in. Please sign in again.".into());
     }
     let exp = db::now_ms() + resp["expires_in"].as_i64().unwrap_or(3600) * 1000;
     conn.execute("UPDATE accounts SET oauth_access=?2, oauth_expiry=?3 WHERE id=?1", params![acc.id, crate::secrets::seal(&access)?, exp]).map_err(err)?;
+    // Microsoft gives a new long-term key each time; the first one ends after 90 days
+    if let Some(new) = resp["refresh_token"].as_str().filter(|n| !n.is_empty() && *n != refresh) {
+        conn.execute("UPDATE accounts SET oauth_refresh=?2 WHERE id=?1", params![acc.id, crate::secrets::seal(new)?]).map_err(err)?;
+    }
     Ok(access)
 }
 
@@ -1306,6 +1337,9 @@ pub fn imap_sync(conn: &Connection, acc: &Account) -> R<Incoming> {
 pub fn imap_sync_with(conn: &Connection, acc: &Account, on_folder: &mut dyn FnMut(i64)) -> R<Incoming> {
     let lock = sync_lock(acc.id);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::sync(conn, acc, on_folder);
+    }
     let mut s = imap_connect(conn, acc)?;
     let out = sync_session(conn, acc, &mut s, on_folder);
     let _ = s.logout();
@@ -1316,6 +1350,9 @@ pub fn imap_sync_with(conn: &Connection, acc: &Account, on_folder: &mut dyn FnMu
 pub fn imap_sync_inbox(conn: &Connection, acc: &Account) -> R<Incoming> {
     let lock = sync_lock(acc.id);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::sync_inbox(conn, acc);
+    }
     let fid: Option<i64> = conn
         .query_row("SELECT id FROM folders WHERE account_id=?1 AND upper(remote_path)='INBOX'", [acc.id], |r| r.get(0))
         .optional()
@@ -1780,6 +1817,13 @@ pub fn fetch_body_now(conn: &Connection, acc: &Account, id: i64, progress: std::
     if here(conn)? {
         return Ok(());
     }
+    if crate::graphmail::is_graph(acc) {
+        crate::graphmail::fetch_now(conn, acc, id, uid)?;
+        if let Ok(mut m) = DOWNLOADS.lock() {
+            m.get_or_insert_with(Default::default).remove(&id);
+        }
+        return Ok(());
+    }
     let size: i64 = conn.query_row("SELECT size FROM messages WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     let mut s = imap_connect(conn, acc)?;
     s.select(&path).map_err(err)?;
@@ -1825,6 +1869,10 @@ pub fn download_bodies(conn: &Connection, ids: &[i64]) -> R<()> {
     }
     for ((acc, path), list) in by {
         let acc = db::account(conn, acc)?;
+        if crate::graphmail::is_graph(&acc) {
+            crate::graphmail::fetch_many(conn, &acc, &list)?;
+            continue;
+        }
         let mut s = imap_connect(conn, &acc)?;
         s.select(&path).map_err(err)?;
         fill_bodies(conn, &acc, &mut s, &list)?;
@@ -1841,6 +1889,9 @@ static DOWNLOADS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.
 pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::wait(conn, acc, max, stop);
+    }
     // where the Inbox stood at its last check
     let seen: i64 = conn
         .query_row("SELECT uid_next FROM folders WHERE account_id=?1 AND upper(remote_path)='INBOX'", [acc.id], |r| r.get(0))
@@ -1979,6 +2030,9 @@ pub fn imap_push(conn: &Connection, acc: &Account, items: &[(String, i64)], op: 
     if items.is_empty() {
         return Ok(());
     }
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::push(conn, acc, items, op);
+    }
     let mut s = imap_connect(conn, acc)?;
     let uidplus = s.capabilities().map(|c| c.has_str("UIDPLUS")).unwrap_or(false);
     let mut by_folder: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
@@ -2037,6 +2091,9 @@ fn resolve_uids(conn: &Connection, s: &mut ImapSession, uids: &[i64]) -> Vec<i64
 /// Moves messages to another folder on the IMAP server.
 /// Uses MOVE when the server has it, else COPY then delete from the source.
 pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest: &str) -> R<()> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::move_to(conn, acc, items, dest);
+    }
     if items.is_empty() || dest.is_empty() {
         return Ok(());
     }
@@ -2072,6 +2129,9 @@ pub fn imap_move(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
 
 /// Copies messages to another folder of the same account on the server.
 pub fn imap_copy(conn: &Connection, acc: &Account, items: &[(String, i64)], dest: &str) -> R<()> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::copy_to(conn, acc, items, dest);
+    }
     if items.is_empty() || dest.is_empty() {
         return Ok(());
     }
@@ -2091,6 +2151,9 @@ pub fn imap_copy(conn: &Connection, acc: &Account, items: &[(String, i64)], dest
 }
 
 pub fn imap_append(conn: &Connection, acc: &Account, path: &str, raw: &[u8]) -> R<()> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::append(conn, acc, path, raw);
+    }
     let mut s = imap_connect(conn, acc)?;
     s.append(path, raw).flag(imap::types::Flag::Seen).finish().map_err(err)?;
     let _ = s.logout();
@@ -2140,6 +2203,9 @@ fn delimiter_of(s: &mut ImapSession) -> String {
 
 /// Makes a folder on the server; returns its path there.
 pub fn imap_create_folder(conn: &Connection, acc: &Account, parent_path: &str, name: &str) -> R<String> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::create_folder(conn, acc, parent_path, name);
+    }
     let mut s = imap_connect(conn, acc)?;
     let d = delimiter_of(&mut s);
     if name.contains(d.as_str()) {
@@ -2156,6 +2222,9 @@ pub fn imap_create_folder(conn: &Connection, acc: &Account, parent_path: &str, n
 
 /// Renames or moves a folder on the server. Returns the new path and the separator.
 pub fn imap_rename_folder(conn: &Connection, acc: &Account, old_path: &str, new_parent: Option<&str>, new_name: &str) -> R<(String, String)> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::change_folder(conn, acc, old_path, new_parent, new_name).map(|_| (old_path.to_string(), "/".into()));
+    }
     let mut s = imap_connect(conn, acc)?;
     let d = delimiter_of(&mut s);
     if new_name.contains(d.as_str()) {
@@ -2179,6 +2248,9 @@ pub fn imap_rename_folder(conn: &Connection, acc: &Account, old_path: &str, new_
 
 /// Deletes folders on the server (deepest first); their emails go to Trash first, as in Tamurt.
 pub fn imap_delete_folders(conn: &Connection, acc: &Account, paths: &[String], trash_path: &str) -> R<()> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::delete_folders(conn, acc, paths, trash_path);
+    }
     let mut s = imap_connect(conn, acc)?;
     let caps = s.capabilities().map_err(err)?;
     let (can_move, uidplus) = (caps.has_str("MOVE"), caps.has_str("UIDPLUS"));
@@ -2205,6 +2277,9 @@ pub fn imap_delete_folders(conn: &Connection, acc: &Account, paths: &[String], t
 /// Puts a draft on the server (replacing the previous version, found by its Message-ID).
 /// Returns the server's number for the new copy, when the server tells it (UIDPLUS).
 pub fn imap_put_draft(conn: &Connection, acc: &Account, drafts_path: &str, old_message_id: Option<&str>, raw: &[u8]) -> R<Option<u32>> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::put_draft(conn, acc, drafts_path, old_message_id, raw);
+    }
     let mut s = imap_connect(conn, acc)?;
     if let Some(mid) = old_message_id.filter(|m| !m.is_empty()) {
         remove_by_message_id(&mut s, drafts_path, mid)?;
@@ -2224,6 +2299,9 @@ pub fn imap_put_draft(conn: &Connection, acc: &Account, drafts_path: &str, old_m
 
 /// Removes a draft from the server once it was sent or discarded.
 pub fn imap_drop_draft(conn: &Connection, acc: &Account, drafts_path: &str, message_id: &str) -> R<()> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::drop_draft(conn, acc, drafts_path, message_id);
+    }
     let mut s = imap_connect(conn, acc)?;
     remove_by_message_id(&mut s, drafts_path, message_id)?;
     let _ = s.logout();
@@ -2333,6 +2411,9 @@ pub fn pop_sync(conn: &Connection, acc: &Account) -> R<Incoming> {
 // ---------------------------------------------------------------- SMTP
 
 pub fn smtp_send(conn: &Connection, acc: &Account, email: &lettre::Message) -> R<()> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::send(conn, acc, email);
+    }
     use lettre::transport::smtp::authentication::{Credentials, Mechanism};
     use lettre::{SmtpTransport, Transport};
     let user = if !acc.out_username.is_empty() { acc.out_username.clone() } else if !acc.username.is_empty() { acc.username.clone() } else { acc.email.clone() };
@@ -2353,6 +2434,10 @@ pub fn smtp_send(conn: &Connection, acc: &Account, email: &lettre::Message) -> R
 
 /// Tries logging in to the incoming and outgoing servers.
 pub fn test_account(conn: &Connection, acc: &Account) -> R<Vec<String>> {
+    if crate::graphmail::is_graph(acc) {
+        let n = crate::graphmail::check(conn, acc)?;
+        return Ok(vec![format!("Microsoft 365: signed in, {n} folders found.")]);
+    }
     forget_pins(conn, acc);
     let mut log = vec![];
     match acc.kind.as_str() {

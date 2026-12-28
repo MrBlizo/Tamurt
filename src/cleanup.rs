@@ -126,6 +126,16 @@ fn each(c: &Connection, folder: i64, told: &mut dyn FnMut(), f: &mut dyn FnMut(&
         let part = &list[i..i + n];
         if session.is_none() {
             let a = db::account(c, acc)?;
+            if crate::graphmail::is_graph(&a) {
+                for m in part {
+                    if let Some(b) = crate::graphmail::raw(c, &a, m.uid)? {
+                        f(m, &b)?;
+                    }
+                    told();
+                }
+                i += n;
+                continue;
+            }
             let mut s = net::imap_connect(c, &a)?;
             s.select(&path).map_err(err)?;
             session = Some(s);

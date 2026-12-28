@@ -648,8 +648,8 @@ fn deliver(c: &Connection, m: &Compose) -> R<SendResult> {
     filters::run_for_message(c, acc.id, sent_id, "afterSend")?;
     if acc.kind == "imap" {
         let sent_path: String = c.query_row("SELECT remote_path FROM folders WHERE id=?1", [sent], |r| r.get(0)).unwrap_or_default();
-        // Gmail and Proton store sent mail themselves
-        if !sent_path.is_empty() && !acc.in_host.contains("gmail") && !net::is_bridge(&acc) {
+        // Gmail, Proton and Microsoft 365 store sent mail themselves
+        if !sent_path.is_empty() && !acc.in_host.contains("gmail") && !net::is_bridge(&acc) && !crate::graphmail::is_graph(&acc) {
             let _ = net::imap_append(c, &acc, &sent_path, &raw);
         }
     }
@@ -1097,6 +1097,10 @@ fn input_to_account(a: &AccountInput, password: String) -> Account {
 #[tauri::command]
 pub fn save_account(state: State<AppState>, a: AccountInput) -> R<i64> {
     let c = conn!(state);
+    save_account_in(&c, &a)
+}
+
+pub fn save_account_in(c: &Connection, a: &AccountInput) -> R<i64> {
     let auth = if a.auth.is_empty() { "password".to_string() } else { a.auth.clone() };
     if a.id > 0 {
         c.execute(
@@ -1121,12 +1125,12 @@ pub fn save_account(state: State<AppState>, a: AccountInput) -> R<i64> {
     .map_err(err)?;
     let id = c.last_insert_rowid();
     for role in ["inbox", "drafts", "sent", "archive", "junk", "trash"] {
-        db::ensure_role_folder(&c, id, role)?;
+        db::ensure_role_folder(c, id, role)?;
     }
     if a.kind == "pop3" {
-        db::ensure_role_folder(&c, id, "templates")?;
+        db::ensure_role_folder(c, id, "templates")?;
     }
-    db::save_record(&c, &Record { id: 0, kind: "identity".into(), parent_id: id, data: json!({
+    db::save_record(c, &Record { id: 0, kind: "identity".into(), parent_id: id, data: json!({
         "name": a.full_name, "email": a.email, "replyTo": "", "organization": "", "signature": "", "signatureHtml": false, "isDefault": true, "composeHtml": true
     })})?;
     Ok(id)
@@ -1146,6 +1150,7 @@ pub fn remove_account(c: &Connection, id: i64) -> R<()> {
         return Err("The local folders can't be removed.".into());
     }
     crate::calsync::turn_off(c, id)?;
+    crate::graphmail::forget(c, id)?;
     c.execute("DELETE FROM messages WHERE account_id=?1", [id]).map_err(err)?;
     c.execute("DELETE FROM folders WHERE account_id=?1", [id]).map_err(err)?;
     c.execute("DELETE FROM records WHERE kind IN ('identity','filter') AND parent_id=?1", [id]).map_err(err)?;
@@ -1197,11 +1202,15 @@ pub async fn focused_on(state: State<'_, AppState>, account_id: i64) -> R<String
         if acc.oauth_provider != "microsoft" {
             return Err("Focused Inbox is for Outlook, Hotmail and Microsoft 365 accounts signed in with Microsoft.".into());
         }
-        let t = net::oauth_sign_in(&c, "microsoft-graph", &acc.email)?;
-        if t.refresh.is_empty() {
+        let refresh = if crate::graphmail::is_graph(&acc) {
+            "own".into() // the account's own sign-in reads it
+        } else {
+            net::oauth_sign_in(&c, "microsoft-graph", &acc.email)?.refresh
+        };
+        if refresh.is_empty() {
             return Err("Microsoft didn't give Tamurt a lasting sign-in. Try again.".into());
         }
-        crate::focused::save_refresh(&c, account_id, &t.refresh)?;
+        crate::focused::save_refresh(&c, account_id, &refresh)?;
         let acc = db::account(&c, account_id)?;
         let inbox = db::folder_by_role(&c, account_id, "inbox")?.ok_or("This account has no Inbox yet; check mail once first.")?;
         let n = crate::focused::sync(&c, &acc, inbox)?;
@@ -1316,10 +1325,9 @@ pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider
             // Prove the sign-in works for this mailbox before calling it done.
             let acc = db::account(&c, account_id)?;
             if acc.kind == "imap" {
-                match net::imap_connect(&c, &acc) {
-                    Ok(mut s) => {
-                        let _ = s.logout();
-                    }
+                let works = if crate::graphmail::is_graph(&acc) { crate::graphmail::check(&c, &acc).map(|_| ()) } else { net::imap_connect(&c, &acc).map(|mut s| { let _ = s.logout(); }) };
+                match works {
+                    Ok(()) => {}
                     Err(e) => {
                         c.execute("UPDATE accounts SET oauth_access='', oauth_refresh='', oauth_expiry=0 WHERE id=?1", [account_id]).map_err(err)?;
                         let who = if provider == "google" { "Gmail" } else { "Outlook" };
@@ -1331,6 +1339,68 @@ pub async fn oauth_sign_in(state: State<'_, AppState>, account_id: i64, provider
             }
         }
         Ok(if t.refresh.is_empty() { "Signed in (no long-term token was granted).".into() } else { "Signed in.".into() })
+    })
+    .await
+}
+
+/// Adds a mailbox that others share with a work account (support@, info@). Microsoft asks the
+/// person once more, for the mail that is shared with them.
+#[tauri::command]
+pub async fn add_shared_mailbox(state: State<'_, AppState>, account_id: i64, email: String, name: String) -> R<i64> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let acc = db::account(&c, account_id)?;
+        let email = email.trim().to_string();
+        if acc.oauth_provider != "microsoft" {
+            return Err("Shared mailboxes work with Microsoft 365 accounts.".into());
+        }
+        if !email.contains('@') {
+            return Err("Type the address of the shared mailbox, like info@company.com.".into());
+        }
+        if db::accounts(&c)?.iter().any(|a| a.email.eq_ignore_ascii_case(&email)) {
+            return Err(format!("{email} is in Tamurt already."));
+        }
+        let t = net::oauth_sign_in(&c, "microsoft-mail-shared", &acc.email)?;
+        let input = AccountInput {
+            name: if name.trim().is_empty() { email.clone() } else { name.trim().into() }, email: email.clone(), full_name: if name.trim().is_empty() { acc.full_name.clone() } else { name.trim().into() },
+            kind: "imap".into(), in_host: crate::graphmail::HOST.into(), in_port: 443, in_security: "shared".into(), out_host: crate::graphmail::HOST.into(), out_port: 443, out_security: "ssl".into(),
+            username: acc.email.clone(), out_username: acc.email.clone(), auth: "oauth2".into(), oauth_provider: "microsoft".into(),
+            check_on_start: true, check_every: 10, leave_on_server: true, junk_enabled: false, ..Default::default()
+        };
+        let id = save_account_in(&c, &input)?;
+        let works = net::save_tokens(&c, id, &t).and_then(|_| crate::graphmail::check(&c, &db::account(&c, id)?));
+        if let Err(e) = works {
+            remove_account(&c, id)?;
+            return Err(format!("Tamurt can't open {email}. Check the address, and that it is shared with {}. ({e})", acc.email));
+        }
+        Ok(id)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Colleague {
+    name: String,
+    email: String,
+    what: String,
+}
+
+/// People of the person's organisation, while they type an address.
+#[tauri::command]
+pub async fn company_people(state: State<'_, AppState>, text: String) -> R<Vec<Colleague>> {
+    let path = state.db_path.clone();
+    blocking(move || {
+        let c = db::open(&path)?;
+        let mut out: Vec<Colleague> = vec![];
+        for acc in db::accounts(&c)?.iter().filter(|a| crate::graphmail::is_graph(a) && !crate::graphmail::is_shared(a)) {
+            for (name, email, what) in crate::graphmail::directory(&c, acc, &text).unwrap_or_else(|e| { eprintln!("company address book: {e}"); vec![] }) {
+                if !out.iter().any(|p| p.email.eq_ignore_ascii_case(&email)) {
+                    out.push(Colleague { name, email, what });
+                }
+            }
+        }
+        Ok(out)
     })
     .await
 }

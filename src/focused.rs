@@ -43,6 +43,9 @@ pub fn turn_off(conn: &Connection, account_id: i64) -> R<()> {
 }
 
 fn token(conn: &Connection, acc: &Account) -> R<String> {
+    if crate::graphmail::is_graph(acc) {
+        return crate::graphmail::token(conn, acc); // it reads the mail already
+    }
     if let Some((t, exp)) = ACCESS.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&acc.id).cloned())) {
         if exp > db::now_ms() + 60_000 {
             return Ok(t);
