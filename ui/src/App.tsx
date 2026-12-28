@@ -1,9 +1,10 @@
 import { LEVEL, useBack } from "./back";
+import { MoveInFiles } from "./components/MoveIn";
 import { ThunderbirdImport } from "./components/ThunderbirdImport";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Mail, SlidersHorizontal, BookUser, CalendarDays, ListTodo, Settings as Gear, Menu as MenuIcon, Search, X, Wifi, WifiOff, PanelRight, MessageSquare,
-  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, Hourglass, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote, StickyNote } from "lucide-react";
+  FileCode, UserCog, Bell, Loader2, CheckCircle2, AlertCircle, Info, AlarmClock, Hourglass, Sun, MailMinus, Paperclip, Lock, RefreshCw, PenSquare, Upload, Moon, Bookmark, History, Zap, HardDrive, UserRound, DatabaseBackup, TextQuote, StickyNote } from "lucide-react";
 import { api, errText, SearchHit } from "./api";
 import { DEFAULTS, Tab, useApp } from "./store";
 import { MenuHost, MenuItem, menuAt, showMenu } from "./components/Menu";
@@ -18,6 +19,7 @@ import { AddressBookTab } from "./components/AddressBook";
 import { DavDialog, WebCalendarDialog } from "./components/AddCalendar";
 import { CalendarTab, DavChangeDialog, DeleteDayDialog, EventView, TaskDialog, TasksTab, TodayPane } from "./components/Calendar";
 import { CancelDialog, EventDialog } from "./components/EventEditor";
+import { TodayTab } from "./components/Today";
 import { SettingsTab, About } from "./components/Settings";
 import { QuickStepsDialog } from "./components/Everyday";
 import { BackupDialog, MoveInDialog, MoveOutDialog, SyncCodeDialog, SyncOffDialog, RestoreDialog, StartNews } from "./components/Safety";
@@ -50,13 +52,13 @@ const TAB_ICON: Record<string, React.ReactNode> = {
 };
 
 /** The parts of Tamurt that have a place of their own; everything else is a tab. */
-const SPACES = ["calendar", "addressbook", "tasks", "notes", "settings"];
+const SPACES = ["today", "calendar", "addressbook", "tasks", "notes", "settings"];
 
 function useSpaces() {
   const app = useApp();
   return (kind: string) => {
     // Settings opens on its first page, not where it was left
-    const titles: Record<string, string> = { mail: "Mail", addressbook: "Address Book", calendar: "Calendar", tasks: "Tasks", notes: "Notes", settings: "Settings" };
+    const titles: Record<string, string> = { mail: "Mail", today: "Today", addressbook: "Address Book", calendar: "Calendar", tasks: "Tasks", notes: "Notes", settings: "Settings" };
     if (kind === "mail") app.selectTab("mail");
     else app.openTab({ id: kind, kind: kind as any, title: titles[kind] });
   };
@@ -120,6 +122,7 @@ function OpenDialog({ d }: { d: { kind: string; props?: any } }) {
   const p = d.props || {};
   switch (d.kind) {
     case "accountWizard": return <AccountWizard onClose={close} />;
+    case "bringIn": return <MoveInFiles onClose={close} />;
     case "thunderbirdImport": return <ThunderbirdImport onClose={close} />;
     case "filters": return <FiltersDialog accountId={p.accountId} onClose={close} />;
     case "filterEdit": return <FilterEditor accountId={p.accountId} filter={p.filter} onClose={close} />;
@@ -182,6 +185,7 @@ function TabContent({ tab, active }: { tab: Tab; active: boolean }) {
     case "addressbook": return <AddressBookTab params={tab.params} />;
     case "calendar": return <CalendarTab />;
     case "tasks": return <TasksTab />;
+    case "today": return <TodayTab />;
     case "notes": return <NotesTab params={tab.params} active={active} />;
     case "settings": return <SettingsTab params={tab.params} />;
     case "source": return <SourceTab params={tab.params} />;
@@ -244,11 +248,12 @@ export default function App() {
     take();
     const off = listen("mail-link", take);
     const off2 = listen("open-calendar", () => openSpace("calendar"));
+    const off4 = listen("open-today", () => openSpace("today"));
     const off3 = listen<string>("open-note", (e) => openNote(app, e.payload));
     const onShow = () => { if (document.visibilityState === "visible") setTimeout(take, 150); };
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("focus", onShow);
-    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); off2.then((f) => f()).catch(() => {}); off3.then((f) => f()).catch(() => {}); };
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); off.then((f) => f()).catch(() => {}); off2.then((f) => f()).catch(() => {}); off3.then((f) => f()).catch(() => {}); off4.then((f) => f()).catch(() => {}); };
   }, [!!app.boot, app.accounts.some((a) => a.kind !== "local")]);
   setMotion(app.setting<string>("app.motion") || "full");
   // Android's Back: from another page to Mail, from an opened page to the one before it
@@ -421,7 +426,7 @@ export default function App() {
         { separator: true },
         { label: "Folder Pane", checked: app.setting("view.folderPane"), onClick: () => app.setSetting("view.folderPane", !app.setting("view.folderPane")) },
         { label: "Message Pane", shortcut: "F8", checked: app.setting("view.messagePane"), onClick: () => app.setSetting("view.messagePane", !app.setting("view.messagePane")) },
-        { label: "Today Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
+        { label: "Side Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
       ] },
       { label: "Folders", submenu: [["all", "All Folders"], ["unified", "Unified Folders"], ["unread", "Unread Folders"], ["favorite", "Favorite Folders"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.folderMode") === k, onClick: () => app.setSetting("view.folderMode", k) })) },
       { label: "Sort by", submenu: [["date", "Date"], ["received", "Received"], ["subject", "Subject"], ["from", "From"], ["size", "Size"], ["starred", "Star"], ["unread", "Read status"], ["tags", "Tags"]].map(([k, l]) => ({ label: l, radio: true, checked: app.setting("view.sortKey") === k, onClick: () => app.setSetting("view.sortKey", k) })) },
@@ -446,6 +451,7 @@ export default function App() {
     ]],
     ["Go", () => [
       { label: "Mail", shortcut: "Ctrl+1", onClick: () => openSpace("mail") },
+      { label: "Today", shortcut: "Ctrl+7", onClick: () => openSpace("today") },
       { label: "Address Book", shortcut: "Ctrl+2", onClick: () => openSpace("addressbook") },
       { label: "Calendar", shortcut: "Ctrl+3", onClick: () => openSpace("calendar") },
       { label: "Tasks", shortcut: "Ctrl+4", onClick: () => openSpace("tasks") },
@@ -483,7 +489,7 @@ export default function App() {
       { separator: true },
       { label: "Calendar", shortcut: "Ctrl+Shift+C", onClick: () => openSpace("calendar") },
       { label: "Tasks", shortcut: "Ctrl+Shift+D", onClick: () => openSpace("tasks") },
-      { label: "Today Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
+      { label: "Side Pane", shortcut: "F9", checked: app.setting("view.todayPane"), onClick: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")) },
     ]],
     ["Tools", () => [
       { label: "Command Palette...", shortcut: "Ctrl+K", onClick: () => setPalette(true) },
@@ -504,6 +510,7 @@ export default function App() {
         app.toast(`${list.length} junk message(s) deleted`);
       } },
       { separator: true },
+      { label: "Import files (Outlook, .mbox, .eml, .ics, .vcf)...", onClick: () => app.openDialog("bringIn") },
       { label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") },
       { label: "Import Messages (.eml)...", onClick: importEml },
       { separator: true },
@@ -532,7 +539,7 @@ export default function App() {
       const does: Record<string, () => void> = {
         new: () => actions.newMessage(), check: () => app.getNewMail(null), palette: () => setPalette((v) => !v), search: () => searchRef.current?.focus(), advanced: () => app.openDialog("advancedSearch"),
         nextTab: () => step(1), prevTab: () => step(-1), closeTab: () => app.closeTab(app.active), undo: () => app.undo(),
-        mail: () => openSpace("mail"), contacts: () => openSpace("addressbook"), calendar: () => openSpace("calendar"), tasks: () => openSpace("tasks"), notes: () => openSpace("notes"), newNote: () => newNoteTab(app), settings: () => openSpace("settings"),
+        mail: () => openSpace("mail"), day: () => openSpace("today"), contacts: () => openSpace("addressbook"), calendar: () => openSpace("calendar"), tasks: () => openSpace("tasks"), notes: () => openSpace("notes"), newNote: () => newNoteTab(app), settings: () => openSpace("settings"),
         event: () => app.openDialog("event", { event: { ...blank, kind: "event" } }), task: () => app.openDialog("task", { task: { ...blank, kind: "task" } }),
         zoomIn: () => zoom(10), zoomOut: () => zoom(-10), zoomReset: () => app.setSetting("view.zoom", 100),
         today: () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), offline: () => app.setSetting("app.offline", !offline), help: () => openSettings("shortcuts"),
@@ -600,6 +607,7 @@ export default function App() {
       c("space", "Go to", "Free up space (large emails, old copies)", () => app.openTab({ id: "space", kind: "space", title: "Free up space" }), ic(<HardDrive size={14} />)),
       c("files", "Go to", "Files (all attachments)", () => openView("files"), ic(<Paperclip size={14} />)),
       c("mail", "Go to", "Mail", () => openSpace("mail"), ic(<Mail size={14} />), "Ctrl+1"),
+      c("today", "Go to", "Today", () => openSpace("today"), ic(<Sun size={14} />), "Ctrl+7"),
       c("ab", "Go to", "Address Book", () => openSpace("addressbook"), ic(<BookUser size={14} />), "Ctrl+2"),
       c("cal", "Go to", "Calendar", () => openSpace("calendar"), ic(<CalendarDays size={14} />), "Ctrl+3"),
       c("tasks", "Go to", "Tasks", () => openSpace("tasks"), ic(<ListTodo size={14} />), "Ctrl+4"),
@@ -611,8 +619,9 @@ export default function App() {
       c("outbox", "Actions", "Send unsent messages", async () => { try { const r = await api.sendOutbox(); app.toast(`${r.sent} message(s) sent`, r.errors.length ? "error" : "ok"); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } }, ic(<Upload size={14} />)),
       c("theme", "Actions", "Switch light / dark", () => app.setSetting("app.theme", resolvedTheme === "dark" ? "light" : "dark"), ic(<Moon size={14} />)),
       c("account", "Actions", "Add a mail account", () => app.openDialog("accountWizard"), ic(<UserCog size={14} />)),
+      c("bring", "Actions", "Import files from Outlook and other apps", () => app.openDialog("bringIn"), ic(<Upload size={14} />)),
       c("tb", "Actions", "Import from Thunderbird", () => app.openDialog("thunderbirdImport"), ic(<Upload size={14} />)),
-      c("today", "Actions", "Show / hide Today Pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
+      c("today", "Actions", "Show / hide the side pane", () => app.setSetting("view.todayPane", !app.setting("view.todayPane")), ic(<PanelRight size={14} />), "F9"),
       c("backup", "Actions", "Make a backup", () => app.openDialog("backup"), ic(<DatabaseBackup size={14} />)),
       c("snippets", "Actions", "Snippets", () => app.openDialog("snippets"), ic(<TextQuote size={14} />)),
       c("rules", "Actions", "Rules (filters for new mail)", () => app.openDialog("filters"), ic(<ListTodo size={14} />)),
@@ -709,7 +718,7 @@ export default function App() {
   const mailOn = !SPACES.includes(space);
   const spaces = app.setting("view.spaces") ? (
     <nav className={"spaces" + (sided ? "" : " on-top")} aria-label="Parts of Tamurt" style={sided ? { width: sideW - 12 } : undefined}>
-      {([["mail", "Mail", <Mail size={19} />, "mail"], ["calendar", "Calendar", <CalendarDays size={19} />, "calendar"], ["addressbook", "Address Book", <BookUser size={19} />, "contacts"], ["tasks", "Tasks", <ListTodo size={19} />, "tasks"], ["notes", "Notes", <StickyNote size={19} />, "notes"]] as [string, string, React.ReactNode, string][]).map(([k, l, ic, key]) => {
+      {([["mail", "Mail", <Mail size={19} />, "mail"], ["today", "Today", <Sun size={19} />, "day"], ["calendar", "Calendar", <CalendarDays size={19} />, "calendar"], ["addressbook", "Address Book", <BookUser size={19} />, "contacts"], ["tasks", "Tasks", <ListTodo size={19} />, "tasks"], ["notes", "Notes", <StickyNote size={19} />, "notes"]] as [string, string, React.ReactNode, string][]).map(([k, l, ic, key]) => {
         const on = k === "mail" ? mailOn : space === k;
         return (
           <button key={k} className={"space-btn" + (on ? " on" : "")} title={l + hint(key)} data-space={k} aria-label={l} aria-current={on ? "page" : undefined} onClick={() => openSpace(k)}>
@@ -742,7 +751,7 @@ export default function App() {
         <span className="grow" />
         {!sided && spaces}
         <button className={"icon-btn top-btn" + (app.checking ? " busy" : "")} aria-label="Get new messages" title={(app.checking ? app.status || "Checking for new messages" : "Get new messages") + (app.checking ? "" : hint("check"))} disabled={offline} onClick={() => app.getNewMail(null)}><RefreshCw size={18} className={app.checking ? "spin" : ""} /></button>
-        <button className={"icon-btn top-btn" + (app.setting("view.todayPane") ? " on" : "")} aria-label="Today" title={"Today: events and tasks" + hint("today")} onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={18} /></button>
+        <button className={"icon-btn top-btn" + (app.setting("view.todayPane") ? " on" : "")} aria-label="Side pane" title={"Side pane: events and tasks" + hint("today")} onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={18} /></button>
         <button className={"icon-btn top-btn" + (space === "settings" ? " on" : "")} aria-label="Settings" title={"Settings" + hint("settings")} onClick={() => openSpace("settings")}><SlidersHorizontal size={18} /></button>
         <button className="icon-btn top-btn app-menu-btn" title="Tamurt menu" aria-label="Tamurt menu" onClick={(e) => menuAt(e.currentTarget, appMenu)}><MenuIcon size={19} /></button>
       </header>
@@ -793,7 +802,7 @@ export default function App() {
           {counts && (activeKind === "mail" || activeKind === "search") && (
             <span className="muted" title={`Emails in ${counts.name}`}>{counts.name}: {counts.unread.toLocaleString()} unread · {counts.total.toLocaleString()} in total</span>
           )}
-          <button className={"status-btn" + (app.setting("view.todayPane") ? " on" : "")} title="Today Pane (F9)" onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={13} /> Today Pane</button>
+          <button className={"status-btn" + (app.setting("view.todayPane") ? " on" : "")} title="Side Pane (F9)" onClick={() => app.setSetting("view.todayPane", !app.setting("view.todayPane"))}><PanelRight size={13} /> Side Pane</button>
         </div>
       )}
       <ComposeHost />
@@ -812,9 +821,9 @@ export default function App() {
   );
 }
 
-const PHONE_BAR = ["mail", "calendar", "addressbook", "tasks", "notes"];
+const PHONE_BAR = ["mail", "today", "calendar", "tasks", "notes"];
 const PHONE_TABS = [
-  { key: "mail", label: "Mail", icon: <Mail size={22} /> }, { key: "addressbook", label: "Contacts", icon: <BookUser size={22} /> },
+  { key: "mail", label: "Mail", icon: <Mail size={22} /> }, { key: "today", label: "Today", icon: <Sun size={22} /> }, { key: "addressbook", label: "Contacts", icon: <BookUser size={22} /> },
   { key: "calendar", label: "Calendar", icon: <CalendarDays size={22} /> }, { key: "tasks", label: "Tasks", icon: <ListTodo size={22} /> },
   { key: "notes", label: "Notes", icon: <StickyNote size={22} /> },
   { key: "settings", label: "Settings", icon: <Gear size={22} /> }, { key: "files", label: "Files", icon: <Paperclip size={22} /> },

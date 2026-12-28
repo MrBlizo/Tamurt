@@ -7,7 +7,7 @@ import {
   AlignLeft, AlignCenter, AlignRight, Link, Image as ImageIcon, Minus, RemoveFormatting, X, Minimize2, Maximize2, Square, Settings2, Quote, Type, Palette, PilcrowLeft, PilcrowRight, TextQuote,
 } from "lucide-react";
 import { cleanHtml, restoreRemote } from "../cleanHtml";
-import { api, Compose as ComposeData, ComposeAttachment, errText, Rec, Snippet } from "../api";
+import { api, Compose as ComposeData, ComposeAttachment, errText, isGraph, isShared, Rec, Snippet } from "../api";
 import { timeChoices, useReplyDays, whenText } from "./Productivity";
 import { PhoneTopBar } from "./Phone";
 import { usePhone } from "../util";
@@ -57,11 +57,23 @@ function AddressField({ label, value, onChange, suggestions, autoFocus, onRemove
   const [text, setText] = useState("");
   const [hi, setHi] = useState(0);
   const auto = app.setting<boolean>("compose.autocomplete");
+  // people of the organization, when an account is Microsoft 365: asked for while the name is typed
+  const work = auto && app.accounts.some((a) => isGraph(a) && !isShared(a));
+  const [office, setOffice] = useState<{ for: string; list: Suggest[] }>({ for: "", list: [] });
+  useEffect(() => {
+    const t = text.trim();
+    if (!work || t.length < 2) return;
+    let on = true;
+    const wait = setTimeout(() => api.companyPeople(t).then((l) => { if (on) setOffice({ for: t.toLowerCase(), list: l.map((p) => ({ label: `${p.name || p.email} <${p.email}>${p.what ? `, ${p.what}` : ""}`, value: p.name && p.name !== p.email ? `${p.name.includes(",") ? `"${p.name}"` : p.name} <${p.email}>` : p.email })) }); }).catch(() => {}), 250);
+    return () => { on = false; clearTimeout(wait); };
+  }, [text, work]);
   const matches = useMemo(() => {
     const t = text.trim().toLowerCase();
     if (!t || !auto) return [];
-    return suggestions.filter((s) => s.label.toLowerCase().includes(t) && !value.includes(s.value)).slice(0, 8);
-  }, [text, suggestions, value, auto]);
+    const mine = suggestions.filter((s) => s.label.toLowerCase().includes(t) && !value.includes(s.value)).slice(0, 8);
+    const more = office.for && t.startsWith(office.for) ? office.list.filter((s) => s.label.toLowerCase().includes(t) && !value.includes(s.value) && !mine.some((m) => addrOf(m.value).toLowerCase() === addrOf(s.value).toLowerCase())) : [];
+    return [...mine, ...more].slice(0, 9);
+  }, [text, suggestions, value, auto, office]);
   const commit = (raw?: string) => {
     const pick = raw ?? text;
     const parts = splitAddrs(pick);

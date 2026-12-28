@@ -214,6 +214,10 @@ if (window.__slow?.id === id) { const w = window.__slow; w.until ??= Date.now() 
     autoreply_running: () => Object.entries(window.__away || {}).filter(([, v]) => v.reply.on).map(([k]) => Number(k)),
     pause_account: ({ id, paused }) => { settings["account.prefs"] = { ...(settings["account.prefs"] || {}), [id]: { ...(settings["account.prefs"]?.[id] || {}), paused } }; return settings["account.prefs"]; },
     waiting_list: () => window.__waiting || [],
+    company_people: ({ text }) => (window.__office || []).filter((p) => (p.name + p.email).toLowerCase().includes(text.toLowerCase())),
+    movein_nearby: () => window.__nearby || [], movein_pick: ({ folder }) => (window.__picked || {})[folder ? "folder" : "files"] || [],
+    movein_look: ({ paths }) => paths.map((p) => window.__files_in[p]),
+    movein_run: ({ paths, choice }) => window.__runMove(paths, choice), movein_stop: () => null,
     waiting_set: ({ ids, key, due }) => {
       (window.__waits = window.__waits || []).push([ids, key, due]);
       let w = window.__waiting || [];

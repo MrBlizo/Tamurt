@@ -48,7 +48,7 @@ export function Welcome() {
             <h1>Welcome to Tamurt</h1>
             <p className="lead">Your email, contacts, calendar and tasks, together on your {isAndroid ? "phone" : "PC"}.</p>
             <ul className="welcome-points">
-              <li><Mail size={20} /><div><b>All your accounts in one place</b><span>Gmail, Outlook, Yahoo and any IMAP or POP3 address.</span></div></li>
+              <li><Mail size={20} /><div><b>All your accounts in one place</b><span>Gmail, Outlook, Microsoft 365, Yahoo and any IMAP or POP3 address.</span></div></li>
               <li><ShieldCheck size={20} /><div><b>Private by design</b><span>Passwords are encrypted on this {isAndroid ? "phone" : "PC"}, remote images are blocked until you allow them, and nothing is tracked.</span></div></li>
               <li><RefreshCw size={20} /><div><b>Always up to date</b><span>{isAndroid ? "New versions download by themselves; you confirm the install." : "New versions download in the background and install when you restart."}</span></div></li>
             </ul>
@@ -89,6 +89,7 @@ export function Welcome() {
             {hasAccount && <button className="link-btn" onClick={() => finish(true)}>Add another account</button>}
             {isAndroid && !hasAccount && <button className="btn big" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("moveIn"); }}><ScanLine size={16} /> Move from my computer</button>}
             {!hasAccount && <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("restore"); }}>I have a Tamurt backup</button>}
+            <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("bringIn"); }}>Coming from Outlook or another app? Import its files</button>
             {!isAndroid && <button className="link-btn" onClick={() => { app.setSetting("app.onboarded", true); app.openDialog("thunderbirdImport"); }}>Coming from Thunderbird? Import your accounts, contacts and calendar</button>}
             <div className="welcome-tip">
               <b>Gmail, Yahoo or iCloud?</b> Use an <i>app password</i> instead of your normal password. For Gmail: Google Account → Security → 2-Step Verification → App passwords.

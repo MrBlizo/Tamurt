@@ -291,7 +291,7 @@ export function SettingsTab({ params }: { params?: any }) {
           <Toggle checked={s("view.folderPane")} onChange={(v) => set("view.folderPane", v)} label="Show the folders" />
           <Toggle checked={s("view.messagePane")} onChange={(v) => set("view.messagePane", v)} label="Show the open email beside the list" />
           <Toggle checked={s("view.spaces")} onChange={(v) => set("view.spaces", v)} label="Show the buttons for Mail, Calendar, Contacts and Tasks" />
-          <Toggle checked={s("view.todayPane")} onChange={(v) => set("view.todayPane", v)} label="Show the Today pane" />
+          <Toggle checked={s("view.todayPane")} onChange={(v) => set("view.todayPane", v)} label="Show the side pane (events and tasks)" />
           <Toggle checked={s("view.statusBar")} onChange={(v) => set("view.statusBar", v)} label="Show the status bar" />
           <Toggle checked={s("view.menuBar")} onChange={(v) => set("view.menuBar", v)} label="Always show the menu bar (Alt shows it for a moment)" />
         </>}

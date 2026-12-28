@@ -629,3 +629,31 @@
 /* Settings: the home screen widgets */
 .widget-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; max-width: 620px; margin: 8px 0; } .widget-picks button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; min-height: 68px; padding: 12px 16px; border: 0; border-radius: 20px; background: var(--m3-container); color: var(--text); font: inherit; text-align: start; }
 .widget-picks b { font-size: 16px; font-weight: 600; } .widget-picks span { grid-row: 2; font-size: 14px; color: var(--muted); line-height: 1.35; } .widget-picks svg { grid-row: 1 / 3; grid-column: 2; color: var(--accent); }
+
+/* ---- 3.0: Today */
+.phone-ui .today-page { background: var(--m3-surface); padding-bottom: 96px; }
+.phone-ui .td-head { min-height: 176px; padding: 20px 20px 70px; } .phone-ui .today-page.small .td-head { flex-direction: column; align-items: stretch; gap: 12px; min-height: 212px; padding-bottom: 74px; }
+.phone-ui .td-date h1 { font-size: 27px; font-weight: 500; letter-spacing: -.01em; } .phone-ui .td-date p { font-size: 16px; }
+.phone-ui .td-go { gap: 6px; } .phone-ui .td-go .btn { min-height: 40px; border-radius: 20px; padding: 0 18px; font-size: 14px; } .phone-ui .td-go .icon-btn { width: 44px; height: 44px; border-radius: 50%; }
+.phone-ui .small .td-go { flex-wrap: wrap; margin-left: -12px; } .phone-ui .small .sun { width: 38px; height: 38px; margin: -19px 0 0 -19px; box-shadow: 0 0 0 9px rgba(246, 182, 75, .22); } .phone-ui .small .td-go .btn.primary { flex: 1 0 100%; justify-content: center; margin: 0; max-width: none; }
+.phone-ui .td-allday button { min-height: 32px; font-size: 14px; }
+.phone-ui .small .td-lists { padding: 8px 16px 0; gap: 26px; }
+.phone-ui .td-lists h2 { font-size: 19px; font-weight: 500; } .phone-ui .td-lists h3 { font-size: 14px; font-weight: 500; }
+.phone-ui .td-lists section > .quick-add { border-radius: 26px; background: var(--m3-container); padding: 4px 8px 4px 16px; }
+.phone-ui .td-lists section > .quick-add:has(.qa-read) { border-radius: 20px; }
+.phone-ui .qa-line input { font-size: 16px; min-height: 44px; } .phone-ui .qa-read { padding: 0 0 8px 31px; } .phone-ui .qa-when { min-height: 36px; border-radius: 12px; font-size: 14px; font-weight: 500; } .phone-ui .qa-line .btn { min-height: 38px; border-radius: 19px; padding: 0 16px; }
+.phone-ui .qa-read .seg button { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.phone-ui :is(.td-task, .td-mail) { min-height: 56px; padding: 0; border-radius: 0; } .phone-ui :is(.td-task, .td-mail):hover { background: none; }
+.phone-ui .tick { width: 26px; height: 26px; margin: 0 12px 0 6px; position: relative; } .phone-ui .tick::after { content: ""; position: absolute; inset: -13px; }
+.phone-ui .td-name { font-size: 16px; padding: 8px 0; min-height: 48px; justify-content: center; } .phone-ui .td-name small { font-size: 14px; } .phone-ui .td-mail .btn { min-height: 38px; border-radius: 19px; padding: 0 14px; font-size: 14px; }
+.phone-ui .td-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); } .phone-ui .td-notes button { background: var(--m3-container); border-radius: 18px; padding: 14px 16px; font-size: 14px; } .phone-ui .td-notes b { font-weight: 500; font-size: 15px; }
+.phone-ui .td-none { font-size: 15px; }
+.td-agenda { padding: 14px 16px 18px; } .td-agenda ol { list-style: none; margin: 0; padding: 0; }
+.td-agenda li button { width: 100%; display: flex; align-items: stretch; gap: 12px; border: 0; background: none; padding: 9px 0; text-align: left; color: var(--text); font-size: 16px; min-height: 58px; }
+.td-agenda time { min-width: 62px; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; } .td-agenda small { display: block; font-size: 14px; color: var(--muted); }
+.td-agenda i { width: 4px; border-radius: 2px; flex: none; } .td-agenda li span { flex: 1; min-width: 0; } .td-agenda b { display: block; font-weight: 500; }
+.td-agenda li.past { opacity: .55; } .td-agenda li.on button { background: var(--m3-container); border-radius: 16px; padding: 12px 14px; margin: 4px -14px; width: calc(100% + 28px); }
+.td-agenda li.gap { padding: 5px 0 5px 90px; color: var(--muted); font-size: 14px; }
+.phone-ui.wide .today-page { padding-bottom: 24px; } .phone-ui.wide .td-cols { gap: 28px; padding: 22px 24px; grid-template-columns: minmax(280px, 1.1fr) minmax(290px, 1fr); }
+.phone-ui .quick-add.in-tasks { margin: 0 16px 8px; border-radius: 26px; background: var(--m3-container-high); border: 0; padding: 4px 8px 4px 18px; }
+.phone-ui .quick-add.dt-add { display: block; }

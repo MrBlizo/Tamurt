@@ -118,6 +118,9 @@ export function CancelDialog({ event, scope, onClose, onBack = onClose }: { even
 
 // ---------------------------------------------------------------- the editor
 
+/** Where a new event goes: a synced calendar when there is one, so it reaches the phone too. */
+export const usualCalendar = (cals: Rec<CalData>[]) => { const ok = cals.filter((c) => !c.data.readOnly && c.data.sync?.events !== false); return ok.find((c) => c.data.sync)?.id || ok[0]?.id || cals[0]?.id || 0; };
+
 /** `event.day`: which day of a repeating event was opened. */
 export function EventEditor({ event, onClose, panel }: { event: EventRec; onClose: () => void; panel?: PanelLink }) {
   const app = useApp();

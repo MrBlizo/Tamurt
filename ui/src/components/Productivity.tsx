@@ -1,4 +1,4 @@
-import { isAndroid } from "../util";
+import { addDays, isAndroid } from "../util";
 // 0.6 "beyond Thunderbird": snooze, undo / scheduled send, follow-up reminders,
 // unsubscribe and Subscriptions, Files, the Ctrl+K command palette and the app lock.
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -23,7 +23,6 @@ function ToolBack({ icon }: { icon: React.ReactNode }) {
 // ------------------------------------------------------------------ times
 
 const at = (d: Date, h: number, m = 0) => { const x = new Date(d); x.setHours(h, m, 0, 0); return x.getTime(); };
-const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
 /** The usual "when": later today, tomorrow morning, the weekend, next week. */
 export function timeChoices(now = new Date()): { label: string; at: number }[] {
@@ -169,6 +168,18 @@ export function useSentByMe() {
   return (hs: MsgHeader[]) => hs.length > 0 && hs.every((h) => own.has(h.fromAddr.toLowerCase()) && !["drafts", "outbox", "templates"].includes(app.folders.find((f) => f.id === h.folderId)?.role || ""));
 }
 
+/** What the reminder on these emails is called: for ones you sent, or for one that somebody sent you. Empty: it makes no sense for them. */
+export function useWaitLabel() {
+  const app = useApp();
+  const mine = useSentByMe();
+  return (hs: MsgHeader[], phone = false) => {
+    if (mine(hs)) return phone ? "Remind me if nobody replies" : "Remind Me if Nobody Replies";
+    const role = hs.length === 1 && (app.folders.find((f) => f.id === hs[0].folderId)?.role || "");
+    if (role === false || ["drafts", "outbox", "templates", "sent", "junk", "trash"].includes(role)) return "";
+    return phone ? "Remind me if they don't write again" : "Remind Me if They Don't Write Again";
+  };
+}
+
 export function WaitingTab() {
   const app = useApp();
   const actions = useMailActions();
@@ -177,7 +188,7 @@ export function WaitingTab() {
   const open = (w: Waiting) => (w.mail ? actions.openInTab({ id: w.mail, subject: w.subject } as MsgHeader) : app.toast("That email isn't here any more. It was deleted.", "error"));
   return (
     <div className="tool-page">
-      <div className="tool-head"><ToolBack icon={<Hourglass size={20} />} /><h2>Waiting for a reply</h2><span className="muted">Emails you sent with a reminder. An email leaves this list by itself when somebody answers.</span></div>
+      <div className="tool-head"><ToolBack icon={<Hourglass size={20} />} /><h2>Waiting for a reply</h2><span className="muted">Emails with a reminder: ones you sent, and ones whose sender still owes you something. An email leaves this list by itself when somebody answers.</span></div>
       {list === null ? <div className="muted pad">Loading...</div> : !list.length ? (
         <div className="empty-state"><Hourglass size={34} /><div>No email is waiting for a reply.</div><div className="muted small">{phone ? "Open an email you sent and choose Remind me if nobody replies in its menu." : "Press Remind when you write an email, or right-click one you sent."}</div></div>
       ) : (
@@ -185,11 +196,11 @@ export function WaitingTab() {
           {list.map((w) => (
             <div key={w.key} className="tool-row snoozed-row waiting-row" role="listitem" onDoubleClick={() => open(w)}>
               <div className="grow ellipsis">
-                <div className="ellipsis"><b>{w.to || "Nobody"}</b> <span className="muted">sent {fmtDate(w.sent)}</span></div>
+                <div className="ellipsis"><b>{w.to || "Nobody"}</b> <span className="muted">{w.theirs ? "wrote" : "sent"} {fmtDate(w.sent)}</span></div>
                 <div className="ellipsis">{w.subject || "(no subject)"}</div>
               </div>
               <span className={"snooze-when" + (w.due <= Date.now() ? " late" : "")} title={new Date(w.due).toLocaleString()}>{w.due <= Date.now() ? "No reply yet" : <><AlarmClock size={13} /> {whenText(w.due)}</>}</span>
-              {w.mail > 0 && <button className="btn small" onClick={() => actions.reply(w.mail)}>Follow up</button>}
+              {w.mail > 0 && <button className="btn small" onClick={() => actions.reply(w.mail)}>{w.theirs ? "Reply" : "Follow up"}</button>}
               <button className="btn small" onClick={(e) => menuAt(e.currentTarget, change(w))}>Change</button>
               {!phone && <button className="btn small" onClick={() => stop(w)}>Remove</button>}
             </div>

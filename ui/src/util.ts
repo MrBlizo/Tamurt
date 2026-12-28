@@ -30,6 +30,12 @@ export function startOfDay(t: number | Date): Date {
   return d;
 }
 
+export const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+/** An hour of the day that `t` is in, by the clock on the wall. */
+export const atHour = (t: number, h: number, m = 0) => { const x = new Date(t); x.setHours(h, m, 0, 0); return x.getTime(); };
+/** Where the clock stood at `t` on the day that began at `day`, in hours: right also when the clocks change that day. */
+export const clockHours = (t: number, day: number) => (t <= day ? 0 : sameDay(t, day) ? new Date(t).getHours() + new Date(t).getMinutes() / 60 : 24);
+
 export function sameDay(a: number | Date, b: number | Date) {
   return startOfDay(a).getTime() === startOfDay(b).getTime();
 }
@@ -220,6 +226,8 @@ export interface EventData {
   zone?: string;
   /** a changed day: the repeating event it belongs to, and when it was planned */
   partOf?: number; origStart?: number;
+  /** the task whose place on the day this is (Today.tsx): its record, and the id it has on every device */
+  taskId?: number; taskUid?: string;
   /** one day of a repeating event that Google or Outlook spreads out */
   series?: string;
   reminder: number | null; description: string; status?: string; category?: string; uid?: string;

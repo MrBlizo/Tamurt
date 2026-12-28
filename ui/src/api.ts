@@ -78,7 +78,15 @@ export interface Cert { id: number; own: boolean; email: string; name: string; i
 export interface Copies { keep: number; extra: number[]; folderId: number; from: string; subject: string; date: number; size: number }
 
 /** A sent email that waits for an answer (src/waiting.rs). `mail` is 0 when it isn't here any more. */
-export interface Waiting { key: string; mail: number; folderId: number; messageId: string; subject: string; to: string; sent: number; due: number }
+export interface Waiting { key: string; mail: number; folderId: number; messageId: string; subject: string; to: string; sent: number; due: number; theirs?: boolean }
+
+export interface MoveFound { path: string; name: string; kind: string; size: number; folders: [string, number][]; emails: number; contacts: number; events: number; tasks: number; notes: number; error: string }
+export interface MoveChoice { mail: boolean; contacts: boolean; calendar: boolean; notes: boolean; without: string[] }
+export interface MoveDone { emails: number; folders: number; contacts: number; events: number; tasks: number; notes: number; known: number; broken: number; stopped: boolean; problems: string[] }
+
+/** Microsoft 365 through Microsoft's own way in, without IMAP (src/graphmail.rs); a shared mailbox is one, too */
+export const isGraph = (a: Pick<Account, "inHost">) => a.inHost === "graph.microsoft.com";
+export const isShared = (a: Pick<Account, "inHost" | "inSecurity">) => isGraph(a) && a.inSecurity === "shared";
 
 export const api = {
   notesList: () => invoke<Record<string, unknown>[]>("notes_list"),
@@ -244,6 +252,16 @@ export const api = {
   getNewMail: (accountId: number | null) => invoke<{ newMail: NewMailItem[]; errors: string[]; checked: number[] }>("get_new_mail", { accountId }),
   saveAccount: (a: any) => invoke<number>("save_account", { a }),
   deleteAccount: (id: number) => invoke("delete_account", { id }),
+  /** a mailbox that others share with a Microsoft 365 account; its new account's id */
+  addSharedMailbox: (accountId: number, email: string, name: string) => invoke<number>("add_shared_mailbox", { accountId, email, name }),
+  /** people of the person's company or school, by a part of their name */
+  companyPeople: (text: string) => invoke<{ name: string; email: string; what: string }[]>("company_people", { text }),
+  /** Outlook files that stand where Outlook keeps them; choosing files or a folder; what is in them; bringing it in */
+  moveinNearby: () => invoke<MoveFound[]>("movein_nearby"),
+  moveinPick: (folder: boolean) => invoke<string[]>("movein_pick", { folder }),
+  moveinLook: (paths: string[]) => invoke<MoveFound[]>("movein_look", { paths }),
+  moveinRun: (paths: string[], choice: MoveChoice) => invoke<MoveDone>("movein_run", { paths, choice }),
+  moveinStop: () => invoke<void>("movein_stop"),
   reorderAccounts: (ids: number[]) => invoke("reorder_accounts", { ids }),
   autodetect: (email: string) => invoke<DetectResult>("autodetect", { email }),
   testAccount: (a: any) => invoke<string[]>("test_account", { a }),

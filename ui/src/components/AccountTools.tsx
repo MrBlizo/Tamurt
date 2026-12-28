@@ -1,9 +1,9 @@
 import { accountColor, escapeHtml, initials, isAndroid } from "../util";
 import { RichText } from "./RichText";
 import { AwaySettings } from "./Writing";
-import React, { useEffect, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronRight, Plus, Minus, Trash2, HardDrive, Filter } from "lucide-react";
-import { api, Account, errText, Identity, Rec } from "../api";
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, ChevronRight, ChevronUp, Plus, Minus, Trash2, HardDrive, Filter } from "lucide-react";
+import { api, Account, errText, Identity, isGraph, isShared, Rec } from "../api";
 import { useApp } from "../store";
 import { AccountPref } from "../sounds";
 import { pauseAccount } from "../mailActions";
@@ -207,6 +207,42 @@ function SignatureField({ id, onChange }: { id: Identity; onChange: (p: Partial<
   );
 }
 
+/** Mailboxes that colleagues share, like info@company.com: each becomes an account of its own. */
+function SharedMailbox({ owner }: { owner: Account }) {
+  const app = useApp();
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const have = app.accounts.filter((a) => isShared(a) && a.username.toLowerCase() === owner.email.toLowerCase());
+  const add = async () => {
+    setBusy(true);
+    try {
+      const id = await api.addSharedMailbox(owner.id, email.trim(), name.trim());
+      await app.refresh(); app.invalidate();
+      app.toast(`${email.trim()} is in Tamurt now`, "ok");
+      setOpen(false); setEmail(""); setName("");
+      app.getNewMail(id);
+    } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <h3>Shared mailboxes</h3>
+      <p className="muted small">An address that you answer together with others at work, like info@company.com. Tamurt opens it with your own sign-in, and what you send from it carries its address.</p>
+      {have.length > 0 && <p>{have.map((a) => a.email).join(", ")}</p>}
+      {!open ? <button className="btn" onClick={() => setOpen(true)}>Add a shared mailbox...</button> : (
+        <div className="shared-add">
+          <div className="row2">
+            <Field label="Its address"><input autoFocus type="email" value={email} placeholder="info@company.com" onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => e.key === "Enter" && /@.+\./.test(email) && !busy && add()} /></Field>
+            <Field label="Name people see"><input value={name} placeholder="Customer support" onChange={(e) => setName(e.target.value)} /></Field>
+          </div>
+          <div className="btn-row"><button className="btn primary" disabled={busy || !/@.+\./.test(email)} onClick={add}>{busy ? "Waiting for browser..." : "Sign in and add"}</button><button className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancel</button></div>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** All accounts, and the pages of the one that is opened. `list` shows only the list (used while searching). */
 export function AccountsSettings({ accountId, n, list }: { accountId?: number; n?: number; list?: boolean }) {
   const app = useApp();
@@ -224,20 +260,42 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
   useEffect(() => { setForm(app.accounts.find((a) => a.id === accId) || null); setPassword(""); }, [accId, app.accounts]);
   useEffect(() => { setIdents(app.identitiesFor(accId)); }, [accId, app.identities]);
 
+  const mine = app.accounts.filter((a) => a.kind !== "local");
+  const dragged = useRef<number | null>(null);
+  const [over, setOver] = useState(-1);
+  const move = async (from: number, to: number) => {
+    if (from === to || to < 0 || to >= mine.length) return;
+    // the colours go by the order: each account keeps the one it has
+    app.setSetting("accounts.colors", { ...(app.setting<Record<string, string>>("accounts.colors") || {}), ...Object.fromEntries(mine.map((a) => [a.id, accountColor(a.sortOrder, a.id)])) });
+    const next = [...mine];
+    next.splice(to, 0, ...next.splice(from, 1));
+    try { await api.reorderAccounts(next.map((a) => a.id)); await app.refresh(); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); }
+  };
+
   if (!form || list) return (
     <section>
       <h2>Accounts</h2>
-      {app.accounts.filter((a) => a.kind !== "local").map((a) => (
-        <button key={a.id} className="account-card" onClick={() => { setAccId(a.id); setSection("account"); }}>
+      {mine.map((a, i) => (
+        <div key={a.id} className={"account-line" + (over === i && dragged.current !== null && dragged.current !== i ? " over" : "")} draggable={!isAndroid && mine.length > 1}
+          onDragStart={(e) => { dragged.current = i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", a.email); }} onDragOver={(e) => { if (dragged.current !== null) { e.preventDefault(); setOver(i); } }} onDragEnd={() => { dragged.current = null; setOver(-1); }}
+          onDrop={(e) => { e.preventDefault(); const from = dragged.current; dragged.current = null; setOver(-1); if (from !== null) move(from, i); }}>
+        <button className="account-card" onClick={() => { setAccId(a.id); setSection("account"); }}>
           <span className="avatar" style={{ background: accountColor(a.sortOrder, a.id) }}>{initials(a.fullName || a.email)}</span>
-          <span className="grow"><b>{a.name}{prefs[a.id]?.paused && <em className="paused-mark">Paused</em>}</b><small>{[a.email !== a.name && a.email, a.oauthProvider === "google" ? "Google" : a.oauthProvider === "microsoft" ? "Microsoft" : a.kind.toUpperCase()].filter(Boolean).join(" · ")}</small></span>
+          <span className="grow"><b>{a.name}{prefs[a.id]?.paused && <em className="paused-mark">Paused</em>}</b><small>{[a.email !== a.name && a.email, a.oauthProvider === "google" ? "Google" : isShared(a) ? "Shared mailbox" : isGraph(a) ? "Microsoft 365" : a.oauthProvider === "microsoft" ? "Microsoft" : a.kind.toUpperCase()].filter(Boolean).join(" · ")}</small></span>
           <ChevronRight size={17} />
         </button>
+        {mine.length > 1 && <span className="account-move">
+          <button className="icon-btn" title="Move up" aria-label={`Move ${a.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}><ChevronUp size={16} /></button>
+          <button className="icon-btn" title="Move down" aria-label={`Move ${a.name} down`} disabled={i === mine.length - 1} onClick={() => move(i, i + 1)}><ChevronDown size={16} /></button>
+        </span>}
+        </div>
       ))}
+      {mine.length > 1 && <p className="muted small">The folders beside your mail stand in this order.</p>}
       {!app.accounts.some((a) => a.kind !== "local") && <p className="muted">No email account yet.</p>}
       <div className="btn-row">
         <button className="btn primary" onClick={() => app.openDialog("accountWizard")}><Plus size={15} /> Add an email account</button>
-        <button className="btn" onClick={() => app.openDialog("thunderbirdImport")}>Import from Thunderbird</button>
+        {!isAndroid && <button className="btn" onClick={() => app.openDialog("thunderbirdImport")}>Import from Thunderbird</button>}
+        <button className="btn" onClick={() => app.openDialog("bringIn")}>Import files</button>
         {local && <button className="btn" onClick={() => setAccId(local.id)}><HardDrive size={15} /> {local.name}</button>}
       </div>
     </section>
@@ -254,9 +312,9 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
   };
   const ident = idents.find((i) => i.data.isDefault) || idents[0];
   const setIdent = (id: number, patch: Partial<Identity>) => setIdents(idents.map((i) => (i.id === id ? { ...i, data: { ...i.data, ...patch } } : i)));
-  const real = form.kind === "imap" || form.kind === "pop3";
+  const real = form.kind === "imap" || form.kind === "pop3", graph = isGraph(form);
 
-  const nav: [Section, string][] = [["account", "You and signature"], ["identities", "Other addresses"], ["server", "Server and sign-in"], ["smtp", "Sending"], ["copies", "Folders"], ["composition", "Writing"], ["away", "Automatic reply"], ["junk", "Junk mail"]];
+  const nav: [Section, string][] = [["account", "You and signature"], ["identities", "Other addresses"], ["server", "Server and sign-in"], ["smtp", "Sending"], ["copies", "Folders"], ["composition", "Writing"], ["away", "Automatic reply"], ["junk", "Junk mail"]].filter(([k]) => !graph || k !== "smtp") as [Section, string][];
 
   return (
     <div className="account-page">
@@ -327,7 +385,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
               <section>
                 <h2>Server and sign-in</h2>
                 {!real && <div className="notice">This is a sample account. It has no real server: Get Messages delivers sample mail and sending keeps a copy in Sent.</div>}
-                <Field label="Server type"><input disabled value={form.kind === "imap" ? "IMAP Mail Server" : form.kind === "pop3" ? "POP Mail Server" : "Sample (offline)"} /></Field>
+                {graph ? <p className="muted">{isShared(form) ? `A shared mailbox. Tamurt opens it with the Microsoft account of ${form.username}.` : "Microsoft 365, through Microsoft's own way in. There is no server to set up."}</p> : <><Field label="Server type"><input disabled value={form.kind === "imap" ? "IMAP Mail Server" : form.kind === "pop3" ? "POP Mail Server" : "Sample (offline)"} /></Field>
                 <div className="row2">
                   <Field label="Server name"><input value={form.inHost} disabled={!real} onChange={(e) => set({ inHost: e.target.value })} /></Field>
                   <Field label="Port"><input type="number" value={form.inPort} disabled={!real} onChange={(e) => set({ inPort: Number(e.target.value) })} /></Field>
@@ -336,19 +394,20 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
                 <div className="row2">
                   <Field label="Connection security"><select value={form.inSecurity} disabled={!real} onChange={(e) => set({ inSecurity: e.target.value })}><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">None</option></select></Field>
                   <Field label="Authentication method"><select value={form.auth} disabled={!real} onChange={(e) => set({ auth: e.target.value })}><option value="password">Normal password</option><option value="oauth2">OAuth2</option></select></Field>
-                </div>
+                </div></>}
                 {form.auth === "oauth2" ? (
                   <div className="row2">
                     <span className="muted">{form.oauthSignedIn ? "Signed in." : "Not signed in yet."}</span>
-                    <button className="btn" disabled={!!busy} onClick={async () => { setBusy("oauth"); try { await save(); app.toast(await api.oauthSignIn(form.id, form.oauthProvider || (form.inHost.includes("gmail") ? "google" : "microsoft"), form.email), "ok"); await app.refresh(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "oauth" ? "Waiting for browser..." : "Sign in..."}</button>
+                    <button className="btn" disabled={!!busy} onClick={async () => { setBusy("oauth"); try { await save(); app.toast(await api.oauthSignIn(form.id, isShared(form) ? "microsoft-mail-shared" : graph ? "microsoft-mail" : form.oauthProvider || (form.inHost.includes("gmail") ? "google" : "microsoft"), graph ? form.username : form.email), "ok"); await app.refresh(); } catch (e) { app.toast(errText(e), "error"); } finally { setBusy(""); } }}>{busy === "oauth" ? "Waiting for browser..." : "Sign in..."}</button>
                   </div>
                 ) : real && (
                   <Field label="Password" hint={form.hasPassword ? "A password is saved. Type a new one to replace it." : "No password saved."}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
                 )}
-                {form.oauthProvider === "microsoft" && form.oauthSignedIn && (
+                {form.oauthProvider === "microsoft" && form.oauthSignedIn && !isShared(form) && !/@(outlook|hotmail|live|msn)\./i.test(form.email) && <SharedMailbox owner={form} />}
+                {form.oauthProvider === "microsoft" && form.oauthSignedIn && !isShared(form) && (
                   <>
                     <h3>Focused Inbox</h3>
-                    <p className="muted small">Show the Inbox in Outlook's own two tabs, Focused and Other, sorted by Microsoft the same as in Outlook. It needs one more Microsoft sign-in that only lets Tamurt read how your mail is sorted.</p>
+                    <p className="muted small">Show the Inbox in Outlook's own two tabs, Focused and Other, sorted by Microsoft the same as in Outlook.{!graph && " It needs one more Microsoft sign-in that only lets Tamurt read how your mail is sorted."}</p>
                     {app.accountOf(form.id)?.focused ? (
                       <div className="row2">
                         <span className="muted">Focused Inbox is on.</span>
@@ -359,7 +418,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
                     )}
                   </>
                 )}
-                {(form.oauthProvider === "google" || form.oauthProvider === "microsoft") && form.oauthSignedIn && (
+                {(form.oauthProvider === "google" || form.oauthProvider === "microsoft") && form.oauthSignedIn && !isShared(form) && (
                   <>
                     <h3>Calendar, contacts and tasks</h3>
                     <p className="muted small">Sync this account's {form.oauthProvider === "google" ? "Google Calendar, Contacts and Tasks" : "Outlook calendar, contacts and To Do tasks"} with Tamurt, both ways, so the same events, people and tasks show on your phone, laptop and the web. It needs one more sign-in that only gives Tamurt those three.</p>

@@ -91,10 +91,15 @@ export const DEFAULTS: Record<string, any> = {
   "lock.minutes": 10,
   "app.closeToTray": true,
   "app.motion": "full",
-  "phone.tabs": ["mail", "calendar", "addressbook", "tasks", "notes"],
+  "phone.tabs": ["mail", "today", "calendar", "tasks", "notes"],
+  /** the overview of the day as a notification: "08:00", empty = off; only on working days */
+  "today.brief": "",
+  "today.briefWork": false,
+  /** the page Tamurt opens on */
+  "app.startOn": "mail",
 };
 
-export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "tasks" | "notes" | "settings" | "accountSettings" | "source" | "snoozed" | "waiting" | "subscriptions" | "files" | "person" | "space";
+export type TabKind = "mail" | "message" | "search" | "addressbook" | "calendar" | "today" | "tasks" | "notes" | "settings" | "accountSettings" | "source" | "snoozed" | "waiting" | "subscriptions" | "files" | "person" | "space";
 export interface Tab { id: string; kind: TabKind; title: string; params?: any }
 export interface Toast { id: number; text: string; kind?: "info" | "error" | "ok"; action?: { label: string; run: () => void } }
 export interface Dialog { kind: string; props?: any }

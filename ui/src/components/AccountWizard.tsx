@@ -27,6 +27,8 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [log, setLog] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
+  /** both ways into Microsoft 365 are offered */
+  const [microsoft, setMicrosoft] = useState(false);
 
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -53,6 +55,8 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
         setProtocol(first.protocol as any);
         setIncoming(first);
         if (out) setOutgoing(out);
+        setMicrosoft(r.source === "microsoft365" && first.auth === "oauth2");
+        if (r.source === "microsoft365" && first.auth === "oauth2") chooseGraph();
         setStep("found");
       } else {
         const domain = email.split("@")[1] || "";
@@ -74,7 +78,7 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
   };
 
   const accountInput = () => ({
-    id: 0, name: email.trim(), email: email.trim(), fullName: name.trim(), kind: incoming.protocol,
+    id: 0, name: email.trim(), email: email.trim(), fullName: name.trim(), kind: graph ? "imap" : incoming.protocol,
     inHost: incoming.host, inPort: Number(incoming.port), inSecurity: incoming.security,
     outHost: outgoing.host, outPort: Number(outgoing.port), outSecurity: outgoing.security,
     username: incoming.username || email.trim(), outUsername: outgoing.username || incoming.username || email.trim(),
@@ -92,6 +96,12 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
     } catch (e) { setError(errText(e)); } finally { setTesting(false); }
   };
 
+  /** Microsoft's own way in: for work and school addresses, whose organization often switches IMAP off */
+  const graph = incoming.protocol === "graph";
+  const imapWay = detect?.incoming.find((i) => i.protocol === "imap");
+  const chooseGraph = () => { setIncoming({ protocol: "graph", host: "graph.microsoft.com", port: 443, security: "ssl", username: email.trim(), auth: "oauth2" }); setOutgoing({ protocol: "smtp", host: "graph.microsoft.com", port: 443, security: "ssl", username: email.trim(), auth: "oauth2" }); };
+  const chooseImap = () => { if (imapWay) { setIncoming(imapWay); setProtocol("imap"); } if (detect?.outgoing) setOutgoing(detect.outgoing); };
+
   const providerName = detect?.oauthProvider === "microsoft" ? "Microsoft" : "Google";
 
   const finish = async () => {
@@ -107,12 +117,14 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
       const id = await api.saveAccount(input);
       if (input.auth === "oauth2") {
         try {
-          await api.oauthSignIn(id, input.oauthProvider, input.email);
+          await api.oauthSignIn(id, graph ? "microsoft-mail" : input.oauthProvider, input.email);
         } catch (e) {
           // don't keep an account that can't sign in
           await api.deleteAccount(id).catch(() => {});
           await app.refresh();
-          setError(`Sign-in didn't finish: ${errText(e)} You can try again, or use an app password instead.`);
+          const own = input.oauthProvider === "microsoft";
+          if (own) setMicrosoft(true);
+          setError(`Sign-in didn't finish: ${errText(e)} ${!own ? "You can try again, or use an app password instead." : graph ? "Your organization may have to allow Tamurt first: ask its IT support." : "If IMAP is switched off for this address, choose Microsoft 365 below and sign in again."}`);
           setStep("found");
           return;
         }
@@ -224,6 +236,16 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
           } as Record<string, string>)[detect.source] ?? "Configuration found by trying common server names"}</div>}
           {/* without Bridge there is nothing to choose or check yet */}
           {detect.source !== "bridgeOff" && <><div className="proto-choice">
+            {microsoft ? <>
+              <label className={"proto-card" + (graph ? " on" : "")}>
+                <input type="radio" checked={graph} onChange={chooseGraph} />
+                <div><b>Microsoft 365</b><div className="muted small">Microsoft's own way in. It works where IMAP is switched off, with shared mailboxes and the people of your organization.</div></div>
+              </label>
+              <label className={"proto-card" + (!graph ? " on" : "")}>
+                <input type="radio" checked={!graph} onChange={chooseImap} />
+                <div><b>IMAP</b><div className="muted small">The way every mail app knows, if your organization allows it.</div></div>
+              </label>
+            </> : <>
             {detect.incoming.some((i) => i.protocol === "imap") && (
               <label className={"proto-card" + (protocol === "imap" ? " on" : "")}>
                 <input type="radio" checked={protocol === "imap"} onChange={() => chooseProtocol("imap")} />
@@ -235,16 +257,16 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
                 <input type="radio" checked={protocol === "pop3"} onChange={() => chooseProtocol("pop3")} />
                 <div><b>POP3 (keep mail on your {isAndroid ? "phone" : "computer"})</b><div className="muted small">Download messages to this {isAndroid ? "phone" : "computer"}.</div></div>
               </label>
-            )}
+            )}</>}
           </div>
-          <table className="found-table">
+          {!graph && <table className="found-table">
             <tbody>
               <tr><th><Mail size={14} /> Incoming</th><td>{incoming.protocol.toUpperCase()}</td><td>{incoming.host}:{incoming.port}</td><td>{SEC_LABEL[incoming.security]}</td></tr>
               {outgoing.host && <tr><th><Server size={14} /> Outgoing</th><td>SMTP</td><td>{outgoing.host}:{outgoing.port}</td><td>{SEC_LABEL[outgoing.security]}</td></tr>}
               <tr><th>Username</th><td colSpan={3}>{incoming.username || email}</td></tr>
               <tr><th><ShieldCheck size={14} /> Sign-in</th><td colSpan={3}>{incoming.auth === "oauth2" ? `Browser sign-in with ${detect.oauthProvider === "google" ? "Google" : "Microsoft"} (OAuth2)` : "Password"}</td></tr>
             </tbody>
-          </table></>}
+          </table>}</>}
           {incoming.auth !== "oauth2" && detect.help && (
             <div className="wizard-tip">
               <b>{detect.help.title}</b>
@@ -270,8 +292,8 @@ export function AccountWizard({ onClose }: { onClose: () => void }) {
           )}
           {incoming.auth === "oauth2" && (
             <div className="wizard-tip">
-              <b>Sign in with {providerName}.</b> Your browser opens {providerName}'s own sign-in page. Choose your account and allow Tamurt to read and send your mail, then come back here. Tamurt never sees your {providerName} password.
-              <button className="link-btn" onClick={() => { setIncoming({ ...incoming, auth: "password" }); setOutgoing({ ...outgoing, auth: "password" }); }}>Use an app password instead</button>
+              <b>Sign in with {providerName}.</b> Your browser opens {providerName}'s own sign-in page. Choose your account and allow Tamurt to read and send your mail, then come back here. Tamurt never sees your {providerName} password.{graph && " If Microsoft says that an administrator has to approve Tamurt, only the IT support of your organization can do that."}
+              {!microsoft && <button className="link-btn" onClick={() => { setIncoming({ ...incoming, auth: "password" }); setOutgoing({ ...outgoing, auth: "password" }); }}>Use an app password instead</button>}
             </div>
           )}
           {log.length > 0 && <details className="log"><summary>Details</summary>{log.map((l, i) => <div key={i}>{l}</div>)}</details>}

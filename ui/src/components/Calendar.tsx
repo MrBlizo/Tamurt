@@ -1,11 +1,12 @@
 import { LinkedNotes } from "./Notes";
+import { QuickAdd } from "./Today";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Cloud, CloudOff, CornerDownRight, Globe, Mail, List, RefreshCw, ChevronDown, ChevronLeft, ChevronRight, Plus, CalendarPlus, ListTodo, Bell, Cake, Users, Trash2, Repeat, MapPin, Clock, CheckCircle2, Circle, Download, Upload, Search, AlignLeft, Copy, Pencil, Video } from "lucide-react";
 import { api, Account, errText, Rec } from "../api";
 import { listen } from "@tauri-apps/api/event";
 import { LEVEL, useBack } from "../back";
 import { useApp } from "../store";
-import { DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
+import { clockHours, DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { menuAt, showMenu } from "./Menu";
 import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
@@ -42,7 +43,7 @@ export function useCalData() {
   return { cals, events: events.filter((e) => visible.has(e.parentId) || !cals.length), allEvents: events, tasks: tasks.filter((t) => visible.has(t.parentId)), allTasks: tasks, load, hasBirthdays: contacts.length > 0, birthdaysIn };
 }
 
-const calColor = (cals: Rec<CalData>[], id: number) => id === BIRTHDAYS ? BIRTHDAY_COLOR : cals.find((c) => c.id === id)?.data.color || "#0e9f9a";
+export const calColor = (cals: Rec<CalData>[], id: number) => id === BIRTHDAYS ? BIRTHDAY_COLOR : cals.find((c) => c.id === id)?.data.color || "#0e9f9a";
 
 export function MiniMonth({ date, onPick, marks, weekStart }: { date: Date; onPick: (d: Date) => void; marks?: Set<number>; weekStart: number }) {
   const [cursor, setCursor] = useState(new Date(date.getFullYear(), date.getMonth(), 1));
@@ -168,8 +169,20 @@ async function withUid(t: Rec<TaskData>) {
   return t.data.uid;
 }
 
+/** Ticks a task off, or open again. A finished task has no open parts; Undo brings them back. */
+export async function finishTask(app: ReturnType<typeof useApp>, all: Rec<TaskData>[], t: Rec<TaskData>, load: () => void) {
+  const mark = (x: Rec<TaskData>, done: boolean) => api.saveRecord({ ...x, data: { ...x.data, completed: done, percent: done ? 100 : 0, completedAt: done ? Date.now() : null } });
+  const done = !t.data.completed, open = done && t.data.uid ? all.filter((k) => k.data.parentUid === t.data.uid && k.parentId === t.parentId && !k.data.completed) : [];
+  try {
+    await mark(t, done);
+    for (const k of open) await mark(k, true);
+    if (open.length) app.toast(`Done, with its ${open.length} open sub-task${open.length === 1 ? "" : "s"}`, "ok", { label: "Undo", run: async () => { await mark(t, false); for (const k of open) await mark(k, false); load(); } });
+  } catch (e) { app.toast(errText(e), "error"); }
+  load();
+}
+
 /** Deletes a task with its sub-tasks; Undo makes them again. */
-async function deleteTask(app: ReturnType<typeof useApp>, t: Rec<TaskData>, kids: Rec<TaskData>[]) {
+export async function deleteTask(app: ReturnType<typeof useApp>, t: Rec<TaskData>, kids: Rec<TaskData>[]) {
   for (const k of kids) await api.deleteRecord(k.id);
   await api.deleteRecord(t.id);
   app.toast(kids.length ? `Task deleted, with ${kids.length} sub-task${kids.length === 1 ? "" : "s"}` : "Task deleted", "info", { label: "Undo", run: async () => {
@@ -344,7 +357,7 @@ function CalendarSidebar({ cals, date, setDate, reload, events, birthdays: has }
   );
 }
 
-function layoutLanes(list: Occurrence[]) {
+export function layoutLanes(list: Occurrence[]) {
   const lanes: number[] = [];
   const out = new Map<string, { lane: number; lanes: number }>();
   const groups: Occurrence[][] = [];
@@ -599,13 +612,13 @@ export function CalendarTab() {
                 {Array.from({ length: 24 }, (_, h) => <div key={h} className="hour-line" style={{ top: h * PX }} />)}
                 {draft && busyBlocks(draft.busy, draft.guests, d.getTime(), startOfDay(d.getTime() + DAY * 1.5).getTime()).map((b) => <div key={"b" + b.start} className="ev-busy" style={{ top: ((b.start - d.getTime()) / 3600_000) * PX, height: ((b.end - b.start) / 3600_000) * PX - 2 }}><span>{b.names.join(", ")} busy</span></div>)}
                 {draft && !draft.allDay && draft.start < d.getTime() + DAY && draft.end > d.getTime() && (() => { const s = Math.max(draft.start, d.getTime()), e = Math.min(draft.end, d.getTime() + DAY); return <div className="ev-draft" onPointerDown={drag} onMouseDown={(ev) => ev.preventDefault()} onDoubleClick={(ev) => ev.stopPropagation()} title="Drag to move it" style={{ top: ((s - d.getTime()) / 3600_000) * PX, height: Math.max(20, ((e - s) / 3600_000) * PX - 2) }}><b>{draft.title || "New event"}</b><span>{fmtTime(draft.start)} to {fmtTime(draft.end)}</span></div>; })()}
-                {sameDay(d, Date.now()) && <div className="now-line" style={{ top: ((Date.now() - d.getTime()) / 3600_000) * PX }} />}
+                {sameDay(d, Date.now()) && <div className="now-line" style={{ top: clockHours(Date.now(), d.getTime()) * PX }} />}
                 {dayOcc.map((o) => {
                   const s = Math.max(o.start, d.getTime()), e = Math.min(o.end, d.getTime() + DAY);
                   const L = lanes.get(o.key) || { lane: 0, lanes: 1 };
                   return (
                     <div key={o.key} className="ev-block" style={{
-                      top: ((s - d.getTime()) / 3600_000) * PX, height: Math.max(18, ((e - s) / 3600_000) * PX - 2),
+                      top: clockHours(s, d.getTime()) * PX, height: Math.max(18, (clockHours(e, d.getTime()) - clockHours(s, d.getTime())) * PX - 2),
                       left: `${(L.lane / L.lanes) * 100}%`, width: `calc(${100 / L.lanes}% - 3px)`, background: calColor(cals, o.calId),
                     }} onClick={(ev) => { ev.stopPropagation(); openEvent(o); }} onDoubleClick={(ev) => ev.stopPropagation()} title={o.data.title}>
                       <div className="ev-title">{o.data.title}{!!o.data.guests?.length && <Users size={11} />}</div>
@@ -707,18 +720,17 @@ function DayTasks({ date }: { date: Date }) {
   const isToday = sameDay(date, Date.now());
   // what is late, or has no day, stands with today's
   const list = tasks.filter((t) => { const d = t.data; if (d.completed) return !!d.completedAt && sameDay(d.completedAt, date); return d.due ? sameDay(d.due, date) || (isToday && d.due < date.getTime()) : isToday; });
-  const add = async () => { const title = quick.trim(); if (!title) return; const due = new Date(date); due.setHours(17, 0, 0, 0); await api.saveRecord({ id: 0, kind: "task", parentId: taskHome(cals), data: { title, due: due.getTime(), start: null, priority: 5, percent: 0, completed: false, description: "" } }); setQuick(""); load(); };
   return (
     <aside className="day-tasks" aria-label="Tasks of the day">
       <h2>{isToday ? "Today's tasks" : `${date.toLocaleDateString(undefined, { weekday: "long" })}'s tasks`}</h2>
       <div className="dt-list">{list.map((t) => (
         <div key={t.id} className={"dt-row" + (t.data.completed ? " done" : "")}>
-          <button className="m3-icon" role="checkbox" aria-checked={t.data.completed} aria-label={t.data.title} onClick={async () => { const c = !t.data.completed; await api.saveRecord({ ...t, data: { ...t.data, completed: c, percent: c ? 100 : 0, completedAt: c ? Date.now() : null } }); load(); }}>{t.data.completed ? <CheckCircle2 size={23} className="ok-icon" /> : <Circle size={23} />}</button>
+          <button className="m3-icon" role="checkbox" aria-checked={t.data.completed} aria-label={t.data.title} onClick={() => finishTask(app, tasks, t, load)}>{t.data.completed ? <CheckCircle2 size={23} className="ok-icon" /> : <Circle size={23} />}</button>
           <button className="dt-title" dir="auto" onClick={() => app.openDialog("task", { task: t })}>{t.data.title}</button>
         </div>))}
         {!list.length && <p className="muted">Nothing to do.</p>}
       </div>
-      <label className="dt-add"><Plus size={19} /><input aria-label="Add a task" placeholder="Add a task" enterKeyHint="done" value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }} /></label>
+      <QuickAdd className="dt-add" cals={cals} load={load} day={date} />
     </aside>
   );
 }
@@ -756,21 +768,7 @@ export function TasksTab() {
   const rows = [...shownTop.values()].flatMap((t) => { const kids = kidsOf(t); return [{ t, kids, sub: false }, ...(shut[t.id] ? [] : [...kids].sort((a, b) => Number(a.data.completed) - Number(b.data.completed)).map((k) => ({ t: k, kids: [] as Rec<TaskData>[], sub: true })))]; });
   const addSub = async (t: Rec<TaskData>) => { app.openDialog("task", { task: { id: 0, kind: "task", parentId: t.parentId, partOf: t.id, data: {} } }); };
   const cur = tasks.find((t) => t.id === sel);
-  const mark = (t: Rec<TaskData>, done: boolean) => api.saveRecord({ ...t, data: { ...t.data, completed: done, percent: done ? 100 : 0, completedAt: done ? Date.now() : null } });
-  const toggleDone = async (t: Rec<TaskData>) => {
-    const done = !t.data.completed, open = done ? kidsOf(t).filter((k) => !k.data.completed) : [];
-    await mark(t, done);
-    // a finished task has no open parts; Undo brings them back
-    for (const k of open) await mark(k, true);
-    if (open.length) app.toast(`Done, with its ${open.length} open sub-task${open.length === 1 ? "" : "s"}`, "ok", { label: "Undo", run: async () => { await mark(t, false); for (const k of open) await mark(k, false); load(); } });
-    load();
-  };
-  const addQuick = async () => {
-    if (!quick.trim() || !cals.length) return;
-    await api.saveRecord({ id: 0, kind: "task", parentId: taskHome(cals), data: { title: quick.trim(), due: null, priority: 5, percent: 0, completed: false, description: "", uid: crypto.randomUUID() } });
-    setQuick("");
-    load();
-  };
+  const toggleDone = (t: Rec<TaskData>) => finishTask(app, tasks, t, load);
   const phone = usePhone();
   const newTask = () => app.openDialog("task", { task: { id: 0, kind: "task", parentId: 0, data: {} } });
   return (
@@ -799,7 +797,7 @@ export function TasksTab() {
           <div className="grow" />
           <div className="ab-search small"><Search size={13} /><input placeholder="Filter tasks" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         </div>
-        <div className="task-quick"><Plus size={15} /><input placeholder={phone ? "Add a task" : "Click here to add a new task"} value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addQuick()} /></div>
+        <QuickAdd className="in-tasks" cals={cals} load={load} placeholder={phone ? "Add a task" : "Add a task, like: Send the report Friday 14:00"} />
         <div className="task-table">
           <div className="task-row head"><span className="tc-done">Done</span><span className="tc-prio">!</span><span className="tc-title">Title</span><span className="tc-date">Due</span><span className="tc-pct">%</span><span className="tc-cal">Calendar</span></div>
           {rows.length === 0 && (phone ? <EmptyState title={filter === "completed" ? "Nothing done yet" : "All clear"} text={filter === "completed" ? undefined : "Add a task above, or tap New task."} /> : <div className="empty-note">No tasks here.</div>)}
@@ -869,7 +867,7 @@ export function TodayPane() {
   const open = tasks.filter((t) => !t.data.completed).sort((a, b) => (a.data.due ?? Infinity) - (b.data.due ?? Infinity));
   return (
     <aside className="today-pane">
-      <div className="tp-title">Today Pane</div>
+      <div className="tp-title">Events and tasks</div>
       <MiniMonth date={date} onPick={setDate} weekStart={app.setting("cal.weekStart")} />
       <div className="tp-section">
         <div className="tp-head"><span>Events</span><button className="icon-btn tiny" title="New Event" onClick={() => app.openDialog("event", { event: { id: 0, kind: "event", parentId: 0, data: {} } })}><Plus size={13} /></button></div>
@@ -889,12 +887,10 @@ export function TodayPane() {
       </div>
       <div className="tp-section">
         <div className="tp-head"><span>Tasks</span></div>
-        <div className="task-quick small"><Plus size={13} /><input placeholder="Add a task" value={quick} onChange={(e) => setQuick(e.target.value)} onKeyDown={async (e) => {
-          if (e.key === "Enter" && quick.trim() && cals.length) { await api.saveRecord({ id: 0, kind: "task", parentId: taskHome(cals), data: { title: quick.trim(), due: null, priority: 5, percent: 0, completed: false, description: "" } }); setQuick(""); load(); }
-        }} /></div>
+        <QuickAdd className="small" cals={cals} load={load} />
         {open.slice(0, 12).map((t) => (
           <div key={t.id} className={"tp-task" + (t.data.due && t.data.due < Date.now() ? " overdue" : "")}>
-            <span className="clickable" onClick={async () => { await api.saveRecord({ ...t, data: { ...t.data, completed: true, percent: 100, completedAt: Date.now() } }); load(); }}><Circle size={14} /></span>
+            <button className="icon-btn tiny" role="checkbox" aria-checked={false} aria-label={t.data.title} onClick={() => finishTask(app, tasks, t, load)}><Circle size={14} /></button>
             <span className="ellipsis" onDoubleClick={() => app.openDialog("task", { task: t })}>{t.data.title}</span>
           </div>
         ))}

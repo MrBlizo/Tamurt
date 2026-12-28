@@ -8,7 +8,7 @@ import { Logo } from "../Logo";
 import { api, MsgHeader } from "../../api";
 import { useApp } from "../../store";
 import { current, useMailActions } from "../../mailActions";
-import { useSentByMe, useSnooze, useUnsubscribe, useWaiting } from "../Productivity";
+import { useWaitLabel, useSnooze, useUnsubscribe, useWaiting } from "../Productivity";
 import { FolderPane, folderIdsForKey, folderKeyLabel, NewMessage } from "./FolderPane";
 import { ActionBar, folderMenuItems } from "./ActionBar";
 import { hit } from "../../shortcuts";
@@ -34,7 +34,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const app = useApp();
   const actions = useMailActions();
   const snoozer = useSnooze();
-  const sentByMe = useSentByMe();
+  const waitLabel = useWaitLabel();
   const waiting = useWaiting(active);
   const unsubscribe = useUnsubscribe();
   const firstInbox = app.folders.find((f) => f.role === "inbox");
@@ -328,7 +328,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
       { label: "Edit As New Message", onClick: () => actions.editAsNew(m.id), shortcut: "Ctrl+E" },
       { separator: true },
       { label: "Snooze", shortcut: "Z", submenu: () => snoozer.menu(hs) },
-      ...(sentByMe(hs) ? [{ label: "Remind Me if Nobody Replies", submenu: () => waiting.menu(hs) }] : []),
+      ...(waitLabel(hs) ? [{ label: waitLabel(hs), submenu: () => waiting.menu(hs) }] : []),
       { label: m.pinned ? "Unpin" : "Pin to Top", onClick: () => actions.pin(hs, !m.pinned), shortcut: "I" },
       { label: m.muted ? "Unmute Conversation" : "Mute Conversation", onClick: () => actions.mute(hs, !m.muted), shortcut: "Shift+M" },
       { label: "Note...", onClick: () => noteOn(m), shortcut: "E" },
@@ -619,7 +619,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
                     { label: "Note", onClick: () => editNote(single.id) },
                     { label: `Emails and files with ${single.fromName || single.fromAddr}`, onClick: () => actions.person(single.fromAddr, single.fromName) },
                     { label: "Snooze", submenu: () => snoozer.menu([single]) },
-                    ...(sentByMe([single]) ? [{ label: "Remind me if nobody replies", submenu: () => waiting.menu([single]) }] : []),
+                    ...(waitLabel([single]) ? [{ label: waitLabel([single], true), submenu: () => waiting.menu([single]) }] : []),
                     { label: "Tag", submenu: () => tagItems([single]) },
                     { label: "Move to", submenu: () => folderMenuItems(app, (fid) => { actions.move([single], fid); back(); }) },
                     { label: "New event from this email", onClick: () => actions.plan("event", single.id) },
@@ -736,7 +736,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           <div className="m3-drawer-head"><Logo size={30} /><span>Tamurt</span></div>
           <FolderPane current={folderKey} onSelect={(k) => { selectFolder(k); back(); }} />
           <div className="m3-drawer-more">
-            {([["addressbook", "Contacts"], ["calendar", "Calendar"], ["tasks", "Tasks"], ["files", "Files"], ["snoozed", "Snoozed"], ["waiting", "Waiting for a reply"], ["subscriptions", "Newsletters"], ["space", "Free up space"], ["settings", "Settings"]] as const)
+            {([["today", "Today"], ["addressbook", "Contacts"], ["calendar", "Calendar"], ["tasks", "Tasks"], ["files", "Files"], ["snoozed", "Snoozed"], ["waiting", "Waiting for a reply"], ["subscriptions", "Newsletters"], ["space", "Free up space"], ["settings", "Settings"]] as const)
               .filter(([k]) => !(app.setting<string[]>("phone.tabs") || []).includes(k))
               .map(([k, l]) => <button key={k} className="m3-row" onClick={() => { back(); app.openTab({ id: k, kind: k, title: l }); }}><span className="m3-row-text"><span className="m3-row-title">{l}</span></span></button>)}
           </div>

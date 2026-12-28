@@ -286,6 +286,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           { separator: true },
           { label: "New Folder...", onClick: () => { const accId = current.startsWith("f:") ? app.folders.find((f) => f.id === Number(current.slice(2)))?.accountId : accounts[0]?.id; if (accId) app.openDialog("prompt", { title: "New Folder", label: "Name", okLabel: "Create Folder", onOk: async (n: string) => { try { await api.createFolder(accId, null, n); app.invalidate(); } catch (e) { app.toast(errText(e), "error"); } } }); } },
           { label: "Add Mail Account...", onClick: () => app.openDialog("accountWizard") },
+          { label: "Import files...", onClick: () => app.openDialog("bringIn") },
           ...(isAndroid ? [] : [{ label: "Import from Thunderbird...", onClick: () => app.openDialog("thunderbirdImport") }]),
           { label: "Compact All Folders", onClick: async () => { await api.compact(); app.toast("Folders compacted"); } },
         ])}>

@@ -133,6 +133,7 @@
     send_message: ({ m }) => { lastSent = m; const scheduled = m.sendAt && m.sendAt > Date.now() + 1000; return { sentId: 99999, queued: true, deliveredLocally: 0, note: "", sendAt: scheduled ? m.sendAt : Date.now() + 10000, undo: !scheduled }; },
     cancel_send: () => ({ ...lastSent, sendAt: null, draftId: null }),
     snooze: ({ ids, until }) => { ids.forEach((id) => { const m = msgs.find((x) => x.id === id); if (m) m.snoozeUntil = until; }); return null; },
+    waiting_list: () => window.__waiting || [],
     list_snoozed: () => msgs.filter((m) => m.snoozeUntil > 0),
     list_subscriptions: ({ accountId } = {}) => [
       { sender: "news@alpinegear.example", name: "Alpine Gear Co.", count: 84, unread: 12, last: now, latestId: 8, oneClick: true, unsubscribed: 0, acc: 1 },

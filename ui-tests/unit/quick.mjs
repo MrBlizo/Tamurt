@@ -1,0 +1,56 @@
+// node ui-tests/unit/quick.mjs
+import { build } from "esbuild";
+import assert from "node:assert/strict";
+const { outputFiles } = await build({ entryPoints: [new URL("../../ui/src/quick.ts", import.meta.url).pathname], bundle: true, format: "esm", write: false });
+const { parseQuick } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+// Thursday 7 January 2027, 09:50
+const now = new Date(2027, 0, 7, 9, 50).getTime();
+const p = (t) => (t === null ? null : new Date(t).toLocaleString("sv").slice(0, 16));
+const is = (text, title, at, end = null, more = {}) => {
+  const q = parseQuick(text, now);
+  assert.deepEqual([q.title, q.at && (q.timed ? p(q.at) : p(q.at).slice(0, 10)), p(q.end)], [title, at, end], text);
+  for (const [k, v] of Object.entries(more)) assert.equal(q[k], v, `${text}: ${k}`);
+};
+is("Call Tom Friday 14:00", "Call Tom", "2027-01-08 14:00");
+is("Call Tom on Friday at 2pm", "Call Tom", "2027-01-08 14:00");
+is("Pay the rent tomorrow", "Pay the rent", "2027-01-08");
+is("Pay the rent by 1 February", "Pay the rent", "2027-02-01");
+is("Renew passport Dec 3rd", "Renew passport", "2027-12-03");
+is("Taxes 31.3.", "Taxes", "2027-03-31");
+is("Taxes 31.03.2028", "Taxes", "2028-03-31");
+is("Send it 2027-02-15", "Send it", "2027-02-15");
+is("Seminar Thursday 10:30-11:30", "Seminar", "2027-01-14 10:30", "2027-01-14 11:30");
+is("Lunch with Lina tomorrow 12-1pm", "Lunch with Lina", "2027-01-08 12:00", "2027-01-08 13:00");
+is("Sync 11-1pm", "Sync", "2027-01-07 11:00", "2027-01-07 13:00");
+is("Review from 14 to 15", "Review", "2027-01-07 14:00", "2027-01-07 15:00");
+is("Gym at 18 for 90 minutes", "Gym", "2027-01-07 18:00", "2027-01-07 19:30");
+is("Focus 14h30 for 2h", "Focus", "2027-01-07 14:30", "2027-01-07 16:30");
+is("Call the bank at 9", "Call the bank", "2027-01-08 09:00");
+is("Tea in 20 minutes", "Tea", "2027-01-07 10:10");
+is("Check the oven in an hour", "Check the oven", "2027-01-07 10:50");
+is("Follow up in 3 days", "Follow up", "2027-01-10");
+is("Report next Monday", "Report", "2027-01-11");
+is("Report next Friday", "Report", "2027-01-15");
+is("Report next week", "Report", "2027-01-11");
+is("Dinner tonight", "Dinner", "2027-01-07 20:00");
+is("Write tomorrow morning", "Write", "2027-01-08 09:00");
+is("Meet at noon", "Meet", "2027-01-07 12:00");
+is("Standup every weekday 9:15", "Standup", "2027-01-08 09:15", null, { repeat: "weekdays" });
+is("Water the plants every Sunday", "Water the plants", "2027-01-10", null, { repeat: "weekly" });
+is("Call mum !", "Call mum", null, null, { high: true });
+is("Send the draft, Friday", "Send the draft", "2027-01-08");
+// words and numbers that belong to the title
+is("Read chapter 14", "Read chapter 14", null);
+is("Order 2 tables", "Order 2 tables", null);
+is("Buy sun cream", "Buy sun cream", null);
+is("Fix issue 7-9", "Fix issue 7-9", null);
+is("May I ask", "May I ask", null);
+is("Version 2.2.0 notes", "Version 2.2.0 notes", null);
+is("Update to 3.1", "Update to 3.1", null);
+is("Room 204 at 25:00", "Room 204 at 25:00", null);
+is("Meeting 31.2.", "Meeting 31.2.", null);
+is("tomorrow", "tomorrow", null);
+is("The morning news", "The morning news", null);
+is("Look at 3 flats", "Look at 3 flats", null);
+is("Monday.com invoice", "Monday.com invoice", null);
+console.log("quick add: all read right");
