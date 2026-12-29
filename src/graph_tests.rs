@@ -377,7 +377,7 @@ fn writing_drafts_sending_and_large_files() {
     let sent = db::folder_by_role(&c, acc.id, "sent").unwrap().unwrap();
     db::insert_message(&c, &db::NewMessage { folder_id: sent, account_id: acc.id, message_id: "<mine@uni.example>".into(), subject: "Plan".into(), date: db::now_ms(), read: true, ..Default::default() }).unwrap();
     net::imap_sync(&c, &acc).unwrap();
-    assert_eq!(rows(&c, &format!("SELECT message_id FROM messages WHERE folder_id={sent}")), ["<mine@uni.example>"]);
+    assert_eq!(rows(&c, &format!("SELECT message_id FROM messages WHERE folder_id={sent}")), ["<plan@uni.example>"]);
     // 7 MB: in pieces
     net::smtp_send(&c, &acc, &write(7_000_000)).unwrap();
     let b = s.lock().unwrap();

@@ -56,13 +56,15 @@ pub fn score(conn: &Connection, subject: &str, from: &str, body: &str) -> i64 {
             // Robinson adjustment towards neutral for rare words
             let n = g / 2.0 + b;
             let p = (0.45 * 1.0 + n * p) / (1.0 + n);
-            probs.push(p);
+            if p.is_finite() {
+                probs.push(p);
+            }
         }
     }
     if probs.is_empty() {
         return 0;
     }
-    probs.sort_by(|a, b| (b - 0.5).abs().partial_cmp(&(a - 0.5).abs()).unwrap());
+    probs.sort_by(|a, b| (b - 0.5).abs().total_cmp(&(a - 0.5).abs()));
     probs.truncate(15);
     let (mut a, mut b) = (0f64, 0f64);
     for p in &probs {

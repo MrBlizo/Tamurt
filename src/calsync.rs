@@ -152,7 +152,7 @@ pub(crate) fn local_midnight(d: NaiveDate) -> i64 {
 }
 
 pub(crate) fn local_date(ms: i64) -> NaiveDate {
-    Local.timestamp_millis_opt(ms).single().map(|t| t.date_naive()).unwrap_or_else(|| Utc.timestamp_millis_opt(ms).unwrap().date_naive())
+    Local.timestamp_millis_opt(ms).single().map(|t| t.date_naive()).unwrap_or_else(|| Utc.timestamp_millis_opt(ms).single().unwrap_or_default().date_naive())
 }
 
 fn rfc3339(ms: i64) -> String {
