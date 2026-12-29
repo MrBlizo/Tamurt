@@ -11,7 +11,7 @@ APP = sys.argv[1]
 
 
 def adb(*a, raw=False):
-    out = subprocess.run(["adb", *a], capture_output=True, timeout=90).stdout
+    out = subprocess.run(["adb", *a], capture_output=True, timeout=240).stdout
     return out if raw else out.decode("utf-8", "replace")
 
 
@@ -19,6 +19,11 @@ def tap(words):
     """Taps the first button with one of these words; Android's question names it differently by version."""
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
     page = adb("shell", "cat", "/sdcard/ui.xml")
+    # a slow emulator: its own launcher stops answering for a while
+    if "isn't responding" in page.replace("&apos;", "'") and words != {"wait"}:
+        tap({"wait"})
+        time.sleep(20)
+        return tap(words)
     for node in re.findall(r"<node [^>]*>", page):
         text = re.search(r' text="([^"]*)"', node).group(1)
         if text.lower() in words:
