@@ -1471,7 +1471,7 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 .td-now::before { content: ""; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .td-hint { margin: 0 0 0 52px; color: var(--muted); }
 
-.td-lists { min-width: 0; display: grid; gap: 28px; }
+.td-lists { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
 .td-lists header { display: flex; align-items: center; gap: 8px; min-height: 30px; margin-bottom: 4px; color: var(--muted); }
 .td-lists h2 { margin: 0; font-size: 16px; font-weight: 650; color: var(--text); }
 .td-lists h3 { margin: 16px 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
@@ -1513,7 +1513,7 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 .shared-add { border-radius: 13px; background: var(--surface2); padding: 14px; max-width: 640px; }
 
 /* ---- 3.0: import files */
-.move-in { display: grid; gap: 12px; } .move-in p { margin: 0; line-height: 1.5; }
+.move-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .move-in p { margin: 0; line-height: 1.5; }
 .move-near, .move-file { display: flex; border: 0; border-radius: 12px; background: var(--surface2); color: var(--text); padding: 11px 14px; text-align: left; }
 .move-near { align-items: center; gap: 12px; cursor: pointer; } .move-near:hover:not(:disabled) { background: var(--hover); } .move-near svg { color: var(--accent); flex: none; }
 .move-in .grow { min-width: 0; display: flex; flex-direction: column; gap: 2px; } .move-in small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
