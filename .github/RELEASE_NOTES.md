@@ -1,12 +1,13 @@
-**Tamurt 2.2.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
+**Tamurt 3.0.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_2.2.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_3.0.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-2.2.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-3.0.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
-- Gmail, Outlook and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
+- A Today page that puts your meetings, tasks, emails and notes together
+- Gmail, Outlook, Microsoft 365 and any IMAP/POP3 account; sign in with Google or Microsoft in your browser
 - Push mail: new messages within seconds, with a notification, on your PC and your phone
 - Conversations, Gmail's tabs, Outlook's Focused and Other, tags, filters, a junk filter that learns, search with Ctrl+K
 - Undo send, scheduled send, follow-up reminders, snooze, one-click unsubscribe, a Files view of every attachment
@@ -15,8 +16,42 @@
 - Calendar, contacts and tasks, kept in sync with Google, Outlook, iCloud, Nextcloud and other calendar servers
 - Notes with checklists and pictures, linked to your emails, events and tasks
 - The same notes, tags, filters, signatures and settings on your PC and phone
-- App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird
+- App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird and Outlook
 - Android: Material design, widgets, tablets, swipe actions, Share to Tamurt, instant mail
+
+### New in 3.0
+**Today: the whole day on one page**
+- Meetings, tasks, emails that wait for a reply, snoozed emails that come back and your pinned notes, together. Open it with Ctrl+7, or from the bar on the phone.
+- Drag a task onto an hour to give it a time, or let Tamurt offer the next free ones. Drag it again to move it.
+- Look at tomorrow, too, and move what is left there with one click.
+- **Overview each morning,** if you want it: a notification at the time you choose, with your events, tasks and new emails.
+- Tamurt can open on Today instead of Mail (Settings > Calendar and tasks).
+
+**Add it in plain words**
+- Type `Call Tom Friday 14:00` or `Seminar Thursday 10:30-11:30`, and Tamurt fills in the day and the time. You see what it understood before you press Enter.
+
+**Work and school accounts**
+- Microsoft 365 mail works even where the organization has switched IMAP off. Some organizations have to approve Tamurt first.
+- **Shared mailboxes** such as info@company.com, opened with your own sign-in.
+- People of your organization are suggested while you type an address.
+
+**Move in**
+- Import Outlook files (.pst, .ost, .msg), mail archives (.mbox, .eml, Google Takeout), calendars (.ics) and contacts (.vcf, .csv), with their folders. You see what is in a file first, and choose what comes in. Importing a file twice adds nothing twice.
+- Put your accounts in your own order.
+
+**Writing**
+- **Offer times from your calendar:** puts your next free times into an email. Nothing is booked and nobody sees your calendar.
+- Be reminded when somebody who wrote to you doesn't write again.
+
+**Android widgets**
+- A new **Tasks** widget: tick a task off right on the home screen.
+- Your phone's list of widgets shows what each one looks like.
+
+**Fixed**
+- Phones marked the newest email as read when Tamurt started, though nobody had opened it.
+- Emails sent from Outlook accounts stood twice in Sent, and an answer to them did not always end its reminder.
+- Removing an account also removes its synced calendar, contacts and tasks.
+- Events stood an hour off on the days when the clocks change.
 
 ### New in 2.2
 **Meetings: invite people, get their answers**
