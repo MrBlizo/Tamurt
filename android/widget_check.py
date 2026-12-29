@@ -83,6 +83,15 @@ for night in ("no", "yes"):
     adb("shell", "input", "swipe", str(int(W * .9)), str(int(H * .3)), str(int(W * .1)), str(int(H * .3)), "250")
     time.sleep(3)
     picture(f"third page, night {night}", True)
+# a circle in the tasks widget ticks its task without opening Tamurt
+adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+circle = re.search(r'content-desc="Done: Send the draft"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', adb("shell", "cat", "/sdcard/ui.xml"))
+if circle:
+    x1, y1, x2, y2 = map(int, circle.groups())
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    time.sleep(6)
+ticked = "ticked in the widget" in adb("logcat", "-d", "-s", "Tamurt:*")
+print("a tap on a circle:", "ticked" if ticked else "nothing happened" if circle else "no circle found")
 there = adb("shell", "dumpsys", "appwidget")
 mine = set(re.findall(APP.replace(".", r"\.") + r"/com\.mrblizo\.tamurt\.(\w+Widget)", there))
 print("Android knows the widgets:", sorted(mine))
@@ -91,4 +100,4 @@ labels = [w for w in ("Write an email", "New event", "New note") if w in short]
 print("shortcuts:", labels)
 print(adb("logcat", "-d", "-s", "Tamurt:*", "AndroidRuntime:*", "RustStdoutStderr:*")[-3000:])
 crash = adb("logcat", "-d", "-b", "crash")
-sys.exit("The app crashed:\n" + crash if APP in crash else 0 if len(mine) == 5 and len(labels) == 3 else "A widget or a shortcut is missing.")
+sys.exit("The app crashed:\n" + crash if APP in crash else 0 if len(mine) == 5 and len(labels) == 3 and ticked else "A widget, a shortcut or the tick is missing.")

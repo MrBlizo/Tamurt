@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -63,6 +64,7 @@ class TaskTickReceiver : BroadcastReceiver() {
       Widgets.ticked = 0
       Widgets.refresh(c)
       Native.syncTasks(db)
+      Log.i("Tamurt", "ticked in the widget")
     }
     thread(name = "task-tick-hold") {
       worker.join(TimeUnit.SECONDS.toMillis(8))
@@ -273,7 +275,9 @@ object Widgets {
         else -> day("d MMM", due)
       }
       v.setTextViewText(r[3], day)
-      v.setTextColor(r[3], c.getColor(if (late) R.color.w_late else R.color.w_mute))
+      // by its name, so that it follows when the phone turns dark
+      val ink = if (late) R.color.w_late else R.color.w_mute
+      if (Build.VERSION.SDK_INT >= 31) v.setColor(r[3], "setTextColor", ink) else v.setTextColor(r[3], c.getColor(ink))
       v.show(r[3], day.isNotEmpty())
       v.setOnClickPendingIntent(
         r[1],
