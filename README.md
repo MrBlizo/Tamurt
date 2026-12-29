@@ -18,6 +18,8 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 
 <p align="center"><img src="docs/shots/desktop-mail-light.png" alt="Tamurt on Windows: two accounts, the Inbox with Gmail-style tabs and an email open" width="900"></p>
 
+<p align="center"><img src="docs/shots/desktop-today.png" alt="The Today page: meetings and planned tasks on the hours, beside tasks, waiting emails and notes" width="900"></p>
+
 <p align="center">
   <img src="docs/shots/desktop-meeting.png" alt="Inviting three people to an event beside the week" width="445">
   <img src="docs/shots/desktop-answers.png" alt="An event with its guests and their answers" width="445">
@@ -25,9 +27,9 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 
 <p align="center">
   <img src="docs/shots/phone-inbox-light.png" alt="Android: Inbox" width="175">
-  <img src="docs/shots/phone-email.png" alt="Android: reading an email" width="175">
-  <img src="docs/shots/phone-calendar.png" alt="Android: calendar" width="175">
-  <img src="docs/shots/phone-widgets.png" alt="Android: Tamurt's four widgets on the home screen" width="175">
+  <img src="docs/shots/phone-today.png" alt="Android: the Today page" width="175">
+  <img src="docs/shots/phone-widgets.png" alt="Android: Tamurt's widgets on the home screen" width="175">
+  <img src="docs/shots/phone-tasks-widget.png" alt="Android: the Tasks widget, to tick off on the home screen" width="175">
   <img src="docs/shots/phone-inbox-dark.png" alt="Android: dark theme" width="175">
 </p>
 
@@ -42,8 +44,12 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 
 ## Features
 
+**Today**
+- Meetings, tasks, emails that wait for a reply, snoozed emails and notes on one page
+- Drag a task onto an hour, or type `Call Tom Friday 14:00`; an overview each morning if you want it
+
 **Mail**
-- Gmail, Outlook and any IMAP or POP3 account, with server settings found automatically; sign in with Google or Microsoft in your browser
+- Gmail, Outlook, Microsoft 365 (also without IMAP, with shared mailboxes) and any IMAP or POP3 account, with server settings found automatically; sign in with Google or Microsoft in your browser
 - New messages within seconds, with a notification you can answer from
 - Conversations, folders, tags, Gmail's tabs, Outlook's Focused and Other, pin, mute, snooze, private notes, quick steps and rules
 - A junk filter that learns, one-click unsubscribe, blocked senders and a space cleaner
@@ -75,9 +81,9 @@ Tamurt keeps every account in one place and your mail on your own device. There 
 
 **On all your devices**
 - The same tags, rules, signatures and settings on PC and phone, kept encrypted in your own mailbox
-- Accounts moved to a phone with a code, import from Thunderbird, updates by itself
+- Accounts moved to a phone with a code, import from Thunderbird, Outlook files (.pst), mail archives, calendars and contacts, updates by itself
 - Light and dark themes with six accent colours; Material design on Android with swipes and Share to Tamurt
-- Android: home screen widgets (next up, unread, newest email, note), icon shortcuts, and two panes on tablets
+- Android: home screen widgets (next up, unread, newest email, note, tasks), icon shortcuts, and two panes on tablets
 
 Passwords and sign-in tokens are encrypted before they are saved: with Windows' per-user encryption (DPAPI), or with a key in the Android Keystore. Remote images in mail are blocked until you allow them.
 

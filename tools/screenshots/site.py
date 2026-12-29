@@ -30,6 +30,26 @@ CLOCK = """(() => { const Real = Date, by = new Real(2027, 0, 7, 9, 50).getTime(
 window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + by); } static now() { return Real.now() + by; } }; })()"""
 
 
+# What the Today page shows beside the meetings: a planned task, a late one, emails that wait and one that comes back.
+DAY = """window.addEventListener('DOMContentLoaded', () => { const I = window.__TAURI_INTERNALS__.invoke, at = (d, h, m = 0) => new Date(2027, 0, d, h, m).getTime();
+window.__waiting = [{ key: '1|followup:1', mail: 3, folderId: 1, messageId: '<a>', subject: 'Contract for the flat', to: 'Karim Benali', sent: at(4, 10), due: at(7, 9), theirs: false }, { key: '2|followup:2', mail: 4, folderId: 1, messageId: '<b>', subject: 'Numbers for February', to: 'Tom Keller', sent: at(5, 15), due: at(9, 9), theirs: true }];
+(async () => { const own = (await I('list_records', { kind: 'calendar' }))[1].id, rec = (kind, data) => I('save_record', { rec: { id: 0, kind, parentId: own, data } });
+  const t = await rec('task', { title: 'Write the agenda', due: at(7, 17), priority: 5, percent: 0, completed: false, uid: 'uu1' });
+  await rec('event', { title: 'Write the agenda', start: at(7, 12), end: at(7, 13), allDay: false, repeat: 'none', taskId: typeof t === 'object' ? t.id : t, taskUid: 'uu1' });
+  await rec('task', { title: 'Pay the electricity bill', due: at(5, 17), priority: 1, percent: 0, completed: false, uid: 'uu2' });
+  await I('snooze', { ids: [5], until: at(7, 16) }); })(); });"""
+# the pictures of the GitHub page (docs/shots), taken from the same screens
+SHOTS = {"pc-mail-light": "desktop-mail-light", "pc-mail-dark": "desktop-mail-dark", "pc-invite-light": "desktop-meeting", "pc-event-light": "desktop-answers", "pc-calendar-light": "desktop-calendar", "pc-today-light": "desktop-today",
+         "phone-mail-light": "phone-inbox-light", "phone-mail-dark": "phone-inbox-dark", "phone-read-light": "phone-email", "phone-calendar-light": "phone-calendar", "phone-today-light": "phone-today", "tablet-mail-light": "tablet-mail", "tablet-calendar-dark": "tablet-calendar"}
+
+
+def keep(pic, name):
+    pic.save(OUT / f"{name}.webp", quality=82, method=6)
+    if name in SHOTS:
+        w = 1440 if name.startswith("pc") else 1280 if name.startswith("tablet") else 660
+        pic.resize((w, round(w * pic.height / pic.width)), Image.LANCZOS).quantize(256, dither=Image.Dither.FLOYDSTEINBERG).save(take.OUT / f"{SHOTS[name]}.png", optimize=True)
+
+
 def files():
     out = []
     for i, (name, src, mail, words) in enumerate(SAMPLE):
@@ -101,6 +121,14 @@ def tablet_mail(g, phone):
 
 def tablet_calendar(g, phone):
     g.locator(".m3-nav-item", has_text="Calendar").click()
+
+
+def today(g, phone):
+    (g.locator(".m3-nav-item", has_text="Today") if phone else g.locator(".space-btn[data-space=today]")).first.click()
+
+
+def tablet_today(g, phone):
+    today(g, True)
 
 
 def tasks(g, phone):
@@ -191,8 +219,8 @@ def as_on_a_phone(pic):
     return out
 
 
-TABLET = {"tablet_mail": tablet_mail, "tablet_calendar": tablet_calendar}
-SCENES = {f.__name__: f for f in (mail, read, calendar, event, invite, tasks, notes, note, view, search, write, privacy)}
+TABLET = {"tablet_mail": tablet_mail, "tablet_calendar": tablet_calendar, "tablet_today": tablet_today}
+SCENES = {f.__name__: f for f in (mail, read, today, calendar, event, invite, tasks, notes, note, view, search, write, privacy)}
 
 
 def main():
@@ -206,7 +234,7 @@ def main():
         for theme in ("light", "dark"):
             for name in (n for n in want if n in TABLET):
                 ctx = browser.new_context(color_scheme=theme, viewport={"width": 1280, "height": 800}, device_scale_factor=1.5, user_agent=take.ANDROID.replace(" Mobile", ""))
-                for s in (CLOCK, take.MOCK, sample):
+                for s in (CLOCK, take.MOCK, sample, DAY if name == "tablet_today" else ""):
                     ctx.add_init_script(s)
                 g = ctx.new_page()
                 g.goto(f"{base}?theme={theme}")
@@ -214,7 +242,7 @@ def main():
                 pause(g, 500)
                 TABLET[name](g, True)
                 pause(g, 900)
-                Image.open(io.BytesIO(g.screenshot())).convert("RGB").save(OUT / f"{name.replace('_', '-')}-{theme}.webp", quality=82, method=6)
+                keep(Image.open(io.BytesIO(g.screenshot())).convert("RGB"), f"{name.replace('_', '-')}-{theme}")
                 ctx.close()
             for phone in (False, True):
                 opts = {"viewport": {"width": 412, "height": 892}, "device_scale_factor": 2, "user_agent": take.ANDROID} if phone else {"viewport": {"width": 1440, "height": 860}, "device_scale_factor": 1.5}
@@ -223,6 +251,7 @@ def main():
                     ctx.add_init_script(CLOCK)
                     ctx.add_init_script(take.MOCK)
                     ctx.add_init_script(sample)
+                    ctx.add_init_script(DAY if name == "today" else "")
                     g = ctx.new_page()
                     g.goto(f"{base}?theme={theme}")
                     g.wait_for_selector(".card-row", timeout=15000)
@@ -234,11 +263,10 @@ def main():
                     if not phone:
                         g.mouse.move(1430, 850)
                     pause(g, 900)
-                    to = OUT / f"{'phone' if phone else 'pc'}-{name}-{theme}.webp"
                     pic = Image.open(io.BytesIO(g.screenshot())).convert("RGB")
                     if phone:
                         pic = as_on_a_phone(pic.resize((660, round(660 * pic.height / pic.width)), Image.LANCZOS))
-                    pic.save(to, quality=82, method=6)
+                    keep(pic, f"{'phone' if phone else 'pc'}-{name}-{theme}")
                     ctx.close()
         browser.close()
     httpd.shutdown()
