@@ -220,7 +220,7 @@ export function TodayTab() {
     ...([["Due today", new Date()], ["Due tomorrow", addDays(new Date(), 1)], ["Due next week", addDays(new Date(), 7)]] as [string, Date][]).filter(([, x]) => !t.data.due || !sameDay(t.data.due, x)).map(([label, x]) => ({ label, onClick: () => due([t], on(t, x)) })),
     ...(t.data.due ? [{ label: "No day", onClick: () => due([t], null) }] : []),
     { separator: true },
-    { label: "Delete", onClick: async () => { await unplan(t); await deleteTask(app, t, kids(t)); d.load(); } },
+    { label: "Delete", onClick: async () => { await deleteTask(app, t, kids(t)); d.load(); } },
   ];
   const finish = (t: Task) => { try { navigator.vibrate?.(8); } catch { /* no motor */ } finishTask(app, d.allTasks, t, d.load); };
 

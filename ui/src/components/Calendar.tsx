@@ -595,7 +595,7 @@ export function CalendarTab() {
         <div className={gutters + " small muted allday"}>all day</div>
         {dayList.map((d) => (
           <div key={d.getTime()} className="wv-allday-cell" onDoubleClick={() => newAt(d.getTime(), true)}>
-            {shownOcc.filter((o) => isLong(o) && o.start < d.getTime() + DAY && o.end > d.getTime()).map((o) => evChip(o))}
+            {shownOcc.filter((o) => isLong(o) && o.start < d.getTime() + DAY && o.end > d.getTime()).map((o) => evChip(o, d))}
           </div>
         ))}
       </div>

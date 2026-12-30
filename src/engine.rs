@@ -241,11 +241,11 @@ fn kicked(account: i64) -> Option<bool> {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
     if crate::watch::up() {
-        // Tamurt listens in this process already but Android may have frozen it: the scheduled job has
-        // just thawed it, so its connections are stale. Make every account check now and give
-        // it time to finish (it posts the notifications itself).
-        net::wake_all();
-        std::thread::sleep(std::time::Duration::from_secs(25));
+        // Tamurt listens in this process already, but Android may have frozen it: each connection
+        // asks its server now, and one that died meanwhile is made again. The notifications come
+        // from there; the process stays awake while this waits.
+        net::nudge();
+        std::thread::sleep(std::time::Duration::from_secs(20));
         return Ok(0);
     }
     let c = db::open(db_path)?;

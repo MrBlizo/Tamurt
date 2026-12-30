@@ -172,3 +172,6 @@ jobs:
             adb logcat -d -b crash | tail -20
             adb shell pidof com.mrblizo.tamurt.test
             python3 android/widget_check.py com.mrblizo.tamurt.test
+            echo "== the alarm that keeps new mail coming while the phone sleeps:"; adb shell dumpsys alarm | grep -m1 "tamurt.test/com.mrblizo.tamurt.MailAlarm" || { echo "MailAlarm is NOT set"; exit 1; }
+            echo "== Android stops Tamurt in the background: it listens again without its window:"; adb root; adb wait-for-device; adb shell input keyevent HOME; adb logcat -c; adb shell 'kill -9 $(pidof com.mrblizo.tamurt.test)'
+            for i in $(seq 1 45); do adb logcat -d -s Tamurt | grep -q "listening for new mail" && break; sleep 2; done; adb logcat -d -s Tamurt | grep "listening for new mail" || { echo "it does NOT listen again"; adb shell dumpsys activity services com.mrblizo.tamurt.test | head -30; adb logcat -d -b crash | tail -30; exit 1; }

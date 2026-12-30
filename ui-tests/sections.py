@@ -505,6 +505,39 @@ def move_in(app, ctx):
 
 # ---------------------------------------------------------------- 17. restart
 
+def new_mail(app, ctx):
+    """How long an email needs from the server to the list, and that it is announced once."""
+    app.ok(go_folder("Inbox") + "T.click('.cat-tab', 'Primary'); return true", "the Inbox is open")
+    took = []
+    for i in range(6):
+        subject = f"Speed {i}"
+        app.ok(f"""window.__at = 0; const look = () => {{ if (T.all('.card-row', '{subject}').length) window.__at = Date.now(); else setTimeout(look, 15); }}; look(); return true""", f"watching for email {i + 1}")
+        # every other time the app is going through all its folders at the same moment
+        if i % 2:
+            app.ok("T.invoke('get_new_mail', { accountId: null }); return true", "with a round through all folders at the same time")
+        m = EmailMessage()
+        m["From"], m["To"], m["Subject"], m["Message-ID"] = "Speed <speed@seed.example>", ctx["me"], subject, make_msgid(domain="seed.example")
+        m["Date"] = formatdate(time.time(), localtime=True)
+        m.set_content("Is this one here yet?")
+        c = ctx["imap"]()
+        t = time.time() * 1000
+        c.append("INBOX", None, None, m.as_bytes())
+        at = app.js("for (let i = 0; i < 1500; i++) { if (window.__at) return window.__at; await T.sleep(20); } return 0", timeout=40)
+        took.append((at - t) / 1000 if at else 99)
+        time.sleep(1.2)
+    ctx["check"](max(took) < 4, f"new mail is in the list after {', '.join(f'{x:.1f}' for x in took)} s")
+    app.ok("await T.sleep(1500); const l = await T.invoke('list_messages', { folderIds: [(await T.invoke('list_folders')).find((f) => f.role === 'inbox').id] }); return [0,1,2,3,4,5].every((i) => l.filter((m) => m.subject === `Speed ${i}`).length === 1)", "each of them is there once")
+    # read on another device
+    c = ctx["imap"]()
+    c.select("INBOX")
+    _, ids = c.search(None, '(SUBJECT "Speed 0")')
+    t = time.time()
+    c.store(ids[0].split()[0], "+FLAGS", r"(\Deleted)")
+    c.expunge()
+    app.ok("await T.gone('.card-row', 'Speed 0', 90000); return true", "an email deleted on another device goes away here", timeout=100)
+    ctx["check"](time.time() - t < 15, f"after {time.time() - t:.1f} s")
+
+
 def restart(app, ctx):
     app.stop()
     app.start()
@@ -537,5 +570,6 @@ SECTIONS = [
     ("notes", notes),
     ("today", today),
     ("import files", move_in),
+    ("new mail speed", new_mail),
     ("restart", restart),
 ]

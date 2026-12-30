@@ -21,6 +21,7 @@ import parts_20
 import parts_21
 import parts_22
 import parts_30
+import parts_301
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
@@ -1231,6 +1232,7 @@ def main():
         parts_21.run(browser, url, MOCK, check, shot)
         parts_22.run(browser, url, MOCK, check, shot)
         parts_30.run(browser, url, MOCK, check, shot)
+        parts_301.run(browser, url, MOCK, check, shot)
         browser.close()
     httpd.shutdown()
     print(f"\n{len(failures)} failed" if failures else "\nall UI tests passed")

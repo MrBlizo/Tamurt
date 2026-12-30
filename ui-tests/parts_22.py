@@ -170,7 +170,7 @@ def run(browser, url, mock, check, shot):
     chips = w.locator(".wv-allday .ev-chip").all_inner_texts()
     check([c.strip() for c in chips] == ["Youssef's birthday", "Nadia turns 30"], f"birthdays stand on their day, once for a person in two address books: {chips}")
     z = w.locator(".wv-gutter.two.hours")
-    check(z.locator(".hour-label:not(.z2)").nth(14).inner_text() == "14" and z.locator(".hour-label.z2").nth(14).inner_text() == "13:00", f"14:00 in Zurich is 13:00 in Casablanca: {z.locator('.hour-label.z2').nth(14).inner_text()}")
+    check(z.locator(".hour-label:not(.z2)").nth(14).inner_text() == "14:00" and z.locator(".hour-label.z2").nth(14).inner_text() == "13:00", f"14:00 in Zurich is 13:00 in Casablanca: {z.locator('.hour-label.z2').nth(14).inner_text()}")
     check("Zurich" in w.locator(".wv-head .wv-gutter").inner_text() and "Casablanca" in w.locator(".wv-head .wv-gutter").inner_text(), "both places are named")
     w.locator(".cal-item", has_text="Birthdays").locator("input").click()
     w.wait_for_timeout(200)

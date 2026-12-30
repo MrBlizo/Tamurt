@@ -33,7 +33,7 @@ RECS = "(k) => window.__TAURI_INTERNALS__.invoke('list_records', { kind: k })"
 
 
 def page(browser, url, mock, errors, extra="", **kw):
-    p = browser.new_context(locale="en-GB", timezone_id="Europe/Zurich", **{"viewport": {"width": 1440, "height": 860}, **kw}).new_page()
+    p = browser.new_context(timezone_id="Europe/Zurich", **{"locale": "en-GB", "viewport": {"width": 1440, "height": 860}, **kw}).new_page()
     p.on("pageerror", lambda e: errors.append(str(e)[:300]))
     for i in (CLOCK, mock, MORE, SEED, extra):
         if i:

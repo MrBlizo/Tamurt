@@ -48,6 +48,7 @@ class MailService : Service() {
       Notifier.init(c)
       Native.setKey(KeyVault.dataKey(c))
       Native.listen(db)
+      android.util.Log.i("Tamurt", "listening for new mail")
     }
   }
 }

@@ -1,9 +1,9 @@
-**Tamurt 3.0.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
+**Tamurt 3.0.1.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_3.0.0_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_3.0.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-3.0.0-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-3.0.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - A Today page that puts your meetings, tasks, emails and notes together
@@ -18,6 +18,25 @@
 - The same notes, tags, filters, signatures and settings on your PC and phone
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird and Outlook
 - Android: Material design, widgets, tablets, swipe actions, Share to Tamurt, instant mail
+
+### New in 3.0.1
+**New mail and notifications, much faster**
+- Tamurt now listens to each Inbox on a connection of its own and fetches a new email over that same connection. Before, it could be busy going through your other folders while new mail waited.
+- No notification gets lost any more when a connection breaks at the wrong moment.
+- Android: Tamurt also listens after a restart of the phone, after an update, and when Android has closed its window. It asks once to be allowed to run in the background.
+- Mail you read or delete on another device disappears here within about a minute.
+- Notifications for Gmail's Updates tab (receipts, deliveries, sign-in codes) come too. Promotions, social and forums still arrive quietly.
+- Undo send now waits 5 seconds instead of 10. You can change it in Settings > Writing.
+
+**Fixed**
+- Windows: dragging works. Emails into folders, tasks onto an hour, accounts into your order, files into a new email.
+- A task keeps its time when it syncs with Google Tasks or Microsoft To Do, and one with only a day no longer shows 12:00 AM or turns red on its own day.
+- An event made while the connection was bad could appear twice in the calendar.
+- Deleting a planned task also takes away its place on the day.
+- Events of several days stand above the hours in the Week view and on Today, instead of covering everything.
+- Times follow the clock of Windows and of your phone: 14:30 or 2:30 PM.
+- An email in its own window always fits beside the taskbar.
+- Android: Tamurt starts with your Inbox, and helps when a phone doesn't let it add widgets.
 
 ### New in 3.0
 **Today: the whole day on one page**

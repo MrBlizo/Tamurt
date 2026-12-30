@@ -60,9 +60,9 @@ export const hasTime = (due: number) => { const d = new Date(due), m = d.getHour
 export const isLate = (due: number | null | undefined, now = Date.now()) => !!due && (hasTime(due) ? due < now : due < startOfDay(now).getTime());
 export const fmtDue = (due: number) => new Date(due).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(new Date(due).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }) + (hasTime(due) ? `, ${fmtTime(due)}` : "");
 type Dated = { id: number; data: { due: number | null; priority: number; title: string } };
-/** Tasks by day, those with a time by their time after the others, then by importance and name ("9:00 ..." before "11:00 ..."). */
+/** Tasks by day, on a day those with a time first, then by importance and name ("9:00 ..." before "11:00 ..."). */
 export const byDue = (a: Dated, b: Dated) => {
-  const day = (t: Dated) => (t.data.due ? startOfDay(t.data.due).getTime() : Infinity), time = (t: Dated) => (t.data.due && hasTime(t.data.due) ? t.data.due : 0);
+  const day = (t: Dated) => (t.data.due ? startOfDay(t.data.due).getTime() : Infinity), time = (t: Dated) => (t.data.due && hasTime(t.data.due) ? t.data.due : Number.MAX_SAFE_INTEGER);
   const x = day(a), y = day(b);
   return (x === y ? 0 : x - y) || time(a) - time(b) || a.data.priority - b.data.priority || a.data.title.localeCompare(b.data.title, undefined, { numeric: true }) || a.id - b.id;
 };
