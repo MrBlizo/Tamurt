@@ -1,4 +1,4 @@
-import { addDays, isAndroid } from "../util";
+import { addDays, HM, isAndroid } from "../util";
 // 0.6 "beyond Thunderbird": snooze, undo / scheduled send, follow-up reminders,
 // unsubscribe and Subscriptions, Files, the Ctrl+K command palette and the app lock.
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -39,7 +39,7 @@ const whenText = (t: number) => {
   const d = new Date(t);
   const today = new Date();
   const days = Math.round((at(d, 0) - at(today, 0)) / 86_400_000);
-  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = d.toLocaleTimeString(undefined, { ...HM() });
   if (days === 0) return `today at ${time}`;
   if (days === 1) return `tomorrow at ${time}`;
   if (days > 1 && days < 7) return `${d.toLocaleDateString(undefined, { weekday: "long" })} at ${time}`;
@@ -78,7 +78,7 @@ export function useSnooze() {
     } catch (e) { app.toast(errText(e), "error"); }
   };
   const menu = (hs: MsgHeader[]): MenuItem[] => [
-    ...timeChoices().map((c) => ({ label: c.label, shortcut: new Date(c.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => snooze(hs, c.at) })),
+    ...timeChoices().map((c) => ({ label: c.label, shortcut: new Date(c.at).toLocaleString(undefined, { weekday: "short", ...HM() }), onClick: () => snooze(hs, c.at) })),
     { separator: true },
     { label: "Pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Snooze until", okLabel: "Snooze", onPick: (t: number) => snooze(hs, t) }) },
     ...(hs.some((h) => h.snoozeUntil > 0) ? [{ separator: true }, { label: "Unsnooze (back now)", onClick: async () => { await api.snooze(hs.map((h) => h.id), 0); app.invalidate(); } }] : []),
@@ -133,7 +133,7 @@ export function useReplyDays() {
   const app = useApp();
   return (current: number, pick: (t: number) => void): MenuItem[] => [
     ...(current ? [{ label: "No reminder", onClick: () => pick(0) }, { separator: true }] : []),
-    ...dayChoices().map((c) => ({ label: c.label, checked: current ? c.at === current : undefined, shortcut: new Date(c.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }), onClick: () => pick(c.at) })),
+    ...dayChoices().map((c) => ({ label: c.label, checked: current ? c.at === current : undefined, shortcut: new Date(c.at).toLocaleString(undefined, { day: "numeric", month: "short", ...HM() }), onClick: () => pick(c.at) })),
     { separator: true },
     { label: "Pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Remind me if nobody has replied by", okLabel: "Remind me", onPick: pick }) },
   ];

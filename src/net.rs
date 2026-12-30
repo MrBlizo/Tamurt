@@ -859,8 +859,24 @@ enum Wire {
 pub struct AnyStream {
     wire: Wire,
     /// when the current wait for push mail ends, whatever the server says in the meantime
-    until: Option<std::time::Instant>,
+    until: Option<(std::time::Instant, u64)>,
 }
+
+/// A wait looks up this often, so that a nudge is noticed.
+const SLICE: Duration = Duration::from_secs(10);
+static NUDGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn nudges() -> u64 {
+    NUDGES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Every waiting connection asks its server whether something came in, and finds out that way
+/// whether it is still alive. A sleeping phone counts no time, so Android's alarm does this.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn nudge() {
+    NUDGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 impl AnyStream {
     fn plain(s: TcpStream) -> Self {
         AnyStream { wire: Wire::Plain(s), until: None }
@@ -877,19 +893,28 @@ impl AnyStream {
 }
 impl Read for AnyStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if let Some(until) = self.until {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return Err(std::io::ErrorKind::TimedOut.into());
+        loop {
+            if let Some((until, nudge)) = self.until {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() || nudge != nudges() {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                self.tcp().set_read_timeout(Some(left.min(SLICE)))?;
             }
-            self.tcp().set_read_timeout(Some(left))?;
+            let r = match &mut self.wire {
+                Wire::Plain(s) => s.read(buf),
+                Wire::Tls(s) => s.read(buf),
+            };
+            match r {
+                Ok(n) => {
+                    came_in(n);
+                    return Ok(n);
+                }
+                // only a part of the wait is over
+                Err(e) if self.until.is_some() && matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {}
+                Err(e) => return Err(e),
+            }
         }
-        let n = match &mut self.wire {
-            Wire::Plain(s) => s.read(buf),
-            Wire::Tls(s) => s.read(buf),
-        }?;
-        came_in(n);
-        Ok(n)
     }
 }
 
@@ -1056,8 +1081,23 @@ pub(crate) fn tcp(host: &str, port: i64) -> R<TcpStream> {
             format!("Can't connect to {host}:{port}: {e}")
         }
     })?;
-    s.set_read_timeout(Some(READ_TIMEOUT)).ok();
+    s.set_read_timeout(Some(patience())).ok();
+    s.set_nodelay(true).ok();
     Ok(s)
+}
+
+thread_local! {
+    static QUICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This thread listens for new mail: a line that doesn't answer within seconds is dead, and
+/// every second it is held on to is a second without news.
+pub fn be_quick() {
+    QUICK.with(|q| q.set(true));
+}
+
+fn patience() -> Duration {
+    if QUICK.with(|q| q.get()) { Duration::from_secs(20) } else { READ_TIMEOUT }
 }
 
 /// How long any read from a mail server may wait.
@@ -1073,8 +1113,8 @@ impl imap::extensions::idle::SetReadTimeout for AnyStream {
     /// lines, and one that does so often would otherwise start the time over again and again,
     /// and the wait would never end.
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> imap::Result<()> {
-        self.until = timeout.map(|t| std::time::Instant::now() + t);
-        self.tcp().set_read_timeout(Some(timeout.unwrap_or(READ_TIMEOUT))).map_err(imap::Error::Io)
+        self.until = timeout.map(|t| (std::time::Instant::now() + t, nudges()));
+        self.tcp().set_read_timeout(Some(timeout.unwrap_or_else(patience))).map_err(imap::Error::Io)
     }
 }
 
@@ -1523,6 +1563,82 @@ struct FolderSync {
     more: bool,
 }
 
+const HEADERS: &str = "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])";
+
+/// Saves emails the server listed (their headers; the text follows). Unread ones from number
+/// `new_from` on are new mail: they are returned, and marked to be announced (watch.rs).
+/// The round through all folders and the one listening to the Inbox can meet here, so an
+/// email that is there already is left alone.
+fn store_headers(conn: &Connection, acc: &Account, fid: i64, fetched: &imap::types::Fetches, new_from: u32) -> R<Vec<i64>> {
+    let role: String = conn.query_row("SELECT role FROM folders WHERE id=?1", [fid], |r| r.get(0)).map_err(err)?;
+    let own_sent = role == "sent" && is_outlook(acc);
+    let mut new = vec![];
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+    for f in fetched.iter() {
+        let uid = f.uid.unwrap_or(0) as i64;
+        let Some(header) = f.header() else { continue };
+        if tx.query_row("SELECT 1 FROM messages WHERE folder_id=?1 AND remote_uid=?2", params![fid, uid], |_| Ok(())).optional().map_err(err)?.is_some() {
+            continue;
+        }
+        let Some(mut nm) = parse_raw(header, fid, acc.id) else { continue };
+        nm.remote_uid = uid;
+        for fl in f.flags() {
+            match fl {
+                imap::types::Flag::Seen => nm.read = true,
+                imap::types::Flag::Flagged => nm.starred = true,
+                _ => {}
+            }
+        }
+        // a message we moved here ourselves: just remember its new number
+        if !nm.message_id.is_empty() {
+            let mine: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM messages WHERE folder_id=?1 AND message_id=?2 AND remote_uid=0",
+                    params![fid, nm.message_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(err)?;
+            if let Some(d) = mine {
+                tx.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1", params![d, uid]).map_err(err)?;
+                continue;
+            }
+        }
+        if own_sent && adopt_sent(&tx, fid, &nm.message_id, &nm.subject, nm.date, uid)?.is_some() {
+            continue;
+        }
+        let unread = !nm.read;
+        let id = db::insert_message(&tx, &nm)?;
+        // tags live here only: the copy in another folder already has them
+        if !nm.message_id.is_empty() {
+            tx.execute(
+                "UPDATE messages SET tags=COALESCE((SELECT o.tags FROM messages o WHERE o.message_id=messages.message_id AND o.account_id=messages.account_id AND o.id<>messages.id AND o.tags<>'' LIMIT 1), tags) WHERE id=?1 AND tags=''",
+                [id],
+            )
+            .map_err(err)?;
+        }
+        if crate::setsync::is_ours(&nm.message_id) {
+            // Gmail lists the synced settings in All Mail too: counted, never shown or downloaded
+            tx.execute("UPDATE messages SET snooze_until=?2, is_read=1, body_state=1 WHERE id=?1", params![id, crate::setsync::HIDDEN]).map_err(err)?;
+            continue;
+        }
+        let size = f.size.unwrap_or(0) as i64;
+        let multipart_mixed = String::from_utf8_lossy(header).to_ascii_lowercase().contains("multipart/mixed");
+        tx.execute(
+            "UPDATE messages SET body_state=0, size=MAX(size, ?2), has_attachments=?3 WHERE id=?1",
+            params![id, size, multipart_mixed as i64],
+        )
+        .map_err(err)?;
+        // only mail that arrived since the last check is "new"; not the history download
+        if unread && uid as u32 >= new_from {
+            crate::watch::mark(&tx, id)?;
+            new.push(id);
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok(new)
+}
+
 /// Brings one folder in line with the server:
 /// new mail (headers first, newest first, the whole history over a few rounds),
 /// mail deleted or moved away on the server, and read / star changes made elsewhere.
@@ -1582,69 +1698,10 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
         }
         // never synced by this engine yet (a new account, or mail from before 0.4): no notifications
         let first_fill = old_next == 0;
-        let own_sent = is_outlook(acc) && conn.query_row("SELECT role FROM folders WHERE id=?1", [fid], |r| r.get::<_, String>(0)).map_err(err)? == "sent";
         for chunk in missing.chunks(100) {
             let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
-            let fetched = s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])").map_err(err)?;
-            let tx = conn.unchecked_transaction().map_err(err)?;
-            for f in fetched.iter() {
-                let uid = f.uid.unwrap_or(0) as i64;
-                let Some(header) = f.header() else { continue };
-                let Some(mut nm) = parse_raw(header, fid, acc.id) else { continue };
-                nm.remote_uid = uid;
-                for fl in f.flags() {
-                    match fl {
-                        imap::types::Flag::Seen => nm.read = true,
-                        imap::types::Flag::Flagged => nm.starred = true,
-                        _ => {}
-                    }
-                }
-                // a message we moved here ourselves: just remember its new number
-                if !nm.message_id.is_empty() {
-                    let mine: Option<i64> = tx
-                        .query_row(
-                            "SELECT id FROM messages WHERE folder_id=?1 AND message_id=?2 AND remote_uid=0",
-                            params![fid, nm.message_id],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .map_err(err)?;
-                    if let Some(d) = mine {
-                        tx.execute("UPDATE messages SET remote_uid=?2 WHERE id=?1", params![d, uid]).map_err(err)?;
-                        continue;
-                    }
-                }
-                if own_sent && adopt_sent(&tx, fid, &nm.message_id, &nm.subject, nm.date, uid)?.is_some() {
-                    continue;
-                }
-                let unread = !nm.read;
-                let id = db::insert_message(&tx, &nm)?;
-                // tags live here only: the copy in another folder already has them
-                if !nm.message_id.is_empty() {
-                    tx.execute(
-                        "UPDATE messages SET tags=COALESCE((SELECT o.tags FROM messages o WHERE o.message_id=messages.message_id AND o.account_id=messages.account_id AND o.id<>messages.id AND o.tags<>'' LIMIT 1), tags) WHERE id=?1 AND tags=''",
-                        [id],
-                    )
-                    .map_err(err)?;
-                }
-                if crate::setsync::is_ours(&nm.message_id) {
-                    // Gmail lists the synced settings in All Mail too: counted, never shown or downloaded
-                    tx.execute("UPDATE messages SET snooze_until=?2, is_read=1, body_state=1 WHERE id=?1", params![id, crate::setsync::HIDDEN]).map_err(err)?;
-                    continue;
-                }
-                let size = f.size.unwrap_or(0) as i64;
-                let multipart_mixed = String::from_utf8_lossy(header).to_ascii_lowercase().contains("multipart/mixed");
-                tx.execute(
-                    "UPDATE messages SET body_state=0, size=MAX(size, ?2), has_attachments=?3 WHERE id=?1",
-                    params![id, size, multipart_mixed as i64],
-                )
-                .map_err(err)?;
-                // only mail that arrived since the last check is "new"; not the history download
-                if unread && !first_fill && (uid as u32) >= old_next.max(1) as u32 {
-                    res.new_unread.push(id);
-                }
-            }
-            tx.commit().map_err(err)?;
+            let fetched = s.uid_fetch(&set, HEADERS).map_err(err)?;
+            res.new_unread.extend(store_headers(conn, acc, fid, &fetched, if first_fill { u32::MAX } else { old_next.max(1) as u32 })?);
             res.changed = true;
         }
     } else if mbox.exists == 0 && !local.is_empty() {
@@ -1687,7 +1744,8 @@ fn sync_folder(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, 
             Err(e) => eprintln!("focused inbox: {e}"),
         }
     }
-    if path.eq_ignore_ascii_case("INBOX") && is_gmail(acc) {
+    // four searches through the whole Inbox: only when something in it is different
+    if path.eq_ignore_ascii_case("INBOX") && is_gmail(acc) && (res.changed || server_modseq == 0 || server_modseq != old_modseq) {
         if let Err(e) = gmail_categories(conn, s, fid) {
             eprintln!("gmail categories: {e}");
         }
@@ -1912,8 +1970,238 @@ const LARGE: i64 = 1_000_000;
 type Turns = std::collections::HashMap<i64, std::sync::Arc<std::sync::Mutex<()>>>;
 static DOWNLOADS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
 
+/// What the connection listening to an Inbox has to say.
+pub enum News {
+    /// new unread emails, saved and ready to be announced
+    Mail(Vec<i64>),
+    /// the list looks different
+    Redraw,
+    /// something was read, moved or deleted elsewhere: look at the Inbox again
+    Else,
+}
+
+/// Emails up to this size come with their text before they are announced.
+const WITH_TEXT: i64 = 400_000;
+/// How long one IDLE lasts before the server is asked whether anything was missed.
+const TURN: Duration = Duration::from_secs(if cfg!(target_os = "android") { 120 } else { 60 });
+
+/// Listens to an account's Inbox over one connection until it is stopped or cut, and brings in
+/// what arrives over that same connection.
+pub fn watch_inbox(conn: &Connection, acc: &Account, stop: &dyn Fn() -> bool, tell: &mut dyn FnMut(News)) -> R<()> {
+    let generation = wake_generation();
+    let over = || stop() || wake_generation() != generation;
+    if crate::graphmail::is_graph(acc) {
+        while !over() {
+            if crate::graphmail::wait(conn, acc, Duration::from_secs(600), &over)? && !stop() {
+                let inc = imap_sync_inbox(conn, acc)?;
+                for id in &inc.ids {
+                    crate::watch::mark(conn, *id)?;
+                }
+                let quiet = inc.ids.is_empty();
+                if !quiet {
+                    tell(News::Mail(inc.ids));
+                } else if !inc.changed.is_empty() {
+                    tell(News::Redraw);
+                }
+                if quiet {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        }
+        return Ok(());
+    }
+    // the first round fills a new account; from then on there is a "new since"
+    let place = || {
+        conn.query_row("SELECT id, uid_validity, uid_next FROM folders WHERE account_id=?1 AND upper(remote_path)='INBOX'", [acc.id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+        })
+        .optional()
+        .map(|p| p.filter(|p| p.2 > 0))
+        .map_err(err)
+    };
+    let (fid, validity, next) = loop {
+        if let Some(p) = place()? {
+            break p;
+        }
+        if over() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    };
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 32);
+    let slot = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (mut s, handle) = imap_connect_kept(conn, acc)?;
+    if let (Some(h), Ok(mut w)) = (handle, waiting().lock()) {
+        w.insert(slot, h);
+    }
+    let r = watch_on(conn, acc, &mut s, (fid, validity, next as u32), &over, tell);
+    if let Ok(mut w) = waiting().lock() {
+        w.remove(&slot);
+    }
+    if wake_generation() != generation {
+        // cut on purpose (the computer woke up, or mail was asked for): connect again now
+        return Ok(());
+    }
+    let _ = s.logout();
+    r
+}
+
+fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validity, next): (i64, i64, u32), over: &dyn Fn() -> bool, tell: &mut dyn FnMut(News)) -> R<()> {
+    use imap::extensions::idle::WaitOutcome;
+    use imap::types::UnsolicitedResponse as U;
+    let push = s.capabilities().map_err(err)?.has_str("IDLE");
+    let mbox = s.select("INBOX").map_err(err)?;
+    if validity != 0 && mbox.uid_validity.unwrap_or(0) as i64 != validity {
+        // the server renumbered the folder: the next round starts it over
+        tell(News::Else);
+        std::thread::sleep(Duration::from_secs(5));
+        return Ok(());
+    }
+    let mut since = next;
+    let count = |s: &mut ImapSession| s.status("INBOX", "(MESSAGES UNSEEN)").ok().map(|m| (m.exists, m.unseen));
+    let mut stood = count(s);
+    let mut pushed = false;
+    loop {
+        take_new(conn, acc, s, fid, &mut since, pushed, tell)?;
+        pushed = false;
+        let mut other = false;
+        if push {
+            // what the server said between two waits counts too
+            let (new, old) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+            let hear = |r: &U| match r {
+                U::Exists(_) => new.set(true),
+                U::Expunge(_) | U::Fetch { .. } | U::Vanished { .. } => old.set(true),
+                _ => {}
+            };
+            s.take_all_unsolicited().for_each(|r| hear(&r));
+            if !new.get() && !old.get() {
+                let outcome = s
+                    .idle()
+                    .timeout(TURN)
+                    .keepalive(false)
+                    .wait_while(|r| {
+                        let more = !matches!(r, U::Exists(_) | U::Expunge(_) | U::Fetch { .. } | U::Vanished { .. });
+                        hear(&r);
+                        more
+                    })
+                    .map_err(err)?;
+                // a sleeping phone has only a moment: hold on to it until the email is announced
+                #[cfg(target_os = "android")]
+                crate::android::stay_awake(if outcome == WaitOutcome::MailboxChanged { 45_000 } else { 15_000 });
+                if outcome == WaitOutcome::TimedOut {
+                    // the server's "new mail" line can come just as a turn ends, and is lost then
+                    // (Gmail is also sometimes late with it)
+                    s.noop().map_err(err)?;
+                }
+                s.take_all_unsolicited().for_each(|r| hear(&r));
+            }
+            (pushed, other) = (new.get(), old.get());
+        } else {
+            // no push on this server: a short question twice a minute
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_secs(1));
+                if over() {
+                    return Ok(());
+                }
+            }
+            s.noop().map_err(err)?;
+        }
+        if over() {
+            return Ok(());
+        }
+        // Gmail mentions what was read or deleted elsewhere only minutes later: the numbers know
+        if pushed {
+            stood = None;
+        } else {
+            let now = count(s);
+            other |= stood.is_some() && now.is_some() && now != stood;
+            stood = now;
+        }
+        if other {
+            tell(News::Else);
+        }
+    }
+}
+
+/// Saves and announces what came into the Inbox from number `since` on. `pushed`: the server
+/// has just said that there is something, so it is fetched without asking first.
+fn take_new(conn: &Connection, acc: &Account, s: &mut ImapSession, fid: i64, since: &mut u32, pushed: bool, tell: &mut dyn FnMut(News)) -> R<()> {
+    let mut set = format!("{since}:*");
+    if !pushed {
+        // "n:*" always matches the newest message, so look for numbers that are really new
+        let mut uids: Vec<u32> = s.uid_search(format!("UID {set}")).map_err(err)?.into_iter().filter(|u| u >= since).collect();
+        if uids.is_empty() {
+            // one whose text or filters failed before gets another chance
+            tell(News::Mail(vec![]));
+            return Ok(());
+        }
+        uids.sort_unstable();
+        if uids.len() > 300 {
+            // back after a long time: the round through the folders does it in pieces
+            *since = uids[uids.len() - 1] + 1;
+            tell(News::Else);
+            return Ok(());
+        }
+        set = uid_ranges(&uids.iter().map(|u| *u as i64).collect::<Vec<_>>());
+    }
+    let fetched = s.uid_fetch(&set, HEADERS).map_err(err)?;
+    let from = *since;
+    let Some(last) = fetched.iter().filter_map(|f| f.uid).filter(|u| *u >= from).max() else { return Ok(()) };
+    let ids = store_headers(conn, acc, fid, &fetched, from)?;
+    *since = last + 1;
+    drop(fetched);
+    if ids.is_empty() {
+        tell(News::Redraw);
+        return Ok(());
+    }
+    // from here on nothing may keep the notification from coming
+    let rows: Vec<(i64, i64, i64)> = ids
+        .iter()
+        .filter_map(|id| conn.query_row("SELECT id, remote_uid, size FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok())
+        .collect();
+    let small: Vec<(i64, i64)> = rows.iter().filter(|r| r.2 <= WITH_TEXT).map(|r| (r.0, r.1)).collect();
+    let mut broken = None;
+    if !small.is_empty() {
+        broken = fill_bodies(conn, acc, s, &small).err();
+    }
+    if is_gmail(acc) && broken.is_none() {
+        broken = gmail_tabs_of(conn, s, &rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>()).err();
+    }
+    if acc.focused {
+        if let Err(e) = crate::focused::sync(conn, acc, fid) {
+            eprintln!("focused inbox: {e}");
+        }
+    }
+    tell(News::Mail(ids));
+    if let Some(e) = broken {
+        return Err(e);
+    }
+    if is_gmail(acc) && gmail_threads(conn, s, fid)? > 0 && db::apply_gmail_threads(conn, acc.id).unwrap_or(0) > 0 {
+        tell(News::Redraw);
+    }
+    Ok(())
+}
+
+/// The tab Gmail put these new emails in: usually Primary, which one question settles.
+fn gmail_tabs_of(conn: &Connection, s: &mut ImapSession, list: &[(i64, i64)]) -> R<()> {
+    let set = uid_ranges(&list.iter().map(|r| r.1).collect::<Vec<_>>());
+    let mut left: Vec<(i64, i64)> = list.to_vec();
+    for cat in ["primary", "updates", "promotions", "social", "forums"] {
+        if left.is_empty() {
+            break;
+        }
+        let there = s.uid_search(format!("UID {set} X-GM-RAW \"category:{cat}\"")).map_err(err)?;
+        for (id, _) in left.iter().filter(|(_, u)| there.contains(&(*u as u32))) {
+            conn.execute("UPDATE messages SET category=?2 WHERE id=?1", params![id, cat]).map_err(err)?;
+        }
+        left.retain(|(_, u)| !there.contains(&(*u as u32)));
+    }
+    Ok(())
+}
+
 /// Waits on the Inbox for new mail (IMAP IDLE) up to `max`.
 /// Returns true when the server reported a change, false on timeout.
+#[cfg(test)]
 pub fn imap_idle_inbox(conn: &Connection, acc: &Account, max: Duration, stop: &dyn Fn() -> bool) -> R<bool> {
     if crate::graphmail::is_graph(acc) {
         return crate::graphmail::wait(conn, acc, max, stop);

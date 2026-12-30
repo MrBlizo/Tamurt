@@ -201,6 +201,11 @@ CREATE TABLE IF NOT EXISTS pop_seen (account_id INTEGER NOT NULL, uidl TEXT NOT 
         // 1.8: Outlook's automatic replies (a sign-in for the mailbox's settings only)
         conn.execute_batch("ALTER TABLE accounts ADD COLUMN auto_refresh TEXT NOT NULL DEFAULT '';").map_err(err)?;
     }
+    if !has("messages", "fresh")? {
+        // 3.0.1: when an email came in that hasn't been announced yet (watch.rs)
+        conn.execute_batch("ALTER TABLE messages ADD COLUMN fresh INTEGER NOT NULL DEFAULT 0;").map_err(err)?;
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_msg_fresh ON messages(account_id, fresh) WHERE fresh>0;").map_err(err)?;
     crate::setsync::migrate(conn)?;
     crate::graphmail::migrate(conn)?;
     crate::notes::migrate(conn)?;

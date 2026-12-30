@@ -1,6 +1,6 @@
 // Meetings and birthdays: free times, who is busy when, a second time zone. The invitations
 // themselves are sent by the engine (src/meet.rs).
-import { DAY, EventData, Guest, nameOf, addrOf, Occurrence, startOfDay } from "./util";
+import { DAY, HM, EventData, Guest, nameOf, addrOf, Occurrence, startOfDay } from "./util";
 
 export type Span = [from: number, to: number];
 /** by address, in small letters; who isn't in it doesn't share their times */
@@ -98,7 +98,7 @@ export function birthdays(contacts: { id: number; data: any }[], from: number, t
 
 /** "Africa/Casablanca" is Casablanca to people. */
 export const zoneCity = (zone: string) => (zone.split("/").pop() || zone).replace(/_/g, " ");
-export const timeIn = (t: number, zone: string) => { try { return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", timeZone: zone }); } catch { return ""; } };
+export const timeIn = (t: number, zone: string) => { try { return new Date(t).toLocaleTimeString(undefined, { ...HM(), timeZone: zone }); } catch { return ""; } };
 export const myZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 export function allZones(): string[] {
   const f = (Intl as any).supportedValuesOf;

@@ -10,7 +10,7 @@ import { cleanHtml, restoreRemote } from "../cleanHtml";
 import { api, Compose as ComposeData, ComposeAttachment, errText, isGraph, isShared, Rec, Snippet } from "../api";
 import { timeChoices, useReplyDays, whenText } from "./Productivity";
 import { PhoneTopBar } from "./Phone";
-import { usePhone } from "../util";
+import { HM, usePhone } from "../util";
 import { listen } from "@tauri-apps/api/event";
 import { ComposeWin, tell, useApp } from "../store";
 import { addrOf, fileToB64, fmtSize, nameOf, splitAddrs, validEmail, escapeHtml, fillTemplate, htmlToText } from "../util";
@@ -551,7 +551,7 @@ export function ComposeWindow({ win, index }: { win: ComposeWin; index: number }
             { label: "Send Now", shortcut: keysOf("send")[0], onClick: () => send(false) },
             { label: "Send Later (to Outbox)", shortcut: keysOf("sendLater")[0], onClick: () => send(true) },
             { separator: true },
-            ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, shortcut: new Date(t.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => send(false, t.at) })),
+            ...timeChoices().map((t) => ({ label: `Schedule: ${t.label}`, shortcut: new Date(t.at).toLocaleString(undefined, { weekday: "short", ...HM() }), onClick: () => send(false, t.at) })),
             { label: "Schedule: pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Send at", okLabel: "Schedule", onPick: (t: number) => send(false, t) }) },
             { separator: true },
             { label: "One email to each person...", onClick: startMerge },

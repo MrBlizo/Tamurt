@@ -32,9 +32,20 @@ pub async fn open_own_window(app: AppHandle, title: String, what: Value) -> R<()
     let n = with_shown(|m| (1..).find(|n| !m.contains_key(&format!("own-{n}"))).unwrap_or(1));
     let label = format!("own-{n}");
     with_shown(|m| m.insert(label.clone(), what));
+    // no taller or wider than the room beside the taskbar, title bar included
+    let room = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).map(|m| {
+        let (f, a) = (m.scale_factor(), m.work_area());
+        (a.position.to_logical::<f64>(f), a.size.to_logical::<f64>(f))
+    });
+    let (mut wide, mut tall) = if small { (420.0, 360.0) } else { (920.0, 760.0) };
+    if let Some((_, s)) = &room {
+        wide = f64::min(wide, s.width - 24.0);
+        tall = f64::min(tall, s.height - 56.0);
+    }
     let mut b = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("index.html?own={label}").into()))
         .title(title)
-        .inner_size(if small { 420.0 } else { 920.0 }, if small { 360.0 } else { 760.0 })
+        .inner_size(wide, tall)
+        .disable_drag_drop_handler()
         .min_inner_size(if small { 320.0 } else { 520.0 }, if small { 260.0 } else { 420.0 })
         .additional_browser_args(BROWSER_ARGS);
     // beside the main window, each one a little further
@@ -45,7 +56,12 @@ pub async fn open_own_window(app: AppHandle, title: String, what: Value) -> R<()
             if main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false) {
                 let p = p.to_logical::<f64>(s);
                 let step = ((n - 1) % 8) as f64 * 32.0;
-                b = b.position((p.x + 70.0 + step).max(0.0), (p.y + 50.0 + step).max(0.0));
+                let (mut x, mut y) = (p.x + 70.0 + step, p.y + 50.0 + step);
+                if let Some((at, s)) = &room {
+                    x = x.min(at.x + s.width - wide - 12.0).max(at.x);
+                    y = y.min(at.y + s.height - tall - 44.0).max(at.y);
+                }
+                b = b.position(x, y);
             }
         }
     }

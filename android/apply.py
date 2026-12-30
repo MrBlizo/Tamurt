@@ -56,6 +56,9 @@ perms = [
     # event reminders ring on the minute, also after a restart of the phone
     "android.permission.USE_EXACT_ALARM",
     "android.permission.RECEIVE_BOOT_COMPLETED",
+    # new mail reaches a sleeping phone: awake while it is fetched, and allowed in the background
+    "android.permission.WAKE_LOCK",
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ]
 lines = "".join(f'    <uses-permission android:name="{p}" />\n' for p in perms if p not in m)
 if "android.hardware.camera" not in m:
@@ -73,6 +76,9 @@ SERVICE = """        <service
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the email app's own connection to the person's mail servers open (IMAP IDLE) so new email arrives and is announced within seconds; the person can turn it off in the app's settings." />
         </service>
+        <receiver
+            android:name=".MailAlarm"
+            android:exported="false" />
         <receiver
             android:name=".MailActionReceiver"
             android:exported="false" />

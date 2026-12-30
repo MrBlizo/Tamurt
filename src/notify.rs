@@ -90,7 +90,7 @@ pub fn chosen<'a>(items: &'a [NewMailItem], ch: &Choice) -> Vec<&'a NewMailItem>
     }
     items
         .iter()
-        .filter(|m| !m.junk && !m.muted && !m.silent && (!ch.primary_only || matches!(m.category.as_str(), "" | "primary" | "focused")))
+        .filter(|m| !m.junk && !m.muted && !m.silent && (!ch.primary_only || matches!(m.category.as_str(), "" | "primary" | "focused" | "updates")))
         .collect()
 }
 

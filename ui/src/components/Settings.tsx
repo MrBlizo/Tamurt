@@ -6,6 +6,7 @@ import { ArrowLeft, BadgeCheck, Check, Palette, PenLine, Lock, CalendarDays, Sea
 import { checkForUpdate, installAndRestart, useUpdate } from "../updater";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { LockSettings } from "./Productivity";
+import { RunInBackground } from "./Background";
 import { invoke } from "@tauri-apps/api/core";
 import { api, Cert, errText, PgpKey, Tag } from "../api";
 import { useApp } from "../store";
@@ -275,7 +276,7 @@ export function SettingsTab({ params }: { params?: any }) {
         {isAndroid && <>
           <h3>Home screen widgets</h3>
           <div className="widget-picks">{([["next", "Next up", "The date, your events and today's tasks"], ["mail", "Newest email", "Who wrote, and about what"], ["unread", "Unread", "How many, and from whom"], ["tasks", "Tasks", "What you have to do, to tick off right there"], ["note", "Note", "Your pinned note, and a button for a new one"]] as const).map(([k, l, t]) => (
-            <button key={k} onClick={() => api.addWidget(k).catch((e) => app.toast(errText(e), "info"))}><b>{l}</b><span>{t}</span><Plus size={20} /></button>))}</div>
+            <button key={k} onClick={() => addWidget(app, k)}><b>{l}</b><span>{t}</span><Plus size={20} /></button>))}</div>
           <p className="muted small">With the app lock on, widgets show only the date and how many emails are unread.</p>
         </>}
         <h3>Account colours</h3>
@@ -308,7 +309,7 @@ export function SettingsTab({ params }: { params?: any }) {
         <Toggle checked={s("notify.showPreview")} onChange={(v) => set("notify.showPreview", v)} label="Show sender, subject and a preview in the notification" />
         {!isAndroid && <Toggle checked={s("notify.sound")} onChange={(v) => set("notify.sound", v)} label="Play a sound" />}
         <AccountSounds />
-        <Toggle checked={s("notify.primaryOnly")} onChange={(v) => set("notify.primaryOnly", v)} label="Only for real mail: promotions, social, updates and forums arrive quietly" />
+        <Toggle checked={s("notify.primaryOnly")} onChange={(v) => set("notify.primaryOnly", v)} label="Promotions, social and forums arrive quietly" />
         <QuietHours />
         <h3>Reminders</h3>
         <p className="muted small">For events that are about to start, and emails you sent that nobody has answered. {isAndroid ? "" : "They stay on the screen until you answer them. "}Choose when in Settings &gt; Calendar and tasks.</p>
@@ -674,6 +675,26 @@ function BackgroundToggle() {
   return <Toggle checked={on} onChange={change} label="Also check every 15 minutes or so while Tamurt is closed" />;
 }
 
+/** Asks the home screen for a widget. Xiaomi's says nothing at all when Tamurt may not ask. */
+async function addWidget(app: ReturnType<typeof useApp>, kind: string) {
+  let asked = false;
+  const seen = () => { asked = true; };
+  window.addEventListener("blur", seen);
+  document.addEventListener("visibilitychange", seen);
+  try {
+    await api.addWidget(kind);
+    await new Promise((r) => setTimeout(r, 1800));
+    if (asked) return;
+    const p = await api.phoneState().catch(() => null);
+    app.openDialog("confirm", p?.xiaomi
+      ? { title: "Is the widget there?", text: "If your home screen has no new widget, this phone doesn't let Tamurt add one yet: allow \"Home screen shortcuts\" and try again. Or hold an empty place on the home screen, tap Widgets, and choose Tamurt.", okLabel: "Open permissions", onOk: () => invoke("open_android_settings", { which: "shortcuts" }) }
+      : { title: "Is the widget there?", text: "If your home screen has no new widget, hold an empty place on it, tap Widgets, and choose Tamurt.", okLabel: "OK", onOk: () => {} });
+  } catch (e) { app.toast(errText(e), "info"); } finally {
+    window.removeEventListener("blur", seen);
+    document.removeEventListener("visibilitychange", seen);
+  }
+}
+
 /** Android: keep the connection open so new mail arrives within seconds, like Gmail. */
 function InstantMail() {
   const app = useApp();
@@ -692,10 +713,7 @@ function InstantMail() {
           <button className="link-btn" onClick={() => open("notice")}>Hide the notice</button>
         </p>
       )}
-      <p className="muted small">
-        If notifications still come late, let Tamurt run in the background (phones like Xiaomi pause apps to save battery).{" "}
-        <button className="link-btn" onClick={() => open("battery")}>Battery settings</button>
-      </p>
+      <RunInBackground />
     </>
   );
 }

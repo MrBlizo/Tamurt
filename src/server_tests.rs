@@ -936,3 +936,131 @@ fn the_server_finds_old_mail_that_was_never_downloaded() {
     assert!(subjects("deposit after:2020").is_empty(), "the other words still count");
     assert!(subjects("deposit from:sara").is_empty());
 }
+
+/// The line that only listens: new mail is saved, has its text and is reported within a
+/// moment, over the same connection; what is deleted elsewhere is reported too.
+#[test]
+fn the_listening_line_brings_new_mail_at_once() {
+    let (c, acc) = need_server!("listen");
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "Old"));
+    sync_until_done(&c, &acc);
+    // a database file, as in the app: the listener and the rounds have connections of their own
+    let path = std::env::temp_dir().join(format!("tamurt-listen-{}.db", rand::random::<u32>()));
+    c.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (p2, acc2, over2) = (path.clone(), acc.clone(), over.clone());
+    let listener = std::thread::spawn(move || {
+        let c = Connection::open(&p2).unwrap();
+        c.busy_timeout(Duration::from_secs(5)).unwrap();
+        let _ = c.execute_batch("PRAGMA journal_mode=WAL;");
+        // other tests may wake everything up meanwhile
+        while !over2.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = net::watch_inbox(&c, &acc2, &|| over2.load(std::sync::atomic::Ordering::SeqCst), &mut |n| {
+                let _ = tx.send((
+                    Instant::now(),
+                    match n {
+                        net::News::Mail(ids) => ids.iter().map(|id| c.query_row("SELECT subject||'|'||(body_state<>0)||'|'||(fresh>0) FROM messages WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap()).collect::<Vec<_>>().join(","),
+                        net::News::Else => "else".into(),
+                        net::News::Redraw => "redraw".into(),
+                    },
+                ));
+            });
+        }
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let wait = |want: &str| -> Instant {
+        loop {
+            let (at, what) = rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("never heard of {want}"));
+            if what == want {
+                return at;
+            }
+        }
+    };
+    for i in 2..5 {
+        let t = Instant::now();
+        append(&mut a, "INBOX", &mail(i, &format!("New {i}")));
+        let took = wait(&format!("New {i}|1|1")) - t;
+        eprintln!("new mail {i} was ready after {took:?}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+    // a whole round at the same time saves nothing twice and announces nothing again
+    let c2 = Connection::open(&path).unwrap();
+    c2.busy_timeout(Duration::from_secs(5)).unwrap();
+    let round = net::imap_sync(&c2, &acc).unwrap();
+    assert!(round.ids.is_empty(), "{:?}", round.ids);
+    let n: i64 = c2.query_row("SELECT COUNT(*) FROM messages WHERE subject LIKE 'New %'", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 3);
+    // read and deleted on another device
+    a.select("INBOX").unwrap();
+    a.store("1", "+FLAGS (\\Deleted)").unwrap();
+    a.expunge().unwrap();
+    let t = Instant::now();
+    // (another test that wakes everything up at this moment makes it connect again instead)
+    match std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(20)).ok()).find(|(_, what)| what == "else") {
+        Some((at, _)) => eprintln!("a deletion elsewhere was heard of after {:?}", at - t),
+        None => panic!("never heard of the deletion"),
+    }
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    while !listener.is_finished() {
+        net::nudge();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    listener.join().unwrap();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Both ways of saving new mail at once, many times over: each email is there once.
+#[test]
+fn the_listener_and_the_rounds_never_save_an_email_twice() {
+    let (c, acc) = need_server!("race");
+    let mut a = admin(&c, &acc);
+    append(&mut a, "INBOX", &mail(1, "Old"));
+    sync_until_done(&c, &acc);
+    let path = std::env::temp_dir().join(format!("tamurt-race-{}.db", rand::random::<u32>()));
+    c.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
+    let open = |p: &std::path::Path| {
+        let c = Connection::open(p).unwrap();
+        c.busy_timeout(Duration::from_secs(5)).unwrap();
+        let _ = c.execute_batch("PRAGMA journal_mode=WAL;");
+        c
+    };
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut threads = vec![];
+    for listens in [true, false] {
+        let (p, acc, over) = (path.clone(), acc.clone(), over.clone());
+        threads.push(std::thread::spawn(move || {
+            let c = open(&p);
+            let done = || over.load(std::sync::atomic::Ordering::SeqCst);
+            let mut ids = vec![];
+            while !done() {
+                if listens {
+                    let _ = net::watch_inbox(&c, &acc, &done, &mut |n| if let net::News::Mail(l) = n { ids.extend(l) });
+                } else if let Ok(r) = net::imap_sync_inbox(&c, &acc) {
+                    ids.extend(r.ids);
+                }
+            }
+            ids
+        }));
+    }
+    for i in 0..40 {
+        append(&mut a, "INBOX", &mail(100 + i, &format!("Race {i}")));
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    while !threads.iter().all(|t| t.is_finished()) {
+        net::nudge();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let mut told: Vec<i64> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+    let c2 = open(&path);
+    let (n, d): (i64, i64) = c2.query_row("SELECT COUNT(*), COUNT(DISTINCT subject) FROM messages WHERE subject LIKE 'Race %'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((n, d), (40, 40));
+    told.sort_unstable();
+    let all = told.len();
+    told.dedup();
+    assert_eq!((all, told.len()), (40, 40), "each one is reported by one of the two, once");
+    let _ = std::fs::remove_file(&path);
+}

@@ -58,6 +58,35 @@ pub struct Boot {
     oauth_built_in: serde_json::Value,
     /// built for the Microsoft Store (TAMURT_STORE set at build time): the Store updates it
     store: bool,
+    /// whether this computer or phone writes the time as 14:30; None: as the language does
+    clock24: Option<bool>,
+    /// Android: what keeps notifications from coming on time
+    phone: Value,
+}
+
+/// How Windows is set to write the time ("HH:mm" or "h:mm tt").
+fn clock24() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTTIME};
+        let mut buf = [0u16; 80];
+        // no name: the settings of the person who is signed in
+        let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut buf)) };
+        return (n > 1).then(|| buf[..n as usize - 1].contains(&(b'H' as u16)));
+    }
+    #[cfg(target_os = "android")]
+    return crate::android::phone().and_then(|p| p["clock24"].as_bool());
+    #[cfg(not(any(windows, target_os = "android")))]
+    None
+}
+
+/// Android: {"free": may always run in the background, "xiaomi": a phone that needs one switch more}.
+#[tauri::command]
+pub fn phone_state() -> Value {
+    #[cfg(target_os = "android")]
+    return crate::android::phone().unwrap_or(Value::Null);
+    #[cfg(not(target_os = "android"))]
+    Value::Null
 }
 
 #[tauri::command]
@@ -89,6 +118,8 @@ pub fn bootstrap(state: State<AppState>) -> R<Boot> {
             "microsoft": net::built_in_keys("microsoft").is_some(),
         }),
         store: crate::STORE_BUILD,
+        clock24: clock24(),
+        phone: phone_state(),
     })
 }
 
@@ -1144,24 +1175,38 @@ pub fn save_record(app: tauri::AppHandle, state: State<AppState>, rec: Record) -
                 sync_calendar_soon(&app, state.db_path.clone(), account);
             }
             if let Some(o) = rec.data.as_object_mut() {
-                for k in ["remoteId", "etag", "file", "uid", "series", "remoteList"] {
+                for k in ["remoteId", "newId", "etag", "file", "uid", "series", "remoteList"] {
                     o.remove(k);
                 }
             }
             // the changed days of a repeating event move with it
             c.execute("UPDATE records SET parent_id=?2 WHERE kind='event' AND json_extract(data,'$.partOf')=?1", params![rec.id, rec.parent_id]).map_err(err)?;
-        } else {
-            keep_server_fields(&c, &mut rec);
         }
     }
-    let id = db::save_record(&c, &rec)?;
+    let (id, account) = save_noted(&c, rec.clone(), synced_kind)?;
     crate::setsync::record_changed(&rec.kind);
-    if synced_kind {
-        if let Some(account) = crate::calsync::note_saved(&c, id) {
-            sync_calendar_soon(&app, state.db_path.clone(), account);
-        }
+    if let Some(account) = account {
+        sync_calendar_soon(&app, state.db_path.clone(), account);
     }
     Ok(id)
+}
+
+/// Saves a record and marks it to be sent, in one step: a sync that ends between reading what
+/// the server said and writing it back would be undone, and send the same event twice.
+pub(crate) fn save_noted(c: &Connection, mut rec: Record, synced_kind: bool) -> R<(i64, Option<i64>)> {
+    c.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+    let r = (|| {
+        if synced_kind && rec.id > 0 {
+            let home: i64 = c.query_row("SELECT parent_id FROM records WHERE id=?1", [rec.id], |r| r.get(0)).unwrap_or(rec.parent_id);
+            if home == rec.parent_id {
+                keep_server_fields(c, &mut rec);
+            }
+        }
+        let id = db::save_record(c, &rec)?;
+        Ok((id, if synced_kind { crate::calsync::note_saved(c, id) } else { None }))
+    })();
+    c.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" }).map_err(err)?;
+    r
 }
 
 /// What only syncing sets stays as it is in the database: the window may hold an older copy.
@@ -1169,7 +1214,7 @@ pub(crate) fn keep_server_fields(c: &Connection, rec: &mut Record) {
     let old: String = c.query_row("SELECT data FROM records WHERE id=?1", [rec.id], |r| r.get(0)).unwrap_or_default();
     let old: Value = serde_json::from_str(&old).unwrap_or(Value::Null);
     if let Some(o) = rec.data.as_object_mut() {
-        for k in ["remoteId", "etag", "file", "uid", "series", "remoteList", "partOf", "origStart", "onlyDay"] {
+        for k in ["remoteId", "newId", "etag", "file", "uid", "series", "remoteList", "partOf", "origStart", "onlyDay"] {
             if let Some(v) = old.get(k) {
                 o.insert(k.into(), v.clone());
             }

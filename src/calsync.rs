@@ -13,7 +13,7 @@
 
 use crate::db::{self, Account, Record};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -450,6 +450,8 @@ pub(crate) fn call(provider: &str, method: &str, url: &str, token: &str, body: O
         }
         // already gone from the server: that's what a delete wanted
         Err(ureq::Error::Status(404 | 410, _)) if method == "DELETE" => Ok(Value::Null),
+        // made by an earlier try whose answer never came back
+        Err(ureq::Error::Status(409, _)) if method == "POST" && url.starts_with(GOOGLE) && body.is_some_and(|b| b["id"].is_string()) => Ok(Value::Null),
         Err(ureq::Error::Status(code, r)) => Err(explain(provider, code, &r.into_string().unwrap_or_default())),
         Err(e) => Err(format!("Couldn't reach the calendar: {e}")),
     }
@@ -511,7 +513,17 @@ fn push_event(provider: &str, token: &str, d: &Value) -> R<String> {
     let v = if id.is_empty() {
         let url = if google { GOOGLE.to_string() } else { format!("{GRAPH}/events") };
         invite_people(provider, &mut body, d, &Value::Null);
-        call(provider, "POST", &format!("{url}{}", say(provider, meeting, tell)), token, Some(&body))?
+        // sent with a name of its own, so trying again never makes a second one
+        if let Some(own) = d["newId"].as_str() {
+            body[if google { "id" } else { "transactionId" }] = json!(own);
+        }
+        match call(provider, "POST", &format!("{url}{}", say(provider, meeting, tell)), token, Some(&body))? {
+            Value::Null if google && d["newId"].is_string() => {
+                body.as_object_mut().map(|o| o.remove("id"));
+                call(provider, "PATCH", &format!("{GOOGLE}/{}", d["newId"].as_str().unwrap_or("")), token, Some(&body))?
+            }
+            v => v,
+        }
     } else {
         let url = event_url(provider, id);
         if meeting && tell {
@@ -523,6 +535,73 @@ fn push_event(provider: &str, token: &str, d: &Value) -> R<String> {
         call(provider, "PATCH", &format!("{url}{}", say(provider, meeting, tell)), token, Some(&body))?
     };
     Ok(v["id"].as_str().unwrap_or(id).to_string())
+}
+
+/// The server has `was` now (as `sent`, when it was changed on the way), and `set` is what it says about it. What was changed in Tamurt while it was on
+/// its way stays, and goes with the next sync; what was deleted meanwhile is deleted there too.
+pub(crate) fn settle(conn: &Connection, was: &Record, sent: &Value, set: &[(&str, Value)]) -> R<()> {
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+    let r = settle_inner(conn, was, sent, set);
+    conn.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" }).map_err(err)?;
+    if let (Some(id), Ok(mut s)) = (set.iter().find(|(k, _)| *k == "remoteId").and_then(|(_, v)| v.as_str()), SENT.lock()) {
+        s.get_or_insert_with(HashMap::new).insert(id.to_string(), db::now_ms());
+    }
+    r
+}
+
+/// The servers' lists can be some minutes behind: what was sent a moment ago isn't gone from
+/// the server because its list doesn't show it yet.
+static SENT: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+
+pub(crate) fn just_sent(id: &str) -> bool {
+    let Ok(mut s) = SENT.lock() else { return false };
+    let now = db::now_ms();
+    let s = s.get_or_insert_with(HashMap::new);
+    s.retain(|_, at| now - *at < 10 * 60_000);
+    s.contains_key(id)
+}
+
+fn settle_inner(conn: &Connection, was: &Record, sent: &Value, set: &[(&str, Value)]) -> R<()> {
+    let now: Option<String> = conn.query_row("SELECT data FROM records WHERE id=?1", [was.id], |r| r.get(0)).optional().map_err(err)?;
+    let Some(now) = now else {
+        let new = |k: &str| set.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+        if let (true, Some(id), Some(account)) = (was.data["remoteId"].as_str().unwrap_or("").is_empty(), new("remoteId"), synced_home(conn, was)) {
+            let list = new("remoteList").unwrap_or_else(|| json!(""));
+            let home: String = conn.query_row("SELECT COALESCE(json_extract(data,'$.sync.href'),'') FROM records WHERE id=?1", [was.parent_id], |r| r.get(0)).unwrap_or_default();
+            db::save_record(conn, &Record { id: 0, kind: "caldel".into(), parent_id: 0, data: json!({ "home": home, "accountId": account, "remoteId": id, "what": was.kind, "list": list }) })?;
+        }
+        return Ok(());
+    };
+    let mut d: Value = serde_json::from_str(&now).map_err(err)?;
+    let mut old = was.data.clone();
+    let told = d["tell"] == old["tell"];
+    for x in [&mut d, &mut old] {
+        if let Some(o) = x.as_object_mut() {
+            o.remove("dirty");
+            o.remove("newId");
+        }
+    }
+    let same = d == old;
+    if same {
+        d = sent.clone();
+        d.as_object_mut().map(|o| ["dirty", "newId"].iter().for_each(|k| drop(o.remove(*k))));
+    }
+    if told {
+        d.as_object_mut().map(|o| o.remove("tell"));
+    }
+    if !same {
+        d["dirty"] = json!(true);
+    }
+    for (k, v) in set {
+        d[*k] = v.clone();
+    }
+    conn.execute("UPDATE records SET data=?2 WHERE id=?1", params![was.id, d.to_string()]).map_err(err)?;
+    Ok(())
+}
+
+/// The account whose calendar or address book a record is in.
+fn synced_home(conn: &Connection, rec: &Record) -> Option<i64> {
+    if rec.kind == "contact" { crate::acctsync::synced_book(conn, rec.parent_id) } else { synced_calendar(conn, rec.parent_id) }
 }
 
 /// What a sync did.
@@ -577,7 +656,9 @@ pub fn merge(conn: &Connection, cal: i64, remote: &[Remote], window: (i64, i64))
         .filter(|r| r.data["repeat"].as_str().unwrap_or("none") != "none")
         .filter_map(|r| r.data["remoteId"].as_str().filter(|s| !s.is_empty()).map(String::from))
         .collect();
-    let by_remote: HashMap<String, &Record> = local.iter().filter_map(|r| Some((r.data["remoteId"].as_str().filter(|s| !s.is_empty())?.to_string(), r))).collect();
+    // one on its way has no id from the server yet, only the name it was sent with
+    let name = |r: &Record| ["remoteId", "newId"].iter().find_map(|k| r.data[*k].as_str().filter(|s| !s.is_empty()).map(String::from));
+    let by_remote: HashMap<String, &Record> = local.iter().filter_map(|r| Some((name(r)?, r))).collect();
     let mut seen: HashSet<String> = HashSet::new();
     for r in remote {
         if !r.series.is_empty() && masters.contains(&r.series) {
@@ -606,7 +687,7 @@ pub fn merge(conn: &Connection, cal: i64, remote: &[Remote], window: (i64, i64))
         let Some(id) = rec.data["remoteId"].as_str().filter(|s| !s.is_empty()) else { continue };
         let start = rec.data["start"].as_i64().unwrap_or(0);
         let in_window = start >= window.0 && start <= window.1 || masters.contains(id);
-        if in_window && rec.data["dirty"].as_bool() != Some(true) && !seen.contains(id) {
+        if in_window && rec.data["dirty"].as_bool() != Some(true) && !seen.contains(id) && !just_sent(id) {
             conn.execute("DELETE FROM records WHERE id=?1", [rec.id]).map_err(err)?;
             out.removed += 1;
         }
@@ -673,7 +754,12 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
     }
     // new and changed events; one the server refuses stays waiting and doesn't hold up the rest
     let mut refused: Vec<String> = vec![];
-    for rec in db::records(conn, "event")?.into_iter().filter(|r| r.parent_id == cal.id && r.data["dirty"].as_bool() == Some(true)) {
+    for mut rec in db::records(conn, "event")?.into_iter().filter(|r| r.parent_id == cal.id && r.data["dirty"].as_bool() == Some(true)) {
+        if rec.data["remoteId"].as_str().unwrap_or("").is_empty() && !rec.data["newId"].is_string() {
+            let own = hex::encode(rand::random::<[u8; 16]>());
+            conn.execute("UPDATE records SET data=json_set(data,'$.newId',?2) WHERE id=?1", params![rec.id, own]).map_err(err)?;
+            rec.data["newId"] = json!(own);
+        }
         let id = match push_event(provider, &token, &rec.data) {
             Ok(id) => id,
             Err(e) => {
@@ -681,18 +767,12 @@ fn sync_inner(conn: &Connection, acc: &Account) -> R<Outcome> {
                 continue;
             }
         };
-        let mut d = rec.data.clone();
-        d["remoteId"] = json!(id);
-        if let Some(o) = d.as_object_mut() {
-            o.remove("dirty");
-            o.remove("tell");
-        }
         // neither service passes on a few words with a change, so they go as an email
         let word = rec.data["tell"]["message"].as_str().unwrap_or("").to_string();
         if !word.is_empty() && !rec.data["remoteId"].as_str().unwrap_or("").is_empty() {
             crate::meet::word(conn, acc, &rec.data, "Changed", &word)?;
         }
-        db::save_record(conn, &Record { data: d, ..rec })?;
+        settle(conn, &rec, &rec.data, &[("remoteId", json!(id))])?;
         sent += 1;
     }
     let remote = list_remote(provider, &token)?;
@@ -926,5 +1006,53 @@ mod tests {
         let own = db::save_record(&c, &Record { id: 0, kind: "calendar".into(), parent_id: 0, data: json!({ "name": "My Calendar" }) }).unwrap();
         let e = db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: own, data: json!({ "title": "x" }) }).unwrap();
         assert_eq!(note_saved(&c, e), None);
+    }
+
+    /// What is changed while a copy is on its way to the server stays, and goes with the next sync.
+    #[test]
+    fn a_change_during_sending_is_not_lost() {
+        let (c, cal) = db();
+        c.execute("INSERT INTO accounts(id,kind,name,email,cal_refresh) VALUES(1,'imap','Gmail','me@gmail.com','sealed')", []).unwrap();
+        let id = db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: cal, data: json!({ "title": "Plan", "start": 5, "dirty": true, "newId": "abc" }) }).unwrap();
+        let sent = db::records(&c, "event").unwrap().remove(0);
+        // moved to another hour while the server was answering
+        db::save_record(&c, &Record { data: json!({ "title": "Plan", "start": 9, "dirty": true, "newId": "abc" }), ..sent.clone() }).unwrap();
+        settle(&c, &sent, &sent.data, &[("remoteId", json!("g1"))]).unwrap();
+        let now = db::records(&c, "event").unwrap().remove(0);
+        assert_eq!((now.data["start"].as_i64(), now.data["remoteId"].as_str(), now.data["dirty"].as_bool(), now.data["newId"].is_null()), (Some(9), Some("g1"), Some(true), true));
+        // the same without a change: done
+        settle(&c, &now, &now.data, &[("remoteId", json!("g1"))]).unwrap();
+        assert!(db::records(&c, "event").unwrap()[0].data["dirty"].is_null());
+        // deleted meanwhile: the server's new copy is deleted too, and doesn't come back
+        c.execute("DELETE FROM records WHERE id=?1", [id]).unwrap();
+        settle(&c, &sent, &sent.data, &[("remoteId", json!("g1"))]).unwrap();
+        let q = db::records(&c, "caldel").unwrap();
+        assert_eq!((q.len(), q[0].data["remoteId"].as_str(), q[0].data["accountId"].as_i64()), (1, Some("g1"), Some(1)));
+    }
+
+    /// The answer to a new event got lost on the way: the server lists it under the name it was
+    /// sent with, and it isn't taken for a second event.
+    #[test]
+    fn an_event_without_an_answer_is_not_doubled() {
+        let (c, cal) = db();
+        let now = db::now_ms();
+        db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: cal, data: json!({ "title": "Plan", "start": now, "dirty": true, "newId": "abc", "taskId": 4 }) }).unwrap();
+        let there = google_event(&json!({ "id": "abc", "summary": "Plan", "start": { "dateTime": "2027-01-06T10:00:00Z" }, "end": { "dateTime": "2027-01-06T11:00:00Z" } })).unwrap();
+        let o = merge(&c, cal, &[there], (now - DAY_MS, now + DAY_MS)).unwrap();
+        assert_eq!((o.added, db::records(&c, "event").unwrap().len()), (0, 1));
+    }
+
+    /// A list that is a moment behind doesn't delete what was just sent.
+    #[test]
+    fn what_was_just_sent_stays_while_the_list_is_behind() {
+        let (c, cal) = db();
+        let now = db::now_ms();
+        db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: cal, data: json!({ "title": "New", "start": now, "dirty": true }) }).unwrap();
+        let r = db::records(&c, "event").unwrap().remove(0);
+        settle(&c, &r, &r.data, &[("remoteId", json!("just-now"))]).unwrap();
+        let w = (now - DAY_MS, now + DAY_MS);
+        assert_eq!(merge(&c, cal, &[], w).unwrap().removed, 0);
+        SENT.lock().unwrap().as_mut().unwrap().insert("just-now".into(), now - 11 * 60_000);
+        assert_eq!(merge(&c, cal, &[], w).unwrap().removed, 1, "later it counts");
     }
 }

@@ -437,13 +437,7 @@ fn send(conn: &Connection, acc: &Account, url: &str, rec: &Record, all: &[Record
             200..=299 => {
                 let at = if a.location.is_empty() { a.url.clone() } else { a.location.clone() };
                 // a server that changes what it stores gives no version: the next look fetches it
-                let mut d = mine.clone();
-                d["remoteId"] = json!(at);
-                d["uid"] = json!(uid);
-                d["etag"] = json!(a.etag);
-                d["file"] = json!(file);
-                d.as_object_mut().map(|o| o.remove("dirty"));
-                db::save_record(conn, &Record { data: d, ..rec.clone() })?;
+                crate::calsync::settle(conn, rec, &mine, &[("remoteId", json!(at)), ("uid", json!(uid)), ("etag", json!(a.etag)), ("file", json!(file))])?;
                 return Ok(());
             }
             // changed on the server meanwhile: put Tamurt's change into the newer file

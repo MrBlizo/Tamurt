@@ -687,7 +687,7 @@ pub async fn send_message(state: State<'_, AppState>, m: Compose, later: bool) -
         // undo send and scheduled send: the message waits in the Outbox until its time,
         // and the scheduler sends it (also after a restart, if Tamurt was closed meanwhile)
         // an answer to an invitation goes at once: it can be changed by answering again
-        let undo_secs = if m.calendar.is_empty() { db::get_setting(&c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(10) } else { 0 };
+        let undo_secs = if m.calendar.is_empty() { db::get_setting(&c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(5) } else { 0 };
         let scheduled = m.send_at.filter(|t| *t > db::now_ms() + 1000);
         if scheduled.is_some() || undo_secs > 0 {
             let send_at = scheduled.unwrap_or_else(|| db::now_ms() + undo_secs * 1000);
@@ -733,7 +733,7 @@ pub fn queue_personal(c: &Connection, m: &Compose, people: &[Personal], gap: i64
         return Err(format!("'{}' is not a valid email address, so nothing was sent.", p.to));
     }
     let group = format!("{:x}{:08x}", db::now_ms(), rand::random::<u32>());
-    let undo = db::get_setting(c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(10).max(5) * 1000;
+    let undo = db::get_setting(c, "compose.undoSeconds").and_then(|v| v.as_i64()).unwrap_or(5).max(5) * 1000;
     let first = start.filter(|t| *t > db::now_ms()).unwrap_or_else(|| db::now_ms() + undo);
     // all or none: a problem with the last one must not leave half of them waiting
     let tx = c.unchecked_transaction().map_err(err)?;
@@ -987,7 +987,7 @@ pub fn process_incoming(c: &Connection, acc: &Account, id: i64) -> R<NewMailItem
 }
 
 #[tauri::command]
-pub async fn get_new_mail(app: tauri::AppHandle, state: State<'_, AppState>, account_id: Option<i64>) -> R<GetMailResult> {
+pub async fn get_new_mail(state: State<'_, AppState>, account_id: Option<i64>) -> R<GetMailResult> {
     // the background connections reconnect too (they may be dead after sleep)
     net::wake_all();
     let path = state.db_path.clone();
@@ -1027,16 +1027,8 @@ pub async fn get_new_mail(app: tauri::AppHandle, state: State<'_, AppState>, acc
                 },
                 _ => vec![],
             };
-            for id in ids {
-                let role: String = c
-                    .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
-                    .unwrap_or_default();
-                if role == "inbox" {
-                    res.new_mail.push(process_incoming(&c, &acc, id)?);
-                }
-            }
+            res.new_mail.extend(crate::engine::announce(&c, &acc, &ids));
         }
-        crate::tray::notify_new_mail(&app, &res.new_mail);
         Ok(res)
     })
     .await

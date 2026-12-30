@@ -6,7 +6,7 @@ import {
 import { api, errText, MsgHeader, Rec } from "../api";
 import { useApp } from "../store";
 import { blankCompose, useMailActions } from "../mailActions";
-import { EventData, fmtDate, fmtTime, isAndroid, startOfDay, usePhone, useWide } from "../util";
+import { EventData, fmtDate, fmtTime, HM, isAndroid, startOfDay, usePhone, useWide } from "../util";
 import { LEVEL, useBack } from "../back";
 import { origin, SPRING } from "../motion";
 import {
@@ -74,7 +74,7 @@ export function useNoteActions() {
     const set = (t: number | null) => safe(async () => { await patchNote(n.sid, { remind: t }); app.toast(t ? `Tamurt will remind you ${whenText(t)}` : "No reminder any more", "ok"); });
     return [
       ...(n.remind ? [{ label: "No reminder", onClick: () => set(null) }, { separator: true }] : []),
-      ...timeChoices().map((c) => ({ label: c.label, checked: n.remind ? n.remind === c.at : undefined, shortcut: new Date(c.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }), onClick: () => set(c.at) })),
+      ...timeChoices().map((c) => ({ label: c.label, checked: n.remind ? n.remind === c.at : undefined, shortcut: new Date(c.at).toLocaleString(undefined, { weekday: "short", ...HM() }), onClick: () => set(c.at) })),
       { separator: true },
       { label: "Pick a date and time...", onClick: () => app.openDialog("pickTime", { title: "Remind me of this note", okLabel: "Remind me", onPick: set }) },
     ];
@@ -383,9 +383,10 @@ function groupOf(n: Note): string {
   const day = 86_400_000, today = startOfDay(Date.now()).getTime();
   return n.updated >= today ? "Today" : n.updated >= today - 6 * day ? "Last 7 days" : n.updated >= today - 29 * day ? "Last 30 days" : "Earlier";
 }
+const low = (t: string) => t.replace(/^(Today|Tomorrow|Yesterday)/, (w) => w.toLowerCase());
 const shortDay = (t: number) => { const d = startOfDay(t).getTime(), today = startOfDay(Date.now()).getTime(); return d === today ? fmtTime(t) : d >= today - 6 * 86_400_000 && d < today ? new Date(t).toLocaleDateString(undefined, { weekday: "short" }) : new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); };
 function extra(n: Note): string {
-  if (n.remind) return n.remind <= Date.now() ? `Rang ${remindText(n.remind)}` : `Rings ${remindText(n.remind)}`;
+  if (n.remind) return n.remind <= Date.now() ? `Rang ${low(remindText(n.remind))}` : `Rings ${low(remindText(n.remind))}`;
   const m = n.links.filter((l) => l.kind === "mail").length;
   return m > 1 ? `On ${m} emails` : m ? "On an email" : n.links.length ? `On ${{ event: "an event", task: "a task", contact: "a person", mail: "" }[n.links[0].kind]}` : "";
 }

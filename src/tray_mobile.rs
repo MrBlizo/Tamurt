@@ -1,8 +1,7 @@
 //! Phones have no notification-area icon: these stand in for tray.rs.
 
-use crate::commands::AppState;
 use crate::send::NewMailItem;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 pub fn show(_app: &AppHandle) {}
 
@@ -18,10 +17,8 @@ pub fn build(_app: &AppHandle) -> Result<(), String> {
 pub fn set_tray_unread(_unread: i64) {}
 
 /// Phone notifications for new mail (Primary/Focused only when that's chosen).
-pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
-    if let Some(ch) = app.try_state::<AppState>().and_then(|s| s.db.lock().ok().map(|c| crate::notify::choice(&c))) {
-        announce(items, &ch);
-    }
+pub fn notify_new_mail(_app: &AppHandle, items: &[NewMailItem], ch: &crate::notify::Choice) {
+    announce(items, ch);
 }
 
 /// One notification per email, posted by Tamurt's own Kotlin code, so it works with the

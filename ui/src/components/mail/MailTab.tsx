@@ -2,6 +2,7 @@ import { LEVEL, useBack } from "../../back";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArrowLeft, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, MoreVertical, MoreHorizontal, X, Layers, UserPlus, UserCog, Settings as Gear } from "lucide-react";
 import { isAndroid, accountColor, initials, usePhone, useWide } from "../../util";
+import { LateMailCard } from "../Background";
 import { Drawer, EmptyState, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
 import { AnimatePresence, motion } from "motion/react";
 import { Logo } from "../Logo";
@@ -38,7 +39,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const waiting = useWaiting(active);
   const unsubscribe = useUnsubscribe();
   const firstInbox = app.folders.find((f) => f.role === "inbox");
-  const [folderKey, setFolderKey] = useState<string>(params?.folderKey || app.setting<string>("view.lastFolder") || (firstInbox ? `f:${firstInbox.id}` : ""));
+  const [folderKey, setFolderKey] = useState<string>(() => {
+    const last = params?.folderKey || app.setting<string>("view.lastFolder") || "";
+    // a phone starts with new mail, wherever it was left (Spam, a search through old folders)
+    const inbox = last === "u:inbox" || app.folders.some((f) => f.role === "inbox" && last === `f:${f.id}`);
+    if (last && (inbox || params?.folderKey || !isAndroid)) return last;
+    return isAndroid && app.folders.filter((f) => f.role === "inbox").length > 1 ? "u:inbox" : firstInbox ? `f:${firstInbox.id}` : "";
+  });
   const [msgs, setMsgs] = useState<MsgHeader[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [focusId, setFocusId] = useState<number | null>(null);
@@ -548,6 +555,7 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           <button className="btn small" onClick={async () => { const r = await api.sendOutbox(); r.errors.forEach((x) => app.toast(x, "error")); if (r.sent) app.toast(`${r.sent} message(s) sent`, "ok"); app.invalidate(); }}>Send Unsent Messages</button>
         </div>
       )}
+      {phone && role === "inbox" && !picking && <LateMailCard />}
       <MessageList
         rows={rows} selected={selected} focusId={focusId} folder={folder} sentLike={sentLike} mode={listMode}
         onRowClick={(r, e) => {

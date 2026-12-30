@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { calm } from "./motion";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
-import { isAndroid } from "./util";
+import { isAndroid, setClock } from "./util";
 import { QUIET } from "./sounds";
 import { api, Account, Boot, Compose, errText, Folder, Identity, NewMailItem, Rec, Tag } from "./api";
 
@@ -78,7 +78,7 @@ export const DEFAULTS: Record<string, any> = {
   "app.checkOnStart": false,
   "app.autoUpdate": true,
   "app.onboarded": false,
-  "compose.undoSeconds": 10,
+  "compose.undoSeconds": 5,
   "compose.ownWindow": false,
   "notify.primaryOnly": true,
   "notify.quiet": QUIET,
@@ -173,7 +173,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
   const [accounts, setAccounts] = useState<Account[]>([]);
   // calendar servers are accounts too, but have no mail: the mail screens never see them
   const [davAccounts, setDav] = useState<Account[]>([]);
-  const keepAccounts = (l: Account[]) => { setAccounts(l.filter((a) => a.kind !== "dav")); setDav(l.filter((a) => a.kind === "dav")); };
+  const keepAccounts = (l: Account[]) => { setAccounts(l.filter((a) => a.kind !== "dav").map((a) => (isAndroid && a.kind === "local" && a.name === "On This Computer" ? { ...a, name: "On This Device" } : a))); setDav(l.filter((a) => a.kind === "dav")); };
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tagRecs, setTagRecs] = useState<Rec<Tag>[]>([]);
   const [identities, setIdentities] = useState<Rec<Identity>[]>([]);
@@ -203,6 +203,7 @@ export function AppProvider({ children, own = false }: { children: React.ReactNo
 
   useEffect(() => {
     api.bootstrap().then((b) => {
+      setClock(b.clock24);
       setBoot(b);
       keepAccounts(b.accounts);
       setFolders(b.folders);

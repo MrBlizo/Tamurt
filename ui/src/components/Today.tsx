@@ -5,7 +5,7 @@ import { AlarmClock, CalendarPlus, Check, ChevronLeft, ChevronRight, MapPin, Mor
 import { AnimatePresence, motion } from "motion/react";
 import { api, errText, MsgHeader, Rec } from "../api";
 import { useApp } from "../store";
-import { addDays, atHour, DAY, EventData, expandEvents, fmtDate, fmtTime, Occurrence, sameDay, startOfDay, usePhone, useWide } from "../util";
+import { addDays, atHour, byDue, DAY, fmtHour, hasTime, isLong, EventData, expandEvents, fmtDate, fmtTime, Occurrence, sameDay, startOfDay, usePhone, useWide } from "../util";
 import { BIRTHDAYS } from "../meet";
 import { calColor, CalData, deleteTask, finishTask, joinLink, layoutLanes, MiniMonth, TaskData, taskHome, useCalData } from "./Calendar";
 import { usualCalendar } from "./EventEditor";
@@ -115,12 +115,12 @@ function useDay(date: Date) {
   const now = useClock();
   const from = date.getTime(), to = addDays(date, 1).getTime(), isToday = sameDay(date, now);
   const occ = useMemo(() => [...cal.birthdaysIn(from, to), ...expandEvents(cal.events, from, to)].sort((a, b) => a.start - b.start || a.end - b.end), [cal.events, cal.birthdaysIn, from, to]);
-  const timed = occ.filter((o) => !o.data.allDay), allDay = occ.filter((o) => o.data.allDay);
+  const timed = occ.filter((o) => !isLong(o)), allDay = occ.filter(isLong);
   const top = cal.tasks.filter((t) => !t.data.parentUid || !cal.tasks.some((x) => x.data.uid === t.data.parentUid && (!x.data.completed || t.data.completed)));
   const of = (t: Task) => (t.data.due ? t.data.due >= from && t.data.due < to : false) || !!planOf(t, timed);
   // what is late comes first, then what has its hour
   const rank = (t: Task) => (planOf(t, timed) ? 1 : t.data.due && t.data.due < from ? 0 : 2);
-  const order = (a: Task, b: Task) => rank(a) - rank(b) || (planOf(a, timed)?.start ?? 0) - (planOf(b, timed)?.start ?? 0) || (a.data.due ?? Infinity) - (b.data.due ?? Infinity) || a.data.priority - b.data.priority || a.id - b.id;
+  const order = (a: Task, b: Task) => rank(a) - rank(b) || (planOf(a, timed)?.start ?? 0) - (planOf(b, timed)?.start ?? 0) || byDue(a, b);
   const open = top.filter((t) => !t.data.completed);
   const tasks = open.filter((t) => of(t) || (isToday && !!t.data.due && t.data.due < from)).sort(order);
   const later = open.filter((t) => !t.data.due && !planOf(t, timed)).sort((a, b) => a.data.priority - b.data.priority || b.id - a.id);
@@ -149,7 +149,7 @@ function Sky({ now, still, small }: { now: number; still: boolean; small: boolea
   const d = new Date(now), h = d.getHours() + d.getMinutes() / 60;
   const phase = still ? "day" : h < 5.5 || h >= 20.5 ? "night" : h < 8.5 ? "dawn" : h < 17 ? "day" : "dusk";
   // from left to right between 6 and 20 o'clock, highest at one
-  const k = Math.min(1, Math.max(0, (h - 6) / 14)), x = small ? 66 + k * 26 : 40 + k * 56, y = 84 - Math.sin(k * Math.PI) * 58;
+  const k = Math.min(1, Math.max(0, (h - 6) / 14)), x = small ? 66 + k * 26 : 40 + k * 56, y = small ? 78 - Math.sin(k * Math.PI) * 20 : 84 - Math.sin(k * Math.PI) * 58;
   return (
     <div className={"sky " + phase} aria-hidden="true">
       {!still && phase !== "night" && <i className="sun" style={{ left: `${x}%`, top: `${y}%` }} />}
@@ -198,7 +198,7 @@ export function TodayTab() {
     } catch (e) { app.toast(errText(e), "error"); }
   };
   /** the same time on another day; tasks without one are due in the afternoon */
-  const on = (t: Task, day: Date) => { const x = new Date(day), was = t.data.due ? new Date(t.data.due) : null; x.setHours(was ? was.getHours() : 17, was ? was.getMinutes() : 0, 0, 0); return x.getTime(); };
+  const on = (t: Task, day: Date) => { const x = new Date(day), was = t.data.due ? new Date(t.data.due) : null; x.setHours(was && hasTime(+was) ? was.getHours() : 17, was && hasTime(+was) ? was.getMinutes() : 0, 0, 0); return x.getTime(); };
   const kids = (t: Task) => (t.data.uid ? d.allTasks.filter((x) => x.data.parentUid === t.data.uid && x.parentId === t.parentId) : []);
   const planItems = (t: Task): MenuItem[] => {
     const len = app.setting<number>("cal.defaultLength") * MIN, ds = app.setting<number>("cal.dayStart"), de = app.setting<number>("cal.dayEnd");
@@ -225,8 +225,8 @@ export function TodayTab() {
   const finish = (t: Task) => { try { navigator.vibrate?.(8); } catch { /* no motor */ } finishTask(app, d.allTasks, t, d.load); };
 
   const taskRow = (t: Task) => {
-    const at = planOf(t, d.timed), late = !t.data.completed && !!t.data.due && t.data.due < startOfDay(d.now).getTime(), parts = kids(t), has = (n: number) => new Date(n).getHours() !== 17 || new Date(n).getMinutes() !== 0;
-    const meta = [at ? `${fmtTime(at.start)} - ${fmtTime(at.end)}` : late ? `Late, ${dayName(t.data.due!, d.now)}` : t.data.due && sameDay(t.data.due, date) && has(t.data.due) ? `by ${fmtTime(t.data.due)}` : "", parts.length ? `${parts.filter((k) => k.data.completed).length} of ${parts.length}` : ""].filter(Boolean).join(", ");
+    const at = planOf(t, d.timed), late = !t.data.completed && !!t.data.due && t.data.due < startOfDay(d.now).getTime(), parts = kids(t);
+    const meta = [at ? `${fmtTime(at.start)} - ${fmtTime(at.end)}` : late ? `Late, ${dayName(t.data.due!, d.now)}` : t.data.due && sameDay(t.data.due, date) && hasTime(t.data.due) ? `by ${fmtTime(t.data.due)}` : "", parts.length ? `${parts.filter((k) => k.data.completed).length} of ${parts.length}` : ""].filter(Boolean).join(", ");
     return (
       <motion.li layout="position" key={t.id} transition={SPRING} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} className={"td-task" + (t.data.completed ? " done" : "") + (late && !at ? " late" : "")}
         draggable={!phone && !t.data.completed} onDragStartCapture={(e) => { const x = e as unknown as React.DragEvent; x.dataTransfer.setData("text/plain", t.data.title); x.dataTransfer.effectAllowed = "move"; held = { task: t }; }} onDragEndCapture={() => { held = null; }}
@@ -385,7 +385,7 @@ function Hours({ d, date, show, plan, newEvent }: { d: Day; date: Date; show: (o
       <div className="td-grid" ref={grid} style={{ height: (last - first) * PX }}
         onDragOver={(e) => { if (!held) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; setGhost(at(e.clientY, 15)); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setGhost(null); }} onDrop={(e) => { e.preventDefault(); drop(at(e.clientY, 15)); }}
         onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest(".td-ev")) newEvent(at(e.clientY, 30)); }}>
-        {Array.from({ length: last - first + 1 }, (_, i) => <div key={i} className="td-hour" style={{ top: i * PX }}><span>{new Date(2020, 0, 1, (first + i) % 24).toLocaleTimeString(undefined, { hour: "numeric", ...(/[AP]M/i.test(fmtTime(0)) ? {} : { minute: "2-digit" }) })}</span></div>)}
+        {Array.from({ length: last - first + 1 }, (_, i) => <div key={i} className="td-hour" style={{ top: i * PX }}><span>{fmtHour(first + i)}</span></div>)}
         <div className="td-evs">
           {d.timed.map((o) => {
             const L = lanes.get(o.key) || { lane: 0, lanes: 1 }, s = Math.max(o.start, d.from), e = Math.min(o.end, d.to), tall = ((e - s) / HOUR) * PX, mine = taskOf(o), join = joinLink(o.data), place = join && /^https?:/.test(o.data.location || "") ? "Video call" : o.data.location;

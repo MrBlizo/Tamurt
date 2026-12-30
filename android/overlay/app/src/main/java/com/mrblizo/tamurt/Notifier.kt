@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -357,6 +358,40 @@ object Notifier {
     }
   }
 
+  private var hold: PowerManager.WakeLock? = null
+
+  /** Keeps a sleeping phone awake for a moment: new mail is being fetched. */
+  @JvmStatic
+  fun awake(ms: Long) {
+    val c = app ?: return
+    synchronized(this) {
+      val w = hold ?: c.getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tamurt:mail")?.apply { setReferenceCounted(false) } ?: return
+      hold = w
+      w.acquire(ms)
+    }
+  }
+
+  /** What stands in the way of notifications that come on time, and the phone's clock, for the interface. */
+  @JvmStatic
+  fun phone(): String {
+    val c = app ?: return "{}"
+    val free = c.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(c.packageName) ?: true
+    return JSONObject().put("free", free).put("xiaomi", xiaomi()).put("clock24", android.text.format.DateFormat.is24HourFormat(c)).toString()
+  }
+
+  private fun xiaomi(): Boolean = listOf(Build.MANUFACTURER, Build.BRAND).any { it.lowercase() in listOf("xiaomi", "redmi", "poco") }
+
+  /** The first of these pages this phone has. */
+  private fun openFirst(c: Context, vararg pages: Intent) {
+    for (i in pages) {
+      try {
+        c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return
+      } catch (_: Exception) {
+      }
+    }
+  }
+
   private fun noticeSettings(c: Context): Intent =
     if (Build.VERSION.SDK_INT >= 26) Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
       .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.packageName)
@@ -382,6 +417,12 @@ object Notifier {
   @JvmStatic
   fun openSettings(which: String) {
     val c = app ?: return
+    val own = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName))
+    // Android's own question "let the app always run in the background?"
+    if (which == "allow") return openFirst(c, Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.packageName)), Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), own)
+    // Xiaomi's lists of apps that may start by themselves, and may add to the home screen
+    if (which == "autostart") return openFirst(c, Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT), Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"), own)
+    if (which == "shortcuts") return openFirst(c, Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", c.packageName), own)
     val i = when (which) {
       "battery" -> Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
       "notifications" ->

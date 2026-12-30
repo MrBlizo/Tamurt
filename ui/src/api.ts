@@ -27,9 +27,11 @@ export interface FullMessage extends MsgHeader {
 export interface Rec<T = any> { id: number; kind: string; parentId: number; data: T }
 export interface Tag { key: string; name: string; color: string; order?: number }
 export interface Identity { name: string; email: string; replyTo: string; organization: string; signature: string; signatureHtml: boolean; isDefault: boolean; composeHtml: boolean }
+/** Android: what keeps notifications from coming on time. */
+export interface PhoneState { free: boolean; xiaomi: boolean }
 export interface Boot {
   accounts: Account[]; folders: Folder[]; tags: Rec<Tag>[]; identities: Rec<Identity>[];
-  settings: Record<string, any>; screenshot: boolean; version: string; dataDir: string; openOnStart?: string | null; oauthBuiltIn?: Record<string, boolean>; store?: boolean;
+  settings: Record<string, any>; screenshot: boolean; version: string; dataDir: string; openOnStart?: string | null; oauthBuiltIn?: Record<string, boolean>; store?: boolean; clock24?: boolean | null; phone?: PhoneState | null;
 }
 export interface ComposeAttachment { existingId?: number | null; filename: string; mime: string; dataB64?: string | null; size?: number }
 export interface Compose {
@@ -204,6 +206,7 @@ export const api = {
   notificationTest: () => invoke("notification_test"),
   openNotificationSettings: () => invoke("open_notification_settings"),
   /** until: when they come back; below 0 they are dismissed. */
+  phoneState: () => invoke<PhoneState | null>("phone_state"),
   addWidget: (kind: string) => invoke<null>("add_widget", { kind }),
   takeShared: () => invoke<{ go?: string; openMessage?: number; reply?: boolean; openCalendar?: boolean; openNote?: string; note?: boolean; to: string[]; cc?: string[]; bcc?: string[]; subject: string; text: string; files: { filename: string; mime: string; dataB64: string; size: number }[]; skipped: string[] } | null>("take_shared"),
   focusedOn: (accountId: number) => invoke<string>("focused_on", { accountId }),

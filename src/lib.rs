@@ -54,6 +54,7 @@ mod own_windows;
 mod saves;
 mod vault;
 mod waiting;
+mod watch;
 #[cfg(desktop)]
 mod selftest;
 mod zones;
@@ -256,6 +257,8 @@ pub fn run() {
                     .title("Tamurt")
                     .inner_size(1360.0, 860.0)
                     .min_inner_size(900.0, 600.0)
+                    // Windows' own handling of dropped files would switch off every drag in the page
+                    .disable_drag_drop_handler()
                     .additional_browser_args(own_windows::BROWSER_ARGS);
             }
             #[cfg(desktop)]
@@ -318,6 +321,7 @@ pub fn run() {
             frontend_ready,
             e2e::e2e_result,
             commands::bootstrap,
+            commands::phone_state,
             commands::list_folders,
             commands::thunderbird_scan,
             commands::smime_list,

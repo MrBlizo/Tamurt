@@ -1527,3 +1527,10 @@ textarea.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12
 .offer-list { display: grid; gap: 2px; margin: 6px 0; }
 .settings-page .td-morning, section .td-morning { margin: 10px 0 0; padding: 0; border: 0; } .td-at { max-width: 260px; }
 .wizard-found .proto-choice { margin-top: 10px; } .account-page .row2 > .btn { justify-self: start; }
+
+/* ---- 3.0.1 */
+.dragging iframe { pointer-events: none; } /* an email's text would swallow what is dragged across it */
+.sync-now { align-self: flex-start; }
+.settings-page a[href], .about a[href] { color: var(--accent); }
+.bg-allow { display: grid; gap: 8px; justify-items: start; margin: 6px 0 14px; } .bg-allow p { margin: 0; line-height: 1.5; }
+.late-card { margin: 4px 16px 12px; padding: 16px; border-radius: 20px; background: var(--m3-container); color: var(--text); } .late-card b { font-size: 16px; font-weight: 600; } .late-card p { margin: 6px 0 12px; line-height: 1.5; font-size: 14px; color: var(--muted); } .late-card > div { display: flex; justify-content: flex-end; gap: 8px; }

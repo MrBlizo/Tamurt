@@ -6,7 +6,7 @@ import { api, Account, errText, Rec } from "../api";
 import { listen } from "@tauri-apps/api/event";
 import { LEVEL, useBack } from "../back";
 import { useApp } from "../store";
-import { clockHours, DAY, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
+import { byDue, clockHours, DAY, fmtDue, fmtHour, isLate, isLong, useNewDay, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { menuAt, showMenu } from "./Menu";
 import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
@@ -98,7 +98,7 @@ export function Linked({ text }: { text: string }) {
 }
 
 /** The new copy of a deleted record: the servers know the old ids as deleted. */
-const again = <T extends Record<string, any>>(data: T) => { const { uid, remoteId, remoteList, partOf, origStart, series, skip, guests, organizer, mine, seq, ...rest } = data as any; return { ...rest, uid: crypto.randomUUID() }; };
+const again = <T extends Record<string, any>>(data: T) => { const { uid, remoteId, newId, remoteList, partOf, origStart, series, skip, guests, organizer, mine, seq, ...rest } = data as any; return { ...rest, uid: crypto.randomUUID() }; };
 
 /** An event to read: when, where, what, and the button to join. Editing is one step further. */
 export function EventView({ event: opened, onClose }: { event: Rec<EventData> & { day?: Occurrence }; onClose: () => void }) {
@@ -183,12 +183,16 @@ export async function finishTask(app: ReturnType<typeof useApp>, all: Rec<TaskDa
 
 /** Deletes a task with its sub-tasks; Undo makes them again. */
 export async function deleteTask(app: ReturnType<typeof useApp>, t: Rec<TaskData>, kids: Rec<TaskData>[]) {
+  // the time it was given on a day goes with it
+  const mine = [t, ...kids], plans = (await api.records<EventData>("event")).filter((e) => mine.some((x) => (!!e.data.taskId && e.data.taskId === x.id) || (!!e.data.taskUid && e.data.taskUid === x.data.uid)));
+  for (const e of plans) await api.deleteRecord(e.id);
   for (const k of kids) await api.deleteRecord(k.id);
   await api.deleteRecord(t.id);
   app.toast(kids.length ? `Task deleted, with ${kids.length} sub-task${kids.length === 1 ? "" : "s"}` : "Task deleted", "info", { label: "Undo", run: async () => {
     const top = again(t.data);
-    await api.saveRecord({ id: 0, kind: "task", parentId: t.parentId, data: top });
-    for (const k of kids) await api.saveRecord({ id: 0, kind: "task", parentId: k.parentId, data: { ...again(k.data), parentUid: top.uid } });
+    const made = [{ was: t, id: await api.saveRecord({ id: 0, kind: "task", parentId: t.parentId, data: top }), uid: top.uid as string }];
+    for (const k of kids) { const data = { ...again(k.data), parentUid: top.uid }; made.push({ was: k, id: await api.saveRecord({ id: 0, kind: "task", parentId: k.parentId, data }), uid: data.uid as string }); }
+    for (const e of plans) { const m = made.find((x) => x.was.id === e.data.taskId || x.was.data.uid === e.data.taskUid) || made[0]; await api.saveRecord({ id: 0, kind: "event", parentId: e.parentId, data: { ...again(e.data), taskId: m.id, taskUid: m.uid } }); }
     app.invalidate();
   } });
 }
@@ -287,7 +291,7 @@ export function CalendarSyncPanel({ compact, onChange }: { compact?: boolean; on
       ))}
       {!compact && <div className="btn-row"><button className="btn small" onClick={() => app.openDialog("dav")}><Plus size={13} /> iCloud, Nextcloud, Fastmail and others</button><button className="btn small" onClick={() => app.openDialog("webCalendar")}><Globe size={13} /> Web calendar</button></div>}
       {(synced.length > 0 || dav.length > 0) && (
-        <button className={compact ? "link-btn" : "btn small"} disabled={busy !== null} onClick={now}><RefreshCw size={13} className={busy === "all" ? "spin" : ""} /> Sync now</button>
+        <button className={compact ? "link-btn" : "btn small sync-now"} disabled={busy !== null} onClick={now}><RefreshCw size={13} className={busy === "all" ? "spin" : ""} /> Sync now</button>
       )}
     </div>
   );
@@ -387,6 +391,7 @@ export function CalendarTab() {
   const { cals, events, load, birthdaysIn, hasBirthdays } = useCalData();
   const isHost = useHost();
   const [date, setDate] = useState(startOfDay(Date.now()));
+  useNewDay(setDate);
   // a tablet has room for the week, a phone for one day
   const wide = useWide();
   const phone = usePhone() && !wide;
@@ -590,18 +595,18 @@ export function CalendarTab() {
         <div className={gutters + " small muted allday"}>all day</div>
         {dayList.map((d) => (
           <div key={d.getTime()} className="wv-allday-cell" onDoubleClick={() => newAt(d.getTime(), true)}>
-            {shownOcc.filter((o) => o.data.allDay && o.start < d.getTime() + DAY && o.end > d.getTime()).map((o) => evChip(o))}
+            {shownOcc.filter((o) => isLong(o) && o.start < d.getTime() + DAY && o.end > d.getTime()).map((o) => evChip(o))}
           </div>
         ))}
       </div>
       <div className="wv-scroll" ref={scroller}>
         <div className="wv-grid" style={{ height: 24 * PX }}>
           <div className={gutters + " hours"}>
-            {Array.from({ length: 24 }, (_, h) => <div key={h} className="hour-label" style={{ top: h * PX }}>{new Date(2020, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</div>)}
+            {Array.from({ length: 24 }, (_, h) => <div key={h} className="hour-label" style={{ top: h * PX }}>{fmtHour(h)}</div>)}
             {zone2 && Array.from({ length: 24 }, (_, h) => { const t = new Date(zoneDay); t.setHours(h); return <div key={"z" + h} className="hour-label z2" style={{ top: h * PX }}>{timeIn(t.getTime(), zone2).replace(/:00(?=\s?[AP]M)/i, "")}</div>; })}
           </div>
           {dayList.map((d) => {
-            const dayOcc = shownOcc.filter((o) => !o.data.allDay && o.start < d.getTime() + DAY && o.end > d.getTime() && !(draft?.id && o.recId === draft.id && (draft.plan == null || o.plan === draft.plan)));
+            const dayOcc = shownOcc.filter((o) => !isLong(o) && o.start < d.getTime() + DAY && o.end > d.getTime() && !(draft?.id && o.recId === draft.id && (draft.plan == null || o.plan === draft.plan)));
             const lanes = layoutLanes(dayOcc);
             const ds = app.setting<number>("cal.dayStart"), de = app.setting<number>("cal.dayEnd");
             return (
@@ -744,6 +749,7 @@ export function TasksTab() {
   const [quick, setQuick] = useState("");
   const [q, setQ] = useState("");
   const [date, setDate] = useState(startOfDay(Date.now()));
+  useNewDay(setDate);
   const filter = app.setting<string>("tasks.filter");
   const now = Date.now();
   const endToday = startOfDay(now).getTime() + DAY;
@@ -754,12 +760,12 @@ export function TasksTab() {
       case "today": return !d.completed && (!d.due || d.due < endToday);
       case "next7": return !d.completed && d.due != null && d.due < endToday + 7 * DAY;
       case "notStarted": return !d.completed && d.percent === 0;
-      case "overdue": return !d.completed && d.due != null && d.due < now;
+      case "overdue": return !d.completed && isLate(d.due, now);
       case "completed": return d.completed;
       case "notCompleted": return !d.completed;
       default: return true;
     }
-  }).sort((a, b) => (a.data.completed === b.data.completed ? (a.data.due ?? Infinity) - (b.data.due ?? Infinity) : a.data.completed ? 1 : -1));
+  }).sort((a, b) => (a.data.completed === b.data.completed ? byDue(a, b) : a.data.completed ? 1 : -1));
   // sub-tasks stand under their task, all of them, whatever the filter says about each
   const kidsOf = (t: Rec<TaskData>) => (t.data.uid ? tasks.filter((x) => x.data.parentUid === t.data.uid && x.parentId === t.parentId) : []);
   const [shut, setShut] = useState<Record<number, boolean>>({});
@@ -802,7 +808,7 @@ export function TasksTab() {
           <div className="task-row head"><span className="tc-done">Done</span><span className="tc-prio">!</span><span className="tc-title">Title</span><span className="tc-date">Due</span><span className="tc-pct">%</span><span className="tc-cal">Calendar</span></div>
           {rows.length === 0 && (phone ? <EmptyState title={filter === "completed" ? "Nothing done yet" : "All clear"} text={filter === "completed" ? undefined : "Add a task above, or tap New task."} /> : <div className="empty-note">No tasks here.</div>)}
           {rows.map(({ t, kids, sub }, i) => (
-            <div key={t.id} className={"task-row" + (sub ? " sub" : "") + (sel === t.id && !phone ? " selected" : "") + (t.data.completed ? " done" : "") + (!t.data.completed && t.data.due && t.data.due < now ? " overdue" : "") + (phone && i < 16 ? " row-in" : "")}
+            <div key={t.id} className={"task-row" + (sub ? " sub" : "") + (sel === t.id && !phone ? " selected" : "") + (t.data.completed ? " done" : "") + (!t.data.completed && isLate(t.data.due, now) ? " overdue" : "") + (phone && i < 16 ? " row-in" : "")}
               style={phone && i < 16 ? { animationDelay: `${i * 30}ms` } : undefined}
               onClick={() => (phone ? app.openDialog("task", { task: t }) : setSel(t.id))} onDoubleClick={() => app.openDialog("task", { task: t })}
               onContextMenu={(e) => { e.preventDefault(); setSel(t.id); showMenu(e.clientX, e.clientY, [
@@ -822,7 +828,7 @@ export function TasksTab() {
               <span className="tc-prio">{t.data.priority <= 3 ? "!" : t.data.priority >= 7 ? "↓" : ""}</span>
               <span className="tc-title ellipsis" dir="auto">{sub && <CornerDownRight size={14} className="sub-ic" />}{t.data.title}
                 {kids.length > 0 && <button className="sub-count" aria-expanded={!shut[t.id]} title={shut[t.id] ? "Show sub-tasks" : "Hide sub-tasks"} onClick={(e) => { e.stopPropagation(); setShut((s) => ({ ...s, [t.id]: !s[t.id] })); }}>{kids.filter((k) => k.data.completed).length} of {kids.length} <ChevronDown size={12} style={{ transform: shut[t.id] ? "rotate(-90deg)" : undefined }} /></button>}</span>
-              <span className="tc-date">{t.data.due ? new Date(t.data.due).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span>
+              <span className="tc-date">{t.data.due ? fmtDue(t.data.due) : ""}</span>
               <span className="tc-pct"><span className="pct-bar"><span style={{ width: `${t.data.percent}%` }} /></span></span>
               <span className="tc-cal"><span className="cal-swatch" style={{ background: calColor(cals, t.parentId) }} /> {cals.find((c) => c.id === t.parentId)?.data.name}</span>
             </div>
@@ -832,7 +838,7 @@ export function TasksTab() {
           <div className="task-detail">
             <h3>{cur.data.title}</h3>
             <div className="task-meta">
-              <span><Clock size={13} /> Due: {cur.data.due ? new Date(cur.data.due).toLocaleString() : "no due date"}</span>
+              <span><Clock size={13} /> Due: {cur.data.due ? fmtDue(cur.data.due) : "no due date"}</span>
               <span>Priority: {cur.data.priority <= 3 ? "High" : cur.data.priority >= 7 ? "Low" : "Normal"}</span>
               <span>Status: {cur.data.completed ? `Completed${cur.data.completedAt ? " " + new Date(cur.data.completedAt).toLocaleDateString() : ""}` : cur.data.percent ? `In progress (${cur.data.percent}%)` : "Not started"}</span>
             </div>
@@ -856,6 +862,7 @@ export function TodayPane() {
   const app = useApp();
   const { cals, events, tasks, load, birthdaysIn } = useCalData();
   const [date, setDate] = useState(startOfDay(Date.now()));
+  useNewDay(setDate);
   const [quick, setQuick] = useState("");
   const occ = [...birthdaysIn(date.getTime(), date.getTime() + 6 * DAY), ...expandEvents(events, date.getTime(), date.getTime() + 6 * DAY)];
   const openIt = (o: Occurrence) => { if (o.calId === BIRTHDAYS) { app.openTab({ id: "addressbook", kind: "addressbook", title: "Address Book", params: { contact: -o.recId } }); return; } const rec = events.find((e) => e.id === o.recId); if (rec) app.openDialog("eventView", { event: { ...rec, day: o } }); };
@@ -864,7 +871,7 @@ export function TodayPane() {
     ["Tomorrow", occ.filter((o) => o.start >= date.getTime() + DAY && o.start < date.getTime() + 2 * DAY)],
     ["Upcoming (5 days)", occ.filter((o) => o.start >= date.getTime() + 2 * DAY)],
   ];
-  const open = tasks.filter((t) => !t.data.completed).sort((a, b) => (a.data.due ?? Infinity) - (b.data.due ?? Infinity));
+  const open = tasks.filter((t) => !t.data.completed).sort(byDue);
   return (
     <aside className="today-pane">
       <div className="tp-title">Events and tasks</div>
@@ -889,7 +896,7 @@ export function TodayPane() {
         <div className="tp-head"><span>Tasks</span></div>
         <QuickAdd className="small" cals={cals} load={load} />
         {open.slice(0, 12).map((t) => (
-          <div key={t.id} className={"tp-task" + (t.data.due && t.data.due < Date.now() ? " overdue" : "")}>
+          <div key={t.id} className={"tp-task" + (isLate(t.data.due) ? " overdue" : "")}>
             <button className="icon-btn tiny" role="checkbox" aria-checked={false} aria-label={t.data.title} onClick={() => finishTask(app, tasks, t, load)}><Circle size={14} /></button>
             <span className="ellipsis" onDoubleClick={() => app.openDialog("task", { task: t })}>{t.data.title}</span>
           </div>

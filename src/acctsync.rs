@@ -11,7 +11,7 @@
 
 use crate::calsync::{call, enc, local_date, local_midnight};
 use crate::db::{self, Account, Record};
-use chrono::NaiveDate;
+use chrono::{Local, NaiveDate, TimeZone};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -176,6 +176,14 @@ pub fn graph_contact_body(d: &Value) -> Value {
 
 // ---------------------------------------------------------------- tasks
 
+/// Neither service keeps the time of a task, only its day: the time it has in Tamurt stays.
+fn with_time(ours: &Value, theirs: &Value) -> Value {
+    let (Some(a), Some(b)) = (ours.as_i64(), theirs.as_i64()) else { return theirs.clone() };
+    let at = |ms: i64| Local.timestamp_millis_opt(ms).earliest();
+    let kept = at(a).zip(at(b)).and_then(|(a, b)| b.date_naive().and_time(a.time()).and_local_timezone(Local).earliest());
+    kept.map_or_else(|| theirs.clone(), |t| json!(t.timestamp_millis()))
+}
+
 fn due_from_date(s: &str) -> Option<i64> {
     NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok().map(local_midnight)
 }
@@ -265,6 +273,7 @@ pub fn merge_all(conn: &Connection, kind: &str, parent: i64, remote: &[Item]) ->
                 let mut d = rec.data.clone();
                 let mut diff = false;
                 for (k, v) in it.data.as_object().into_iter().flatten() {
+                    let v = &if k == "due" { with_time(&d[k], v) } else { v.clone() };
                     if d[k] != *v {
                         d[k] = v.clone();
                         diff = true;
@@ -285,7 +294,7 @@ pub fn merge_all(conn: &Connection, kind: &str, parent: i64, remote: &[Item]) ->
     }
     for rec in &local {
         if let Some(id) = rec.data["remoteId"].as_str().filter(|s| !s.is_empty()) {
-            if !seen.contains(id) && rec.data["dirty"].as_bool() != Some(true) {
+            if !seen.contains(id) && !crate::calsync::just_sent(id) && rec.data["dirty"].as_bool() != Some(true) {
                 conn.execute("DELETE FROM records WHERE id=?1", [rec.id]).map_err(err)?;
                 removed += 1;
             }
@@ -294,15 +303,10 @@ pub fn merge_all(conn: &Connection, kind: &str, parent: i64, remote: &[Item]) ->
     Ok((added, changed, removed))
 }
 
-fn sent(conn: &Connection, rec: Record, id: &str, extra: Option<(&str, Value)>) -> R<()> {
-    let mut d = rec.data.clone();
-    d["remoteId"] = json!(id);
-    if let Some((k, v)) = extra {
-        d[k] = v;
-    }
-    d.as_object_mut().map(|o| o.remove("dirty"));
-    db::save_record(conn, &Record { data: d, ..rec })?;
-    Ok(())
+fn sent(conn: &Connection, rec: Record, id: &str, extra: &[(&str, Value)]) -> R<()> {
+    let mut set = vec![("remoteId", json!(id))];
+    set.extend(extra.iter().cloned());
+    crate::calsync::settle(conn, &rec, &rec.data, &set)
 }
 
 pub fn sync_contacts(conn: &Connection, acc: &Account, provider: &str, token: &str) -> R<()> {
@@ -321,7 +325,7 @@ pub fn sync_contacts(conn: &Connection, acc: &Account, provider: &str, token: &s
                 call(provider, "PATCH", &format!("{PEOPLE}/{id}:updateContact?updatePersonFields={PERSON_FIELDS}&personFields={PERSON_FIELDS}"), token, Some(&google_contact_body(&d)))?
             };
             let new_id = v["resourceName"].as_str().unwrap_or(&id).to_string();
-            sent(conn, rec, &new_id, Some(("etag", v["etag"].clone())))?;
+            sent(conn, rec, &new_id, &[("etag", v["etag"].clone())])?;
         } else {
             let body = graph_contact_body(&rec.data);
             let v = if id.is_empty() {
@@ -330,7 +334,7 @@ pub fn sync_contacts(conn: &Connection, acc: &Account, provider: &str, token: &s
                 call(provider, "PATCH", &format!("{GRAPH}/contacts/{}", enc(&id)), token, Some(&body))?
             };
             let new_id = v["id"].as_str().unwrap_or(&id).to_string();
-            sent(conn, rec, &new_id, None)?;
+            sent(conn, rec, &new_id, &[])?;
         }
     }
     let mut remote = vec![];
@@ -379,13 +383,14 @@ fn todo_list(provider: &str, token: &str) -> R<String> {
 fn task_sent(conn: &Connection, rec: Record, id: &str, list: &str) -> R<()> {
     let old = rec.data["uid"].as_str().unwrap_or("").to_string();
     let parent = rec.parent_id;
-    let mut rec = rec;
-    rec.data["uid"] = json!(id);
+    let mut extra = vec![("uid", json!(id))];
     if !list.is_empty() {
-        rec.data["remoteList"] = json!(list);
+        extra.push(("remoteList", json!(list)));
     }
-    sent(conn, rec, id, None)?;
+    sent(conn, rec, id, &extra)?;
     if !old.is_empty() && old != id {
+        // and so does the place it has on the hours of a day
+        conn.execute("UPDATE records SET data=json_set(data,'$.taskUid',?2) WHERE kind='event' AND json_extract(data,'$.taskUid')=?1", rusqlite::params![old, id]).map_err(err)?;
         conn.execute(
             "UPDATE records SET data=json_set(data,'$.parentUid',?3) WHERE kind='task' AND parent_id=?1 AND json_extract(data,'$.parentUid')=?2",
             rusqlite::params![parent, old, id],
@@ -597,5 +602,31 @@ mod tests {
         task_sent(&c, Record { id, ..p }, "server-9", "").unwrap();
         let all = db::records(&c, "task").unwrap();
         assert_eq!((all[0].data["uid"].as_str(), all[0].data["dirty"].is_null(), all[1].data["parentUid"].as_str()), (Some("server-9"), true, Some("server-9")));
+    }
+
+    /// Google and Microsoft give back only the day of a task: its time stays, also on a new day.
+    #[test]
+    fn the_time_of_a_task_survives_a_sync() {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        let at = |d: u32, h: u32, m: u32| Local.with_ymd_and_hms(2027, 1, d, h, m, 0).unwrap().timestamp_millis();
+        db::save_record(&c, &Record { id: 0, kind: "task".into(), parent_id: 3, data: json!({ "title": "Call", "remoteId": "t", "uid": "t", "due": at(15, 14, 30) }) }).unwrap();
+        let from = |due: &str| vec![google_task(&json!({ "id": "t", "title": "Call", "status": "needsAction", "due": due })).unwrap()];
+        merge_all(&c, "task", 3, &from("2027-01-15T00:00:00.000Z")).unwrap();
+        assert_eq!(db::records(&c, "task").unwrap()[0].data["due"], at(15, 14, 30));
+        merge_all(&c, "task", 3, &from("2027-01-18T00:00:00.000Z")).unwrap();
+        assert_eq!(db::records(&c, "task").unwrap()[0].data["due"], at(18, 14, 30), "moved to another day there");
+    }
+
+    /// The hours a task was given on a day know it by its new id too.
+    #[test]
+    fn a_planned_task_keeps_its_hours_when_it_gets_an_id() {
+        let c = Connection::open_in_memory().unwrap();
+        db::migrate(&c).unwrap();
+        let t = Record { id: 0, kind: "task".into(), parent_id: 3, data: json!({ "title": "x", "uid": "mine", "dirty": true }) };
+        let id = db::save_record(&c, &t).unwrap();
+        db::save_record(&c, &Record { id: 0, kind: "event".into(), parent_id: 3, data: json!({ "title": "x", "taskUid": "mine" }) }).unwrap();
+        task_sent(&c, Record { id, ..t }, "theirs", "").unwrap();
+        assert_eq!(db::records(&c, "event").unwrap()[0].data["taskUid"], "theirs");
     }
 }

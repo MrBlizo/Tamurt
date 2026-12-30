@@ -1,9 +1,9 @@
 //! The background mail engine: one worker per IMAP account.
 //!
 //! Each worker syncs its account, keeps downloading older mail and full messages
-//! until the account is complete, then waits on the Inbox with IMAP IDLE so new
-//! mail shows up within seconds. A full check of every folder runs on the
-//! account's "check every" interval. The interface is told through events:
+//! until the account is complete, and then checks every folder again on the
+//! account's "check every" interval and when something happened in the Inbox. New
+//! mail doesn't wait for any of this: watch.rs listens for it on a line of its own. The interface is told through events:
 //! `mail-changed` (reload lists) and `mail-new` (show a notification).
 
 use crate::db;
@@ -39,6 +39,7 @@ pub static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn start(app: AppHandle, db_path: PathBuf) {
     RUNNING.store(true, Ordering::SeqCst);
+    crate::watch::start(&db_path);
     crate::setsync::start(app.clone(), db_path.clone());
     let (app_s, path_s) = (app.clone(), db_path.clone());
     std::thread::spawn(move || match db::open(&path_s).and_then(|c| db::read_smime_again(&c)) {
@@ -111,7 +112,7 @@ fn status(app: &AppHandle, account_id: i64, state: &str, detail: &str) {
 }
 
 /// Waits, but stops early when the computer wakes up or mail is asked for.
-fn pause(d: Duration) -> bool {
+pub(crate) fn pause(d: Duration) -> bool {
     let generation = net::wake_generation();
     let end = Instant::now() + d;
     while Instant::now() < end {
@@ -159,7 +160,7 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
             Ok(inc) => {
                 failures = 0;
                 last_full = Instant::now();
-                announce(app, &c, &acc, inc.ids);
+                announce(&c, &acc, &inc.ids);
                 if !inc.changed.is_empty() {
                     let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
                 }
@@ -187,39 +188,51 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
             }
         }
         status(app, account_id, "idle", "");
-        // wait for push on the Inbox until the next full check is due
-        let left = every.saturating_sub(last_full.elapsed()).max(Duration::from_secs(30));
-        let path = db_path.clone();
-        let stop = move || {
-            db::open(&path)
-                .ok()
-                .map(|c| db::setting_bool(&c, "app.offline", false) || crate::notify::paused(&c, account_id) || db::account(&c, account_id).is_err())
-                .unwrap_or(false)
-        };
-        match net::imap_idle_inbox(&c, &acc, left, &stop) {
-            Ok(true) => {
-                // the Inbox changed: show it first, the full round follows
-                match net::imap_sync_inbox(&c, &acc) {
-                    Ok(inc) => {
-                        announce(app, &c, &acc, inc.ids);
-                        if !inc.changed.is_empty() {
-                            let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
+        // new mail is watch.rs's work. Here: the full round when it is due, and before that when
+        // something happened in the Inbox (its emails can be in other folders now)
+        let mut round = false;
+        loop {
+            if net::wake_generation() != seen_wake || last_full.elapsed() >= every || (round && last_full.elapsed() >= Duration::from_secs(60)) {
+                break;
+            }
+            match kicked(account_id) {
+                Some(true) => {
+                    match net::imap_sync_inbox(&c, &acc) {
+                        Ok(inc) => {
+                            announce(&c, &acc, &inc.ids);
+                            if !inc.changed.is_empty() {
+                                let _ = app.emit("mail-changed", Changed { account_id, folder_ids: inc.changed });
+                            }
                         }
+                        Err(e) => eprintln!("inbox {}: {e}", acc.name),
                     }
-                    // still counts as new at the next wait: not again and again without a pause
-                    Err(_) => {
-                        pause(Duration::from_secs(30));
+                    round = true;
+                }
+                Some(false) => round = true,
+                None => {
+                    std::thread::sleep(Duration::from_millis(400));
+                    if db::setting_bool(&c, "app.offline", false) || crate::notify::paused(&c, account_id) || db::account(&c, account_id).is_err() {
+                        break;
                     }
                 }
             }
-            Ok(false) => {}
-            Err(e) => {
-                // usually a connection that died: connect again soon
-                eprintln!("idle {}: {e}", acc.name);
-                pause(Duration::from_secs(5));
-            }
         }
     }
+}
+
+static KICKS: Mutex<Option<std::collections::HashMap<i64, bool>>> = Mutex::new(None);
+
+/// Something happened in an account's Inbox. `look`: it isn't known what, so look at it now.
+pub fn kick(account: i64, look: bool) {
+    if !RUNNING.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut k = KICKS.lock().unwrap_or_else(|e| e.into_inner());
+    *k.get_or_insert_with(Default::default).entry(account).or_insert(false) |= look;
+}
+
+fn kicked(account: i64) -> Option<bool> {
+    KICKS.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(&account)
 }
 
 /// Android's periodic background check, with Tamurt closed: each account's Inbox once,
@@ -227,8 +240,8 @@ fn worker(app: &AppHandle, db_path: &PathBuf, account_id: i64) {
 /// to date. Returns how many new emails came in.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
-    if RUNNING.load(Ordering::SeqCst) {
-        // Tamurt's engine is in this process but Android had frozen it: the scheduled job has
+    if crate::watch::up() {
+        // Tamurt listens in this process already but Android may have frozen it: the scheduled job has
         // just thawed it, so its connections are stale. Make every account check now and give
         // it time to finish (it posts the notifications itself).
         net::wake_all();
@@ -239,53 +252,25 @@ pub fn check_once(db_path: &std::path::Path) -> Result<usize, String> {
     if db::setting_bool(&c, "app.offline", false) {
         return Ok(0);
     }
-    let mut fresh = vec![];
+    let mut fresh = 0;
     for acc in db::accounts(&c)?.into_iter().filter(|a| a.kind == "imap" && !crate::notify::paused(&c, a.id)) {
         match net::imap_sync_inbox(&c, &acc) {
-            Ok(inc) => fresh.extend(incoming(&c, &acc, inc.ids)),
+            Ok(inc) => fresh += announce(&c, &acc, &inc.ids).len(),
             Err(e) => eprintln!("background check {}: {e}", acc.name),
         }
     }
-    crate::tray::announce(&fresh, &crate::notify::choice(&c));
     let _ = crate::calsync::sync_all(&c, crate::dav::WEB_AGE);
     if let Err(e) = crate::setsync::round(&c) {
         eprintln!("settings: {e}");
     }
-    Ok(fresh.len())
+    Ok(fresh)
 }
 
-/// Filters and junk checks for new Inbox mail; what's left to tell the person about.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-fn incoming(c: &rusqlite::Connection, acc: &db::Account, ids: Vec<i64>) -> Vec<send::NewMailItem> {
-    let mut fresh = vec![];
-    for id in ids {
-        let role: String = c
-            .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
-            .unwrap_or_default();
-        if role == "inbox" {
-            if let Ok(item) = send::process_incoming(c, acc, id) {
-                fresh.push(item);
-            }
-        }
+/// Filters, junk checks and notifications for what a check brought in (watch.rs).
+pub fn announce(c: &rusqlite::Connection, acc: &db::Account, ids: &[i64]) -> Vec<send::NewMailItem> {
+    // IMAP marks each one as it is saved; Microsoft 365 and POP bring in whole emails
+    for id in ids.iter().filter(|_| acc.kind == "pop3" || crate::graphmail::is_graph(acc)) {
+        let _ = c.execute("UPDATE messages SET fresh=?2 WHERE id=?1 AND fresh=0", rusqlite::params![id, db::now_ms()]);
     }
-    fresh
-}
-
-/// Runs filters and junk checks on new Inbox mail, then tells the interface (notification).
-fn announce(app: &AppHandle, c: &rusqlite::Connection, acc: &db::Account, ids: Vec<i64>) {
-    let mut fresh = vec![];
-    for id in ids {
-        let role: String = c
-            .query_row("SELECT f.role FROM messages m JOIN folders f ON f.id=m.folder_id WHERE m.id=?1", [id], |r| r.get(0))
-            .unwrap_or_default();
-        if role == "inbox" {
-            if let Ok(item) = send::process_incoming(c, acc, id) {
-                fresh.push(item);
-            }
-        }
-    }
-    if !fresh.is_empty() {
-        crate::tray::notify_new_mail(app, &fresh);
-        let _ = app.emit("mail-new", fresh);
-    }
+    crate::watch::announce(c, acc, &[])
 }

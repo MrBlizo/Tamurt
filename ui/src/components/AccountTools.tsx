@@ -332,7 +332,7 @@ export function AccountsSettings({ accountId, n, list }: { accountId?: number; n
       {form.kind !== "local" && <div className="account-tabs" role="tablist">{nav.map(([k, l]) => <button key={k} role="tab" aria-selected={section === k} className={section === k ? "on" : ""} onClick={() => setSection(k)}>{l}</button>)}</div>}
         {form.kind === "local" ? (
           <section>
-            <h2>On This Computer</h2>
+            <h2>{isAndroid ? "On This Device" : "On This Computer"}</h2>
             <p className="muted">These folders hold the Outbox (messages waiting to be sent) and anything you keep only on this {isAndroid ? "phone" : "computer"}.</p>
             <Field label="Account name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
             <div className="form-actions"><button className="btn primary" onClick={save}>Save</button></div>

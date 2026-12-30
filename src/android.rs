@@ -112,6 +112,34 @@ pub extern "system" fn Java_com_mrblizo_tamurt_Native_checkMail(mut env: JNIEnv,
         .unwrap_or(-1)
 }
 
+/// The background service (MailService.kt): listens to every Inbox, with or without the window.
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_listen<'a>(mut env: JNIEnv<'a>, _c: JClass<'a>, path: JString<'a>) {
+    let p: String = env.get_string(&path).map(|s| s.into()).unwrap_or_default();
+    let _ = std::panic::catch_unwind(|| crate::watch::start(std::path::Path::new(&p)));
+}
+
+/// The alarm that wakes a sleeping phone for a moment (MailAlarm).
+#[no_mangle]
+pub extern "system" fn Java_com_mrblizo_tamurt_Native_nudge(_env: JNIEnv, _c: JClass) {
+    crate::net::nudge();
+}
+
+/// Keeps a sleeping phone awake while new mail is fetched and announced.
+pub fn stay_awake(ms: i64) {
+    let _ = with_notifier(|env, class| env.call_static_method(class, "awake", "(J)V", &[JValue::Long(ms)]).map(|_| ()));
+}
+
+/// {"free": may run in the background, "xiaomi", "clock24"}
+pub fn phone() -> Option<serde_json::Value> {
+    let s: String = with_notifier(|env, class| {
+        let o = env.call_static_method(class, "phone", "()Ljava/lang/String;", &[])?.l()?;
+        Ok(env.get_string(&JString::from(o))?.into())
+    })
+    .ok()?;
+    serde_json::from_str(&s).ok()
+}
+
 /// A reminder with its buttons (remind.rs `buttons`) and its sound.
 pub fn remind(d: &crate::remind::Due, text: &str, sound: bool) -> Result<(), String> {
     with_notifier(|env, class| {

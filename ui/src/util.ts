@@ -40,9 +40,34 @@ export function sameDay(a: number | Date, b: number | Date) {
   return startOfDay(a).getTime() === startOfDay(b).getTime();
 }
 
+/** 14:30 or 2:30 PM, as Windows or the phone is set (undefined: as the language does). */
+let clock24: boolean | undefined;
+export const setClock = (on: boolean | null | undefined) => { clock24 = on ?? undefined; };
+/** The part of a date format that writes the time. */
+export const HM = (): Intl.DateTimeFormatOptions => {
+  const half = clock24 === undefined ? /[AP]M/i.test(new Date(2020, 0, 1, 14).toLocaleTimeString(undefined, { hour: "numeric" })) : !clock24;
+  return { hour: half ? "numeric" : "2-digit", minute: "2-digit", ...(clock24 === undefined ? {} : { hourCycle: clock24 ? "h23" : "h12" }) };
+};
 export function fmtTime(t: number) {
-  return new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return new Date(t).toLocaleTimeString(undefined, HM());
 }
+/** An hour beside a day: 2 PM or 14:00. */
+export const fmtHour = (h: number) => fmtTime(new Date(2020, 0, 1, h % 24).getTime()).replace(/:00(?=\s?[AP]M)/i, "");
+
+/** Whether a task has a time and not only a day. A day alone is kept as 17:00 here, and as midnight by other services. */
+export const hasTime = (due: number) => { const d = new Date(due), m = d.getHours() * 60 + d.getMinutes(); return m !== 0 && m !== 17 * 60; };
+/** Late: past its time, or a day alone when that day is over. */
+export const isLate = (due: number | null | undefined, now = Date.now()) => !!due && (hasTime(due) ? due < now : due < startOfDay(now).getTime());
+export const fmtDue = (due: number) => new Date(due).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(new Date(due).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }) + (hasTime(due) ? `, ${fmtTime(due)}` : "");
+type Dated = { id: number; data: { due: number | null; priority: number; title: string } };
+/** Tasks by day, those with a time by their time after the others, then by importance and name ("9:00 ..." before "11:00 ..."). */
+export const byDue = (a: Dated, b: Dated) => {
+  const day = (t: Dated) => (t.data.due ? startOfDay(t.data.due).getTime() : Infinity), time = (t: Dated) => (t.data.due && hasTime(t.data.due) ? t.data.due : 0);
+  const x = day(a), y = day(b);
+  return (x === y ? 0 : x - y) || time(a) - time(b) || a.data.priority - b.data.priority || a.data.title.localeCompare(b.data.title, undefined, { numeric: true }) || a.id - b.id;
+};
+/** An event of a whole day or longer stands above the hours: among them it would cover everything else. */
+export const isLong = (o: { start: number; end: number; data: { allDay?: boolean } }) => !!o.data.allDay || o.end - o.start >= DAY;
 
 export function fmtDate(t: number, style: "list" | "full" | "short" | "compact" = "list") {
   const d = new Date(t);
@@ -53,7 +78,7 @@ export function fmtDate(t: number, style: "list" | "full" | "short" | "compact" 
     if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { weekday: "short", month: "numeric", day: "numeric" });
     return d.toLocaleDateString(undefined, { year: "numeric", month: "numeric", day: "numeric" });
   }
-  if (style === "full") return d.toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  if (style === "full") return d.toLocaleString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric", ...HM() });
   if (style === "short") return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   if (sameDay(d, now)) return fmtTime(t);
   const y = new Date(now.getTime() - DAY);
@@ -329,4 +354,14 @@ export function htmlToText(html: string): string {
   // each paragraph is a line of its own
   doc.querySelectorAll("p,div,li,h1,h2,h3,h4,tr,blockquote").forEach((b) => { if (b.nextSibling && !/\n$/.test(b.textContent || "")) b.append("\n"); });
   return (doc.body.textContent || "").replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** A page left open overnight goes on to the new day, when it was showing the old one. */
+export function useNewDay(set: (f: (d: Date) => Date) => void) {
+  useEffect(() => {
+    let was = startOfDay(Date.now()).getTime();
+    const look = () => { const now = startOfDay(Date.now()).getTime(); if (now !== was) { const old = was; was = now; set((d) => (d.getTime() === old ? new Date(now) : d)); } };
+    const t = setInterval(look, 30_000);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 }

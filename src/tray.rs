@@ -116,19 +116,18 @@ pub fn blocked(app: &AppHandle) -> bool {
 }
 
 /// New mail, always as the system's own notification, whether the window is open or not.
-pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem]) {
-    let Some(ch) = app.try_state::<AppState>().and_then(|s| s.db.lock().ok().map(|c| crate::notify::choice(&c))) else { return };
-    let shown = crate::notify::chosen(items, &ch);
+pub fn notify_new_mail(app: &AppHandle, items: &[NewMailItem], ch: &crate::notify::Choice) {
+    let shown = crate::notify::chosen(items, ch);
     if shown.is_empty() {
         return;
     }
     // a few emails: one notification each, with buttons
     #[cfg(windows)]
-    if shown.len() <= 3 && shown.iter().all(|m| crate::notify::windows_toast(app, m, &ch).is_ok()) {
+    if shown.len() <= 3 && shown.iter().all(|m| crate::notify::windows_toast(app, m, ch).is_ok()) {
         return;
     }
     let (title, body) = match shown.as_slice() {
-        [m] => crate::notify::text_of(m, &ch),
+        [m] => crate::notify::text_of(m, ch),
         many if ch.preview => (
             format!("{} new emails", many.len()),
             many.iter().take(4).map(|m| format!("{}: {}", m.from, m.subject)).collect::<Vec<_>>().join("\n"),

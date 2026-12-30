@@ -103,6 +103,14 @@ class ReminderReceiver : BroadcastReceiver() {
     val key = i.getStringExtra(Notifier.KEY) ?: ""
     val what = i.getStringExtra(Notifier.WHAT) ?: ""
     if (key.isNotEmpty()) Notifier.remindDone(key)
+    // the phone restarted or Tamurt was updated: new mail comes in again without opening it
+    if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+      if (Notifier.dbPath(c) != null && Notifier.instantOn(c)) {
+        Notifier.init(c)
+        Notifier.startInstant(c)
+        MailAlarm.next(c)
+      }
+    }
     val hold = goAsync()
     val worker = thread(name = "reminders") { ring(c, key, what) }
     thread(name = "reminders-hold") {

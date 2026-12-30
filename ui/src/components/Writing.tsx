@@ -7,7 +7,7 @@ import { cleanHtml } from "../cleanHtml";
 import { fieldKey, fieldsIn, fillFields, isEmail, MergePerson, parseTable, peopleOf, withNames } from "../fields";
 import { useApp } from "../store";
 import { reloadShared, useShared } from "./Everyday";
-import { addrOf, DAY, escapeHtml, expandEvents, fileToB64, fmtTime, htmlToText, nameOf } from "../util";
+import { addrOf, DAY, escapeHtml, expandEvents, fileToB64, fmtHour, fmtTime, htmlToText, nameOf } from "../util";
 import { freeTimes } from "../meet";
 import { useCalData } from "./Calendar";
 import { Dialog, Field, Toggle } from "./Dialog";
@@ -133,7 +133,7 @@ export function OfferTimes({ onInsert, onClose }: { onInsert: (html: string) => 
       <Field label="How long"><select value={len} onChange={(e) => { setLen(Number(e.target.value)); setOff(new Set()); }}>{[...new Set([15, 30, 45, 60, 90, 120, len])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`}</option>)}</select></Field>
       <div className="offer-list">{slots.map((s) => <Toggle key={s} checked={!off.has(s)} onChange={(v) => setOff((x) => { const n = new Set(x); if (v) n.delete(s); else n.add(s); return n; })} label={text(s)} />)}</div>
       {!slots.length ? <p className="muted">No free time on the working days of the next four weeks.</p> : more < 18 && <button className="link-btn" onClick={() => setMore(more + 6)}>Show more times</button>}
-      <p className="muted small">Working days between {app.setting<number>("cal.dayStart")}:00 and {app.setting<number>("cal.dayEnd")}:00, without your events. Nothing is booked: add the event when somebody has chosen.</p>
+      <p className="muted small">Working days between {fmtHour(app.setting<number>("cal.dayStart"))} and {fmtHour(app.setting<number>("cal.dayEnd"))}, without your events. Nothing is booked: add the event when somebody has chosen.</p>
     </Dialog>
   );
 }

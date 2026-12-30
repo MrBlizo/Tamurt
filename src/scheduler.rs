@@ -51,7 +51,7 @@ fn tick(app: &AppHandle, c: &Connection) {
     if let Ok(back) = wake_snoozed(c, db::now_ms()) {
         if !back.is_empty() {
             changed = true;
-            crate::tray::notify_new_mail(app, &back.iter().filter_map(|b| back_item(c, b)).collect::<Vec<_>>());
+            crate::tray::notify_new_mail(app, &back.iter().filter_map(|b| back_item(c, b)).collect::<Vec<_>>(), &crate::notify::choice(c));
             let _ = app.emit("snooze-back", back);
         }
     }
