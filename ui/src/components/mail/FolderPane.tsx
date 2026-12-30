@@ -53,6 +53,9 @@ export function NewMessage({ accountId, onManage }: { accountId?: number; onMana
   );
 }
 
+/** The number beside a folder is what waits to be read: not in the Trash, nor copies of what was sent or is in the Inbox. */
+const news = (f: Folder) => (["trash", "sent", "allmail"].includes(f.role) || (f.role === "archive" && /^\[(Gmail|Google Mail)\]/.test(f.remotePath || "")) ? 0 : f.unread);
+
 export function FolderPane({ current, onSelect }: { current: string; onSelect: (key: string) => void }) {
   const app = useApp();
   const actions = useMailActions();
@@ -146,7 +149,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
     return (
       <React.Fragment key={f.id}>
         <div
-          className={"folder-row" + (current === key ? " selected" : "") + (dropOn === key ? " drop" : "") + (f.unread ? " has-unread" : "")}
+          className={"folder-row" + (current === key ? " selected" : "") + (dropOn === key ? " drop" : "") + (news(f) ? " has-unread" : "")}
           style={{ paddingLeft: 10 + depth * 16 }}
           onClick={() => onSelect(key)}
           onContextMenu={(e) => { e.preventDefault(); onSelect(key); showMenu(e.clientX, e.clientY, folderMenu(f)); }}
@@ -163,7 +166,7 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
           <Icon size={16} className={"folder-icon role-" + (f.role || "plain")} />
           <span className="folder-name">{f.name}</span>
           {f.favorite && mode !== "favorite" && <Star size={11} className="fav-mark" />}
-          {f.unread > 0 && <span className="badge">{f.unread}</span>}
+          {news(f) > 0 && <span className="badge">{news(f)}</span>}
         </div>
         {!isCollapsed && kids.map((k) => renderFolder(k, depth + 1))}
       </React.Fragment>
@@ -263,13 +266,13 @@ export function FolderPane({ current, onSelect }: { current: string; onSelect: (
     const Icon = ROLE_ICON[f.role] || FolderIcon;
     const acc = app.accountOf(f.accountId);
     return (
-      <div className={"folder-row" + (current === key ? " selected" : "") + (f.unread ? " has-unread" : "")} style={{ paddingLeft: 10 }} onClick={() => onSelect(key)}
+      <div className={"folder-row" + (current === key ? " selected" : "") + (news(f) ? " has-unread" : "")} style={{ paddingLeft: 10 }} onClick={() => onSelect(key)}
         onContextMenu={(e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, folderMenu(f)); }}
         onDragOver={(e) => { e.preventDefault(); setDropOn(key); }} onDrop={(e) => onDrop(e, f)}>
         <span className="twisty" />
         <Icon size={16} className={"folder-icon role-" + (f.role || "plain")} />
         <span className="folder-name">{f.name} <span className="muted small">- {acc?.name}</span></span>
-        {f.unread > 0 && <span className="badge">{f.unread}</span>}
+        {news(f) > 0 && <span className="badge">{news(f)}</span>}
       </div>
     );
   }

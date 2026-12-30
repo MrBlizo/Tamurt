@@ -6,7 +6,7 @@ import { api, Account, errText, Rec } from "../api";
 import { listen } from "@tauri-apps/api/event";
 import { LEVEL, useBack } from "../back";
 import { useApp } from "../store";
-import { byDue, clockHours, DAY, fmtDue, fmtHour, isLate, isLong, useNewDay, EventData, expandEvents, fmtTime, fromLocalInput, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
+import { byDue, clockHours, DAY, fmtDue, fmtHour, isLate, isLong, useNewDay, EventData, expandEvents, fmtTime, fromLocalInput, hasTime, monthGrid, Occurrence, htmlToText, pickFile, sameDay, startOfDay, toLocalInput, usePhone, useWide, weekNumber } from "../util";
 import { Dialog, Field, Toggle } from "./Dialog";
 import { menuAt, showMenu } from "./Menu";
 import { Chip, EmptyState, Fab, PhoneTopBar, SPRING } from "./Phone";
@@ -539,16 +539,20 @@ export function CalendarTab() {
     if (!d || o.start >= d.getTime()) return fmtTime(o.start);
     return o.end <= d.getTime() + DAY ? `until ${fmtTime(o.end)}` : "";
   };
+  const evMenu = (e: React.MouseEvent, o: Occurrence) => {
+    e.preventDefault(); e.stopPropagation(); if (o.calId === BIRTHDAYS) return;
+    showMenu(e.clientX, e.clientY, [
+      { label: canChange(o) ? "Edit..." : "Open...", onClick: () => (canChange(o) ? editEvent(o) : openEvent(o)) },
+      { label: "Duplicate", onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { const data = again(rec.data) as EventData; await api.saveRecord({ ...rec, id: 0, parentId: canChange(o) ? rec.parentId : cals.find((c) => !c.data.readOnly)!.id, data: { ...data, repeat: rec.data.series ? "none" : data.repeat, title: data.title + " (copy)" } }); load(); } } },
+      { label: "Move to Calendar", disabled: !canChange(o) || o.data.partOf != null || !!o.data.series || !!o.data.guests?.length, submenu: cals.filter((c) => !c.data.readOnly && c.data.sync?.events !== false).map((c) => ({ label: c.data.name, color: c.data.color, onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { await api.saveRecord({ ...rec, parentId: c.id }); load(); } } })) },
+      { separator: true },
+      { label: isHost(o.data) ? "Cancel the meeting..." : o.repeats ? "Delete..." : "Delete", disabled: !canChange(o), onClick: async () => { if (o.repeats) app.openDialog("scope", { occurrence: o }); else if (isHost(o.data)) app.openDialog("cancelMeeting", { event: { ...events.find((x) => x.id === o.recId), day: o }, scope: "" }); else { await api.deleteRecord(o.recId); load(); } } },
+    ]);
+  };
   const evChip = (o: Occurrence, d?: Date) => (
     <div key={o.key} className={"ev-chip" + (d && o.start < d.getTime() ? " goes-on" : "")} style={{ background: calColor(cals, o.calId) }} title={`${o.data.title}${o.data.location ? " - " + o.data.location : ""}`}
       onClick={(e) => { e.stopPropagation(); openEvent(o); }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (o.calId === BIRTHDAYS) return; showMenu(e.clientX, e.clientY, [
-        { label: canChange(o) ? "Edit..." : "Open...", onClick: () => (canChange(o) ? editEvent(o) : openEvent(o)) },
-        { label: "Duplicate", onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { const data = again(rec.data) as EventData; await api.saveRecord({ ...rec, id: 0, parentId: canChange(o) ? rec.parentId : cals.find((c) => !c.data.readOnly)!.id, data: { ...data, repeat: rec.data.series ? "none" : data.repeat, title: data.title + " (copy)" } }); load(); } } },
-        { label: "Move to Calendar", disabled: !canChange(o) || o.data.partOf != null || !!o.data.series || !!o.data.guests?.length, submenu: cals.filter((c) => !c.data.readOnly && c.data.sync?.events !== false).map((c) => ({ label: c.data.name, color: c.data.color, onClick: async () => { const rec = events.find((x) => x.id === o.recId); if (rec) { await api.saveRecord({ ...rec, parentId: c.id }); load(); } } })) },
-        { separator: true },
-        { label: isHost(o.data) ? "Cancel the meeting..." : o.repeats ? "Delete..." : "Delete", disabled: !canChange(o), onClick: async () => { if (o.repeats) app.openDialog("scope", { occurrence: o }); else if (isHost(o.data)) app.openDialog("cancelMeeting", { event: { ...events.find((x) => x.id === o.recId), day: o }, scope: "" }); else { await api.deleteRecord(o.recId); load(); } } },
-      ]); }}>
+      onContextMenu={(e) => evMenu(e, o)}>
       {o.calId === BIRTHDAYS && <Cake size={12} />}{timeOn(o, d) && !(phone && view === "month") && <span className="ev-time">{timeOn(o, d)}</span>} <span className="ev-name" dir="auto">{o.data.title}</span>
       {o.repeats && <Repeat size={10} />}{o.data.reminder != null && <Bell size={10} />}
     </div>
@@ -625,7 +629,7 @@ export function CalendarTab() {
                     <div key={o.key} className="ev-block" style={{
                       top: clockHours(s, d.getTime()) * PX, height: Math.max(18, (clockHours(e, d.getTime()) - clockHours(s, d.getTime())) * PX - 2),
                       left: `${(L.lane / L.lanes) * 100}%`, width: `calc(${100 / L.lanes}% - 3px)`, background: calColor(cals, o.calId),
-                    }} onClick={(ev) => { ev.stopPropagation(); openEvent(o); }} onDoubleClick={(ev) => ev.stopPropagation()} title={o.data.title}>
+                    }} onClick={(ev) => { ev.stopPropagation(); openEvent(o); }} onDoubleClick={(ev) => ev.stopPropagation()} onContextMenu={(ev) => evMenu(ev, o)} title={o.data.title}>
                       <div className="ev-title">{o.data.title}{!!o.data.guests?.length && <Users size={11} />}</div>
                       <div className="ev-meta">{fmtTime(o.start)} - {fmtTime(o.end)}{o.data.location && <> · <MapPin size={10} /> {o.data.location}</>}</div>
                     </div>
@@ -671,7 +675,7 @@ export function CalendarTab() {
           </button>
           <div className="ag-list">
             {items.map((o) => (
-              <button key={o.key} className="ag-event" onClick={() => openEvent(o)} title={o.repeats && o.data.repeat !== "none" ? repeatText(o.data) : undefined}>
+              <button key={o.key} className="ag-event" onClick={() => openEvent(o)} onContextMenu={(ev) => evMenu(ev, o)} title={o.repeats && o.data.repeat !== "none" ? repeatText(o.data) : undefined}>
                 <i style={{ background: calColor(cals, o.calId) }} />
                 <span className="ag-time">{timeOn(o, d) || "All day"}</span>
                 <span className="grow"><b dir="auto"><span className="ellipsis">{o.data.title}</span>{o.repeats && <Repeat size={12} />}</b>{(o.data.location || !o.data.allDay) && <small className="ellipsis">{[!o.data.allDay && o.end > o.start && o.start >= d.getTime() && `until ${sameDay(new Date(o.start), new Date(o.end)) ? "" : new Date(o.end).toLocaleDateString(undefined, { weekday: "short" }) + " "}${fmtTime(o.end)}`, o.data.location].filter(Boolean).join(" · ")}</small>}</span>
@@ -772,6 +776,17 @@ export function TasksTab() {
   const shownTop = new Map<number, Rec<TaskData>>();
   for (const t of list) { const top = (t.data.parentUid && tasks.find((x) => x.data.uid === t.data.parentUid && x.parentId === t.parentId)) || t; shownTop.set(top.id, top); }
   const rows = [...shownTop.values()].flatMap((t) => { const kids = kidsOf(t); return [{ t, kids, sub: false }, ...(shut[t.id] ? [] : [...kids].sort((a, b) => Number(a.data.completed) - Number(b.data.completed)).map((k) => ({ t: k, kids: [] as Rec<TaskData>[], sub: true })))]; });
+  // a heading for each day
+  const groupOf = (t: Rec<TaskData>) => {
+    const { due, completed } = t.data;
+    if (completed) return "Done";
+    if (!due) return "No day";
+    if (isLate(due, now)) return "Late";
+    const days = Math.round((startOfDay(due).getTime() - startOfDay(now).getTime()) / DAY);
+    return days === 0 ? "Today" : days === 1 ? "Tomorrow" : new Date(due).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", ...(new Date(due).getFullYear() === new Date(now).getFullYear() || days < 60 ? {} : { year: "numeric" }) });
+  };
+  let lastGroup = "";
+  const severalCals = new Set(tasks.map((t) => t.parentId)).size > 1;
   const addSub = async (t: Rec<TaskData>) => { app.openDialog("task", { task: { id: 0, kind: "task", parentId: t.parentId, partOf: t.id, data: {} } }); };
   const cur = tasks.find((t) => t.id === sel);
   const toggleDone = (t: Rec<TaskData>) => finishTask(app, tasks, t, load);
@@ -805,10 +820,10 @@ export function TasksTab() {
         </div>
         <QuickAdd className="in-tasks" cals={cals} load={load} placeholder={phone ? "Add a task" : "Add a task, like: Send the report Friday 14:00"} />
         <div className="task-table">
-          <div className="task-row head"><span className="tc-done">Done</span><span className="tc-prio">!</span><span className="tc-title">Title</span><span className="tc-date">Due</span><span className="tc-pct">%</span><span className="tc-cal">Calendar</span></div>
           {rows.length === 0 && (phone ? <EmptyState title={filter === "completed" ? "Nothing done yet" : "All clear"} text={filter === "completed" ? undefined : "Add a task above, or tap New task."} /> : <div className="empty-note">No tasks here.</div>)}
-          {rows.map(({ t, kids, sub }, i) => (
-            <div key={t.id} className={"task-row" + (sub ? " sub" : "") + (sel === t.id && !phone ? " selected" : "") + (t.data.completed ? " done" : "") + (!t.data.completed && isLate(t.data.due, now) ? " overdue" : "") + (phone && i < 16 ? " row-in" : "")}
+          {rows.map(({ t, kids, sub }, i) => (<React.Fragment key={t.id}>
+            {!sub && groupOf(t) !== lastGroup && <div className={"task-group" + (groupOf(t) === "Late" ? " late" : "")} role="heading" aria-level={2}>{(lastGroup = groupOf(t))}</div>}
+            <div className={"task-row" + (sub ? " sub" : "") + (sel === t.id && !phone ? " selected" : "") + (t.data.completed ? " done" : "") + (!t.data.completed && isLate(t.data.due, now) ? " overdue" : "") + (phone && i < 16 ? " row-in" : "")}
               style={phone && i < 16 ? { animationDelay: `${i * 30}ms` } : undefined}
               onClick={() => (phone ? app.openDialog("task", { task: t }) : setSel(t.id))} onDoubleClick={() => app.openDialog("task", { task: t })}
               onContextMenu={(e) => { e.preventDefault(); setSel(t.id); showMenu(e.clientX, e.clientY, [
@@ -828,11 +843,11 @@ export function TasksTab() {
               <span className="tc-prio">{t.data.priority <= 3 ? "!" : t.data.priority >= 7 ? "↓" : ""}</span>
               <span className="tc-title ellipsis" dir="auto">{sub && <CornerDownRight size={14} className="sub-ic" />}{t.data.title}
                 {kids.length > 0 && <button className="sub-count" aria-expanded={!shut[t.id]} title={shut[t.id] ? "Show sub-tasks" : "Hide sub-tasks"} onClick={(e) => { e.stopPropagation(); setShut((s) => ({ ...s, [t.id]: !s[t.id] })); }}>{kids.filter((k) => k.data.completed).length} of {kids.length} <ChevronDown size={12} style={{ transform: shut[t.id] ? "rotate(-90deg)" : undefined }} /></button>}</span>
-              <span className="tc-date">{t.data.due ? fmtDue(t.data.due) : ""}</span>
-              <span className="tc-pct"><span className="pct-bar"><span style={{ width: `${t.data.percent}%` }} /></span></span>
-              <span className="tc-cal"><span className="cal-swatch" style={{ background: calColor(cals, t.parentId) }} /> {cals.find((c) => c.id === t.parentId)?.data.name}</span>
+              {t.data.percent > 0 && t.data.percent < 100 && <span className="tc-pct" title={`${t.data.percent}% done`}><span className="pct-bar"><span style={{ width: `${t.data.percent}%` }} /></span></span>}
+              <span className="tc-date">{!t.data.due ? "" : sub || t.data.completed || isLate(t.data.due, now) ? fmtDue(t.data.due) : hasTime(t.data.due) ? fmtTime(t.data.due) : ""}</span>
+              {severalCals && <span className="tc-cal"><span className="cal-swatch" style={{ background: calColor(cals, t.parentId) }} /><span className="ellipsis">{cals.find((c) => c.id === t.parentId)?.data.name}</span></span>}
             </div>
-          ))}
+          </React.Fragment>))}
         </div>
         {cur && !phone && (
           <div className="task-detail">
@@ -847,7 +862,7 @@ export function TasksTab() {
               <button className="btn" onClick={() => toggleDone(cur)}>{cur.data.completed ? "Mark Not Completed" : "Mark Completed"}</button>
               <button className="btn" onClick={() => app.openDialog("task", { task: cur })}>Edit</button>
               {!cur.data.parentUid && <button className="btn" onClick={() => addSub(cur)}><Plus size={14} /> Sub-task</button>}
-              <button className="btn danger" onClick={async () => { await api.deleteRecord(cur.id); setSel(null); load(); }}><Trash2 size={14} /></button>
+              <button className="btn danger" title="Delete" onClick={async () => { await deleteTask(app, cur, kidsOf(cur)); setSel(null); load(); }}><Trash2 size={14} /></button>
             </div>
           </div>
         )}

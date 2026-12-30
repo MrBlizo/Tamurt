@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -25,6 +26,14 @@ class MailService : Service() {
   override fun onCreate() {
     super.onCreate()
     Notifier.init(this)
+    registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON)) // sent by Android alone
+  }
+
+  /** Somebody picks the phone up: what came in meanwhile is there at once. */
+  private val screen = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, i: Intent) {
+      thread(name = "screen-on") { try { Native.nudge() } catch (_: Throwable) {} }
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -37,6 +46,7 @@ class MailService : Service() {
   }
 
   override fun onDestroy() {
+    try { unregisterReceiver(screen) } catch (_: IllegalArgumentException) {}
     MailAlarm.stop(this)
     super.onDestroy()
   }

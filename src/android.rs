@@ -130,6 +130,11 @@ pub fn stay_awake(ms: i64) {
     let _ = with_notifier(|env, class| env.call_static_method(class, "awake", "(J)V", &[JValue::Long(ms)]).map(|_| ()));
 }
 
+/// Whether somebody is using the phone now (its screen is on, and it isn't saving its battery).
+pub fn in_use() -> bool {
+    with_notifier(|env, class| env.call_static_method(class, "inUse", "()Z", &[])?.z()).unwrap_or(false)
+}
+
 /// {"free": may run in the background, "xiaomi", "clock24"}
 pub fn phone() -> Option<serde_json::Value> {
     let s: String = with_notifier(|env, class| {

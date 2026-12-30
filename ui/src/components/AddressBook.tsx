@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Cloud, MoreVertical, ArrowLeft, BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Upload, Download, Plus, Phone, Building2, Cake, Globe, StickyNote, X, BookPlus } from "lucide-react";
+import { Cloud, MoreVertical, ArrowLeft, BookUser, UserPlus, Users, Search, Star, Pencil, Trash2, Mail, Plus, Phone, Building2, Cake, Globe, StickyNote, X, MoreHorizontal } from "lucide-react";
 import { api, errText, Rec } from "../api";
 import { useApp } from "../store";
 import { avatarColor, downloadText, initials, parseVcards, pickFile, toVcard, usePhone, useWide } from "../util";
-import { EmptyState, Fab } from "./Phone";
+import { EmptyState, EnvelopeArt, Fab } from "./Phone";
 import { Field, Toggle } from "./Dialog";
 import { useMailActions } from "../mailActions";
-import { menuAt, showMenu } from "./Menu";
+import { MenuItem, menuAt, showMenu } from "./Menu";
 import { PersonPanel } from "./Person";
 
 export interface Contact {
@@ -163,6 +163,16 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
   const newContact = () => { setEditBook(defaultBook); setEditing({ data: { ...blank } }); };
   const newList = () => setListEdit({ id: 0, kind: "list", parentId: defaultBook, data: { name: "", nickname: "", description: "", members: [] } });
   const newBook = () => app.openDialog("prompt", { title: "New Address Book", label: "Name", okLabel: "Create", onOk: async (n: string) => { await api.saveRecord({ id: 0, kind: "book", parentId: 0, data: { name: n, kind: "personal" } }); load(); } });
+  const more = (): MenuItem[] => [
+    { label: "New list", onClick: newList },
+    { label: "New address book", onClick: newBook },
+    { separator: true },
+    { label: "Import contacts (vCard)", onClick: importVcf },
+    { label: "Export contacts", onClick: exportVcf },
+    { separator: true },
+    ...([["name", "Sort by name"], ["email", "Sort by email"], ["org", "Sort by organization"]] as const).map(([k, l]) => ({ label: l, checked: sort === k, radio: true, onClick: () => setSort(k) })),
+  ];
+  const bookName = book === "all" ? "Contacts" : book === "fav" ? "Favorites" : book.startsWith("l:") ? currentList?.data.name : books.find((b) => `b:${b.id}` === book)?.data.name;
   return (
     <div className={"ab-tab" + (detail ? " has-detail" : "")}>
       {phone && (!detail || wide) && (
@@ -171,29 +181,14 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
             <span className="m3-icon"><Search size={20} /></span>
             <input placeholder="Search contacts" value={q} onChange={(e) => setQ(e.target.value)} />
             {q ? <button className="m3-icon" title="Clear" onClick={() => setQ("")}><X size={20} /></button>
-              : <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, [
-                { label: "New list", onClick: newList },
-                { label: "New address book", onClick: newBook },
-                { separator: true },
-                { label: "Import contacts (vCard)", onClick: importVcf },
-                { label: "Export contacts", onClick: exportVcf },
-                { separator: true },
-                ...([["name", "Sort by name"], ["email", "Sort by email"], ["org", "Sort by organization"]] as const).map(([k, l]) => ({ label: l, checked: sort === k, radio: true, onClick: () => setSort(k as any) })),
-              ])}><MoreVertical size={20} /></button>}
+              : <button className="m3-icon" title="More" onClick={(e) => menuAt(e.currentTarget, more())}><MoreVertical size={20} /></button>}
           </div>
         </div>
       )}
       {phone && (!detail || wide) && <Fab icon={<UserPlus size={22} />} label="New contact" onClick={newContact} />}
-      <div className="ab-toolbar">
-        <button className="btn primary" onClick={() => { setEditBook(defaultBook); setEditing({ data: { ...blank } }); }}><UserPlus size={15} /> New Contact</button>
-        <button className="btn" onClick={() => setListEdit({ id: 0, kind: "list", parentId: defaultBook, data: { name: "", nickname: "", description: "", members: [] } })}><Users size={15} /> New List</button>
-        <button className="btn" onClick={() => app.openDialog("prompt", { title: "New Address Book", label: "Name", okLabel: "Create", onOk: async (n: string) => { await api.saveRecord({ id: 0, kind: "book", parentId: 0, data: { name: n, kind: "personal" } }); load(); } })}><BookPlus size={15} /> New Address Book</button>
-        <span className="tb-sep" />
-        <button className="btn" onClick={importVcf}><Upload size={15} /> Import</button>
-        <button className="btn" onClick={exportVcf}><Download size={15} /> Export</button>
-      </div>
       <div className="ab-body">
         <aside className="ab-books">
+          {!phone && <button className="btn primary note-new" title="Add a contact" onClick={newContact}><UserPlus size={17} /> New contact</button>}
           {bookItem("all", "All Address Books", <BookUser size={16} />, contacts.length)}
           {bookItem("fav", "Favorites", <Star size={16} />, contacts.filter((c) => c.data.favorite).length)}
           {books.map((b) => (
@@ -212,16 +207,15 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
           ))}
         </aside>
         <section className="ab-list">
+          {!phone && <div className="list-head"><div className="list-title"><h1 className="ellipsis">{bookName}</h1><span className="list-unread">{shown.length ? shown.length.toLocaleString() : ""}</span></div>
+            <button className="icon-btn" title="More" aria-label="More" onClick={(e) => menuAt(e.currentTarget, more())}><MoreHorizontal size={18} /></button></div>}
           <div className="ab-search">
             <Search size={14} />
             <input placeholder="Search contacts" value={q} onChange={(e) => setQ(e.target.value)} />
             {q && <button className="icon-btn tiny" onClick={() => setQ("")}><X size={12} /></button>}
-            <select value={sort} onChange={(e) => setSort(e.target.value as any)} title="Sort by">
-              <option value="name">Name</option><option value="email">Email</option><option value="org">Organization</option>
-            </select>
           </div>
           <div className="ab-cards">
-            {shown.length === 0 && (phone ? <EmptyState title={q ? "No matches" : "No contacts yet"} text={q ? "Try another name or address." : "People you write to are added here, or tap New contact."} /> : <div className="empty-note">No contacts found.</div>)}
+            {shown.length === 0 && (phone ? <EmptyState title={q ? "No matches" : "No contacts yet"} text={q ? "Try another name or address." : "People you write to are added here, or tap New contact."} /> : <div className="empty-note">{q ? "No contact matches." : "No contacts here yet."}</div>)}
             {shown.map((c, i) => (
               <React.Fragment key={c.id}>
               {phone && sort === "name" && letterOf(c) !== (i ? letterOf(shown[i - 1]) : "") && <div className="m3-letter">{letterOf(c)}</div>}
@@ -245,7 +239,6 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
               </React.Fragment>
             ))}
           </div>
-          <div className="ab-count muted small">{shown.length} contact{shown.length === 1 ? "" : "s"}</div>
         </section>
         <section className="ab-detail">
           <button className="btn phone-only ab-back" onClick={() => { setSel(null); setEditing(null); setListEdit(null); if (book.startsWith("l:")) { setBook("all"); setSelList(null); } }}><ArrowLeft size={15} /> Contacts</button>
@@ -294,7 +287,7 @@ export function AddressBookTab({ params }: { params?: { contact?: number } }) {
               {current.data.email && <PersonPanel address={current.data.email} />}
             </div>
           ) : (
-            <div className="empty-reader"><BookUser size={46} className="muted" /><p className="muted">Select a contact to see the details.</p></div>
+            <div className="empty-reader"><EnvelopeArt /><p>Select a contact to see the details.</p></div>
           )}
         </section>
       </div>

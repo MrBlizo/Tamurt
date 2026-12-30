@@ -19,6 +19,15 @@
 - App lock with a PIN, Windows Hello or your fingerprint; OpenPGP and S/MIME; import from Thunderbird and Outlook
 - Android: Material design, widgets, tablets, swipe actions, Share to Tamurt, instant mail
 
+### New in 3.0.2
+- **Gmail, faster still.** Gmail often says that there is new mail only 5 to 20 seconds after it came in, so Tamurt now also asks every few seconds. On a phone it does that while the screen is on.
+- **A calmer mail list.** How close the emails stand is now chosen in Settings > Look and layout only, and folders like Sent and Trash no longer count unread copies.
+- **Tasks** are grouped by day, with the late ones on top.
+- **Contacts** looks like the other pages: a new button, one search box, and the rest in one menu.
+- The Trash, junk mail, mailing lists and hidden pictures share one clear kind of notice.
+- Right-click an event in the Day, Week and Agenda views too.
+- Fixed: the small trash button on the Tasks page left a planned task's place in the calendar.
+
 ### New in 3.0.1
 **New mail and notifications, much faster**
 - Tamurt now listens to each Inbox on a connection of its own and fetches a new email over that same connection. Before, it could be busy going through your other folders while new mail waited.

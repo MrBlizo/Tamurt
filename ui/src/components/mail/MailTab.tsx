@@ -1,9 +1,9 @@
 import { LEVEL, useBack } from "../../back";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowLeft, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, MoreVertical, MoreHorizontal, X, Layers, UserPlus, UserCog, Settings as Gear } from "lucide-react";
+import { Archive, ArrowLeft, Forward, Mail, MailOpen, Menu as MenuIcon, Pencil, Reply, ReplyAll, Trash2, MoreVertical, MoreHorizontal, X, Layers, UserPlus, UserCog, Settings as Gear, Flame, Send } from "lucide-react";
 import { isAndroid, accountColor, initials, usePhone, useWide } from "../../util";
 import { LateMailCard } from "../Background";
-import { Drawer, EmptyState, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
+import { Drawer, EmptyState, EnvelopeArt, Fab, PhoneTopBar, PullToRefresh, Sheet, SPRING, useScrollingDown } from "../Phone";
 import { AnimatePresence, motion } from "motion/react";
 import { Logo } from "../Logo";
 import { api, MsgHeader } from "../../api";
@@ -29,6 +29,11 @@ export function useDensity() {
   const app = useApp();
   return [app.setting<string>("app.density"), (v: string) => { app.setSetting("app.density", v); app.setSetting("view.previewLines", v === "relaxed" ? 2 : 0); }] as const;
 }
+/** What a folder like the Trash is about, above its emails, with the one thing to do there. */
+function FolderBanner({ icon, title, text, children }: { icon: React.ReactNode; title: string; text: string; children: React.ReactNode }) {
+  return <div className="folder-banner"><span className="fb-ic">{icon}</span><span className="fb-words"><b>{title}</b><small>{text}</small></span>{children}</div>;
+}
+
 export const DENSITIES: [string, string][] = [["compact", "Compact"], ["normal", "Normal"], ["relaxed", "Roomy"]];
 
 export function MailTab({ tabId, active, params }: { tabId: string; active: boolean; params?: any }) {
@@ -63,7 +68,6 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   const collapseAll = () => setCollapsed(collapsedByDefault ? new Set() : new Set(msgs.map((m) => m.threadId)));
   const threaded = app.setting<boolean>("view.threaded");
   const newestFirst = app.setting<boolean>("view.newestFirst") !== false;
-  const [density, setDensity] = useDensity();
   const sortKey = app.setting<string>("view.sortKey");
   const sortDir = app.setting<string>("view.sortDir");
   const showFolderPane = app.setting<boolean>("view.folderPane");
@@ -482,8 +486,6 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   const setFolder = (on: boolean) => app.setSetting("view.folderPane", on);
   const viewMenu = (): MenuItem[] => [
-    ...DENSITIES.map(([k, l]) => ({ label: l, checked: density === k, radio: true, onClick: () => setDensity(k) })),
-    { separator: true },
     { label: "Select All", shortcut: "Ctrl+A", onClick: does.selectAll },
     { label: "Quick Filter", shortcut: "Ctrl+Shift+K", checked: qf.open, onClick: () => setQf((q) => ({ ...q, open: !q.open })) },
     { separator: true },
@@ -524,6 +526,19 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
 
   const allPicked = rows.length > 0 && rows.every((r) => selected.has(r.m.id));
   const roleOf = (m: MsgHeader | null) => (m && app.folders.find((f) => f.id === m.folderId)?.role) || "";
+  const banner = total === 0 ? null : <>
+      {(role === "trash" || role === "junk") && (
+        <FolderBanner icon={role === "trash" ? <Trash2 size={17} /> : <Flame size={17} />} title={`${total.toLocaleString()} ${role === "trash" ? "deleted" : "junk"} email${total === 1 ? "" : "s"}`}
+          text={role === "trash" ? "To keep one, move it to another folder." : "Not junk? Open it and choose Not Junk."}>
+          <button className="btn small away" onClick={() => app.openDialog("confirm", { title: role === "trash" ? "Empty Trash" : "Empty Junk", text: `Permanently delete ${total === 1 ? "this email" : `these ${total.toLocaleString()} emails`}?`, okLabel: "Delete All", danger: true, onOk: async () => { for (const id of folderIds) await api.emptyFolder(id); app.invalidate(); } })}>{role === "trash" ? "Empty Trash" : "Delete All Junk"}</button>
+        </FolderBanner>
+      )}
+      {role === "outbox" && (
+        <FolderBanner icon={<Send size={16} />} title={`${total} email${total === 1 ? "" : "s"} not sent yet`} text="They go out as soon as there is a connection.">
+          <button className="btn small primary" onClick={async () => { const r = await api.sendOutbox(); r.errors.forEach((x) => app.toast(x, "error")); if (r.sent) app.toast(`${r.sent} message(s) sent`, "ok"); app.invalidate(); }}>Send now</button>
+        </FolderBanner>
+      )}
+  </>;
   const list = (
     <div className="thread-pane">
       {!phone && (
@@ -537,24 +552,13 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
             <span className="list-unread" title={`${total.toLocaleString()} messages`}>{unread ? `${unread.toLocaleString()} unread` : total ? "All read" : ""}</span></div>
           </>}
           {hs.length > 1 && <span className="grow" />}
-          {hs.length < 2 && showFolderPane && <div className="seg density-seg" role="group" aria-label="How much of each email to show">{DENSITIES.map(([k, l]) => <button key={k} className={density === k ? "on" : ""} aria-pressed={density === k} onClick={() => setDensity(k)}>{l}</button>)}</div>}
           <button className="icon-btn" title="Message list options" aria-label="Message list options" onClick={(e) => menuAt(e.currentTarget, viewMenu())}><MoreHorizontal size={18} /></button>
           {!showFolderPane && <NewMessage accountId={folder?.accountId} onManage={(id) => selectFolder(`f:${id}`)} />}
         </div>
       )}
       {!phone && !showMsgPane && hs.length > 0 && <ActionBar targets={actHeaders()} single={single} role={roleOf(single)} />}
       {qf.open && <QuickFilterBar qf={qf} setQf={setQf} count={filtered.length} />}
-      {(role === "trash" || role === "junk") && total > 0 && (
-        <div className="folder-banner">
-          {role === "trash" ? "Messages in the Trash can be restored by moving them to another folder." : "Messages here were marked as junk."}
-          <button className="btn small" onClick={() => app.openDialog("confirm", { title: role === "trash" ? "Empty Trash" : "Empty Junk", text: `Permanently delete ${total} messages?`, okLabel: "Delete All", danger: true, onOk: async () => { for (const id of folderIds) await api.emptyFolder(id); app.invalidate(); } })}>{role === "trash" ? "Empty Trash" : "Delete All Junk"}</button>
-        </div>
-      )}
-      {role === "outbox" && total > 0 && (
-        <div className="folder-banner">{total} unsent message{total === 1 ? "" : "s"} waiting.
-          <button className="btn small" onClick={async () => { const r = await api.sendOutbox(); r.errors.forEach((x) => app.toast(x, "error")); if (r.sent) app.toast(`${r.sent} message(s) sent`, "ok"); app.invalidate(); }}>Send Unsent Messages</button>
-        </div>
-      )}
+      {!phone && banner}
       {phone && role === "inbox" && !picking && <LateMailCard />}
       <MessageList
         rows={rows} selected={selected} focusId={focusId} folder={folder} sentLike={sentLike} mode={listMode}
@@ -562,14 +566,14 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
           if (phone && picking) { selectRow(r.m.id, { ctrlKey: true }); return; }
           selectRow(r.m.id, e); if (phone && !e.ctrlKey && !e.shiftKey && !e.metaKey) setPhonePane("message");
         }} onRowDouble={openRow} onContext={ctxMenu} onToggleThread={toggleThread}
-        phone={phone ? { title, unread, picking, two: wide, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
+        phone={phone ? { title, unread, under: banner, picking, two: wide, onArchive: (m) => actions.archive([m]), onLongPress: startPicking } : undefined}
         onStar={(m) => actions.star([m])} onRead={(m) => actions.read([m])} onJunk={(m) => actions.junk([m], !m.junk)}
         dragHeaders={actHeaders}
         listKey={`${folderKey}|${activeCat}`}
         categories={categories} category={activeCat} onCategory={(c) => { setCategory(c); setSelected(new Set()); }}
         onCheck={(id) => { selectRow(id, { ctrlKey: true }); }}
         onDelete={(m) => actions.del(selected.has(m.id) ? actHeaders() : [m])}
-        emptyText={qf.text || qf.unread || qf.starred || qf.tags.length || qf.attachment || qf.contact ? "No messages match your filters." : "This folder is empty."}
+        emptyText={qf.text || qf.unread || qf.starred || qf.tags.length || qf.attachment || qf.contact ? "No messages match your filters." : ({ trash: "The Trash is empty", junk: "No junk", drafts: "No drafts", outbox: "Nothing is waiting to be sent" } as Record<string, string>)[role] || "Nothing here yet"}
       />
     </div>
   );
@@ -581,9 +585,8 @@ export function MailTab({ tabId, active, params }: { tabId: string; active: bool
   ) : (
     <div className="msg-pane empty">
       <div className="empty-reader">
-        <div className="empty-art" />
+        <EnvelopeArt />
         <p>{total ? "Select a message to read it." : "Nothing here yet."}</p>
-        {acc && acc.kind !== "local" && <p className="muted small">{acc.email}</p>}
       </div>
     </div>
   );

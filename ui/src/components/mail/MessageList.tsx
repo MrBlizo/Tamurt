@@ -6,7 +6,7 @@ import { useApp } from "../../store";
 import { fmtDate, fmtSize, initials, avatarColor, nameOf, accountColor } from "../../util";
 import { MenuItem, menuAt, showMenu } from "../Menu";
 import { whenText } from "../Productivity";
-import { EmptyState, SPRING, SwipeRow } from "../Phone";
+import { EmptyState, EnvelopeArt, SPRING, SwipeRow } from "../Phone";
 import { motion } from "motion/react";
 import { calm, folded, origin } from "../../motion";
 
@@ -218,7 +218,7 @@ export function MessageList(props: {
   listKey: string;
   categories: { key: string; label: string; count: number; unread: number }[]; category: string; onCategory: (c: string) => void;
   /** on a phone: the folder's name, selection mode, and the swipe actions */
-  phone?: { title: string; unread: number; picking: boolean; two?: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
+  phone?: { title: string; unread: number; under?: React.ReactNode; picking: boolean; two?: boolean; onArchive: (m: MsgHeader) => void; onLongPress: (id: number) => void };
 }) {
   const app = useApp();
   const columns = app.setting<string[]>("view.columns");
@@ -453,11 +453,12 @@ export function MessageList(props: {
             <button className="m3-icon small" title={`Sort: ${sortLabel}`} onClick={(e) => menuAt(e.currentTarget, sortMenu())}>{sortDir === "asc" ? <ArrowUp size={20} /> : <ArrowDown size={20} />}</button>
           </div>
         )}
+        {props.phone?.under}
         {(!props.phone || props.categories.length > 1) && catTabs}
         <div className="msg-list cards" ref={bodyRef} tabIndex={0} role="listbox" aria-label="Messages" aria-multiselectable>
           {props.rows.length === 0 && (props.phone
             ? <EmptyState title={props.emptyText.startsWith("No messages match") ? "No matches" : `Nothing in ${props.phone.title}`} text={props.emptyText.startsWith("No messages match") ? "Try other words or clear the filter." : "Pull down to check for new mail."} />
-            : <div className="empty-list">{props.emptyText}</div>)}
+            : <div className="empty-list"><EnvelopeArt /><p>{props.emptyText}</p></div>)}
           <div style={{ height: padTop }} />
           {lead && lead.kind === "g" && <div className="ol-group floating" style={{ marginBottom: -sizes.group }}>{lead.label}</div>}
           {shown.map((it) => {

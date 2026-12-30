@@ -256,7 +256,7 @@ def sending(app, ctx):
 
     app.ok("T.key('n', {ctrlKey: true}, document.body); " + write_compose(me, "E2E from the Outbox", "Queued first.") +
            "T.click(T.all('.compose-win .split-arrow')[0]); await T.menu('Send Later'); await T.sleep(1000); return !T.all('.compose-win').length", "Send Later puts the email in the Outbox")
-    app.ok(go_folder("Outbox") + "await T.wait('.card-row', 'E2E from the Outbox'); T.click('button', 'Send Unsent Messages'); await T.sleep(2000); return true", "Send Unsent Messages")
+    app.ok(go_folder("Outbox") + "await T.wait('.card-row', 'E2E from the Outbox'); T.click('button', 'Send now'); await T.sleep(2000); return true", "Send now in the Outbox")
     check(smtp_got(ctx, lambda m, to: m["Subject"] == "E2E from the Outbox") is not None, "the Outbox email is sent")
 
     app.ok("T.key('n', {ctrlKey: true}, document.body); " + write_compose(me, "E2E scheduled", "Sent at a set time.") + """
@@ -305,21 +305,21 @@ FIELD = "const f = (label, v) => T.set(T.all('.dialog .field, .ab-detail .field,
 
 
 def address_book(app, ctx):
-    app.ok("T.key('2', {ctrlKey: true}, document.body); await T.wait('.ab-toolbar'); return true", "Ctrl+2 opens the Address Book")
-    app.ok("T.click('.ab-toolbar button', 'New Contact'); await T.wait('.ab-detail .field'); " + FIELD + """
+    app.ok("T.key('2', {ctrlKey: true}, document.body); await T.wait('.ab-list'); return true", "Ctrl+2 opens the Address Book")
+    app.ok("T.click('.ab-books button', 'New contact'); await T.wait('.ab-detail .field'); " + FIELD + """
               f('First name', 'Matthias'); f('Last name', 'Arenz'); f('Primary email', 'arenz@unibe.example');
               T.click('.ab-detail button', 'Save'); await T.sleep(1000); return !!T.all('.ab-card', 'Arenz').length""", "New Contact")
     app.ok("T.set('.ab-search input', 'arenz'); await T.sleep(400); const n = T.all('.ab-card').length; T.set('.ab-search input', ''); await T.sleep(300); return n === 1", "searching contacts")
     app.ok("T.dbl('.ab-card', 'Arenz'); await T.wait('.ab-detail .field'); " + FIELD + """ f('Organization', 'University of Bern');
               T.click('.ab-detail button', 'Save'); await T.sleep(1000); T.click('.ab-card', 'Arenz'); await T.sleep(400); return T.text().includes('University of Bern')""", "editing a contact")
     app.ok("T.rclick('.ab-card', 'Arenz'); await T.menu('Add to Favorites'); await T.sleep(600); return !!T.all('.ab-card', 'Arenz')[0].querySelector('.fav-mark')", "Add to Favorites")
-    app.ok("T.click('.ab-toolbar button', 'New List'); await T.wait('.ab-detail .field'); " + FIELD + """ f('List name', 'PhD group');
+    app.ok("T.click('.ab-list .list-head .icon-btn'); await T.menu('New list'); await T.wait('.ab-detail .field'); " + FIELD + """ f('List name', 'PhD group');
               T.click('.ab-detail button', 'Save'); await T.sleep(1000); return T.text().includes('PhD group')""", "New List")
     app.ok("T.rclick('.ab-card', 'Arenz'); await T.menu('Add to List'); await T.menu('PhD group'); await T.sleep(600); return true", "Add to List")
-    app.ok("""T.click('.ab-toolbar button', 'New Address Book'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'Work');
+    app.ok("""T.click('.ab-list .list-head .icon-btn'); await T.menu('New address book'); await T.wait('.dialog'); T.set(T.all('.dialog input')[0], 'Work');
               T.click('.dialog-footer .btn.primary'); await T.sleep(1000); return T.all('.ab-books', 'Work').length > 0""", "New Address Book")
     app.ok("T.click('.ab-card', 'Arenz'); await T.sleep(300); T.click('.ab-detail button', 'Write'); await T.wait('.compose-win'); await T.sleep(300); const ok = T.all('.compose-win', 'Arenz').length > 0; " + CLOSE_COMPOSE + "return ok", "Write from a contact")
-    app.ok("T.click('.ab-toolbar button', 'New Contact'); await T.wait('.ab-detail .field'); " + FIELD + """
+    app.ok("T.click('.ab-books button', 'New contact'); await T.wait('.ab-detail .field'); " + FIELD + """
               f('First name', 'Temp'); f('Primary email', 'temp@example.org'); T.click('.ab-detail button', 'Save'); await T.sleep(800);
               T.rclick('.ab-card', 'Temp'); await T.menu('Delete'); await T.wait('.dialog'); T.click(T.all('.dialog-footer .btn', 'Delete')[0]); await T.sleep(800);
               return !T.all('.ab-card', 'Temp').length""", "Delete a contact")
@@ -422,7 +422,7 @@ def keyboard_offline(app, ctx):
     app.ok("T.key('n', {ctrlKey: true}, document.body); " + write_compose(ctx["me"], "E2E written offline", "Queued while offline.") +
            "T.click('.compose-win .btn.primary', 'Send'); await T.sleep(2000); return !T.all('.compose-win').length", "sending while offline")
     app.ok("T.click('.top-note button', 'Go online'); await T.sleep(500); return !T.all('.top-note').length", "going online again")
-    app.ok(go_folder("Outbox") + "await T.sleep(600); if (T.all('.card-row', 'E2E written offline').length) { T.click('button', 'Send Unsent Messages'); await T.sleep(2000); } return true", "the offline email can be sent now")
+    app.ok(go_folder("Outbox") + "await T.sleep(600); if (T.all('.card-row', 'E2E written offline').length) { T.click('button', 'Send now'); await T.sleep(2000); } return true", "the offline email can be sent now")
     ctx["check"](smtp_got(ctx, lambda m, to: m["Subject"] == "E2E written offline", wait=60) is not None, "the email written offline goes out once online")
     app.ok("T.click('button[title=\"Tamurt menu\"]'); await T.sleep(400); const ok = T.all('.menu-item').length > 5; document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); await T.sleep(200); return ok", "the main menu opens")
 

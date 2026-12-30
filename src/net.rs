@@ -1985,6 +1985,27 @@ const WITH_TEXT: i64 = 400_000;
 /// How long one IDLE lasts before the server is asked whether anything was missed.
 const TURN: Duration = Duration::from_secs(if cfg!(target_os = "android") { 120 } else { 60 });
 
+/// How often a server is asked itself while it is listened to. Gmail has a new email within a
+/// second or two, but says so 5 to 20 seconds later; every other server says it at once. A phone
+/// asks only while its screen is on, so that a sleeping one can sleep.
+fn asks(acc: &Account) -> Option<Duration> {
+    #[cfg(test)]
+    if DEAF.with(|d| d.get()) {
+        return Some(Duration::from_secs(1));
+    }
+    #[cfg(target_os = "android")]
+    if !crate::android::in_use() {
+        return None;
+    }
+    is_gmail(acc).then_some(Duration::from_secs(4))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A server that never mentions new mail, for the tests.
+    pub static DEAF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Listens to an account's Inbox over one connection until it is stopped or cut, and brings in
 /// what arrives over that same connection.
 pub fn watch_inbox(conn: &Connection, acc: &Account, stop: &dyn Fn() -> bool, tell: &mut dyn FnMut(News)) -> R<()> {
@@ -2058,7 +2079,8 @@ fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validit
         return Ok(());
     }
     let mut since = next;
-    let count = |s: &mut ImapSession| s.status("INBOX", "(MESSAGES UNSEEN)").ok().map(|m| (m.exists, m.unseen));
+    let ask = |s: &mut ImapSession| s.status("INBOX", "(MESSAGES UNSEEN UIDNEXT)").ok().map(|m| (m.exists, m.unseen, m.uid_next.unwrap_or(0)));
+    let count = |s: &mut ImapSession| ask(s).map(|m| (m.0, m.1));
     let mut stood = count(s);
     let mut pushed = false;
     loop {
@@ -2074,17 +2096,43 @@ fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validit
                 _ => {}
             };
             s.take_all_unsolicited().for_each(|r| hear(&r));
-            if !new.get() && !old.get() {
+            let (began, nudged) = (std::time::Instant::now(), nudges());
+            while !new.get() && !old.get() {
+                let every = asks(acc);
                 let outcome = s
                     .idle()
-                    .timeout(TURN)
+                    .timeout(every.unwrap_or(TURN))
                     .keepalive(false)
                     .wait_while(|r| {
+                        #[cfg(test)]
+                        if DEAF.with(|d| d.get()) {
+                            return true;
+                        }
                         let more = !matches!(r, U::Exists(_) | U::Expunge(_) | U::Fetch { .. } | U::Vanished { .. });
                         hear(&r);
                         more
                     })
                     .map_err(err)?;
+                if every.is_some() && outcome == WaitOutcome::TimedOut && nudged == nudges() && began.elapsed() < TURN {
+                    // a short question in between: are there new numbers, or did something go?
+                    if over() {
+                        return Ok(());
+                    }
+                    let Some(now) = ask(s) else { break };
+                    if now.2 > since {
+                        // looked at afresh: the view this connection has may be as late as the signal
+                        s.select("INBOX").map_err(err)?;
+                        s.take_all_unsolicited().for_each(drop);
+                        take_new(conn, acc, s, fid, &mut since, false, tell)?;
+                        // one that a filter on the server took away at once isn't asked for again
+                        since = since.max(now.2);
+                        stood = count(s);
+                    } else if stood.is_some_and(|w| w != (now.0, now.1)) {
+                        stood = Some((now.0, now.1));
+                        tell(News::Else);
+                    }
+                    continue;
+                }
                 // a sleeping phone has only a moment: hold on to it until the email is announced
                 #[cfg(target_os = "android")]
                 crate::android::stay_awake(if outcome == WaitOutcome::MailboxChanged { 45_000 } else { 15_000 });
@@ -2094,6 +2142,7 @@ fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validit
                     s.noop().map_err(err)?;
                 }
                 s.take_all_unsolicited().for_each(|r| hear(&r));
+                break;
             }
             (pushed, other) = (new.get(), old.get());
         } else {

@@ -15,7 +15,7 @@ import {
 import { Dialog } from "./Dialog";
 import { MenuItem, menuAt, showMenu } from "./Menu";
 import { exec, pickPicture, PictureBar } from "./RichText";
-import { Chip, EmptyState, Fab, Sheet, useScrollingDown } from "./Phone";
+import { EnvelopeArt, Chip, EmptyState, Fab, Sheet, useScrollingDown } from "./Phone";
 import { timeChoices, whenText } from "./Productivity";
 import { taskHome } from "./Calendar";
 
@@ -493,7 +493,7 @@ export function NotesTab({ params, active }: { params?: { sid?: string; fresh?: 
       </section>
       <div className="note-sheet">
         {open ? <NoteEditor key={open.note.sid} first={open.note} isNew={open.isNew} onGone={gone} />
-          : <div className="empty-reader"><StickyNote size={34} /><div>{notes.some((n) => !n.deleted) ? "Choose a note on the left" : "Your notes will be here"}</div><button className="btn" onClick={() => write()}><Plus size={15} /> New note</button></div>}
+          : <div className="empty-reader"><EnvelopeArt /><div>{notes.some((n) => !n.deleted) ? "Choose a note on the left" : "Your notes will be here"}</div><button className="btn" onClick={() => write()}><Plus size={15} /> New note</button></div>}
       </div>
     </div>
   );

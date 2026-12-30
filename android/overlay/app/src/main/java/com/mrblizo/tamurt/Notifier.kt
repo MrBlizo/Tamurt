@@ -371,6 +371,13 @@ object Notifier {
     }
   }
 
+  /** The screen is on and the battery isn't being saved: new mail may be asked for often. */
+  @JvmStatic
+  fun inUse(): Boolean {
+    val pm = app?.getSystemService(PowerManager::class.java) ?: return false
+    return pm.isInteractive && !pm.isPowerSaveMode
+  }
+
   /** What stands in the way of notifications that come on time, and the phone's clock, for the interface. */
   @JvmStatic
   fun phone(): String {

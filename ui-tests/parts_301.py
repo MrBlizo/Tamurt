@@ -56,6 +56,22 @@ def tasks(browser, url, mock, check, shot, errors):
     late = [x.split("\n")[0] for x in p.locator(".task-row.overdue .tc-title").all_inner_texts()]
     check("Yesterday only" in late and "9:00 - Check in" not in late, f"today's tasks aren't late yet: {late}")
     check("00:00" not in p.locator(".task-table").inner_text(), "no midnight in the list of tasks")
+    # the small trash button on the Tasks page does the same as the menu
+    p.locator(".task-row", has_text="Gate").click()
+    p.locator(".task-detail button[title='Delete']").click()
+    p.wait_for_timeout(500)
+    check(planned() == 0 and p.locator(".task-row", has_text="Gate").count() == 0, "the trash button takes a planned task away from the hours too")
+    p.locator(".toast button", has_text="Undo").last.click()
+    p.wait_for_timeout(600)
+    check(planned() == 1, "and Undo brings both back")
+    # an event has its menu in the week as well
+    p.keyboard.press("Control+3")
+    p.locator("button", has_text="Week").first.click()
+    p.locator(".ev-block", has_text="Gate").click(button="right")
+    check(p.locator(".menu-item", has_text="Duplicate").count() == 1, "right-click on an event in the week opens its menu")
+    p.locator(".menu-item", has_text="Delete").click()
+    p.wait_for_timeout(500)
+    check(planned() == 0, "and Delete there works")
     p.context.close()
 
 

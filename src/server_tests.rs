@@ -942,16 +942,29 @@ fn the_server_finds_old_mail_that_was_never_downloaded() {
 #[test]
 fn the_listening_line_brings_new_mail_at_once() {
     let (c, acc) = need_server!("listen");
+    the_line_brings_it(c, acc, false);
+}
+
+/// Gmail mentions new mail late, so it is asked every few seconds: here the server's own signal
+/// is never heard at all, and everything still arrives.
+#[test]
+fn a_server_that_is_slow_to_say_so_is_asked() {
+    let (c, acc) = need_server!("asked");
+    the_line_brings_it(c, acc, true);
+}
+
+fn the_line_brings_it(c: Connection, acc: db::Account, deaf: bool) {
     let mut a = admin(&c, &acc);
     append(&mut a, "INBOX", &mail(1, "Old"));
     sync_until_done(&c, &acc);
     // a database file, as in the app: the listener and the rounds have connections of their own
-    let path = std::env::temp_dir().join(format!("tamurt-listen-{}.db", rand::random::<u32>()));
+    let path = std::env::temp_dir().join(format!("tamurt-listen-{deaf}-{}.db", rand::random::<u32>()));
     c.execute("VACUUM INTO ?1", [path.to_string_lossy()]).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (p2, acc2, over2) = (path.clone(), acc.clone(), over.clone());
     let listener = std::thread::spawn(move || {
+        net::DEAF.with(|d| d.set(deaf));
         let c = Connection::open(&p2).unwrap();
         c.busy_timeout(Duration::from_secs(5)).unwrap();
         let _ = c.execute_batch("PRAGMA journal_mode=WAL;");
@@ -983,7 +996,7 @@ fn the_listening_line_brings_new_mail_at_once() {
         append(&mut a, "INBOX", &mail(i, &format!("New {i}")));
         let took = wait(&format!("New {i}|1|1")) - t;
         eprintln!("new mail {i} was ready after {took:?}");
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(took < Duration::from_secs(if deaf { 4 } else { 2 }), "{took:?}");
     }
     // a whole round at the same time saves nothing twice and announces nothing again
     let c2 = Connection::open(&path).unwrap();
@@ -999,7 +1012,10 @@ fn the_listening_line_brings_new_mail_at_once() {
     let t = Instant::now();
     // (another test that wakes everything up at this moment makes it connect again instead)
     match std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(20)).ok()).find(|(_, what)| what == "else") {
-        Some((at, _)) => eprintln!("a deletion elsewhere was heard of after {:?}", at - t),
+        Some((at, _)) => {
+            eprintln!("a deletion elsewhere was heard of after {:?}", at - t);
+            assert!(!deaf || at - t < Duration::from_secs(5));
+        }
         None => panic!("never heard of the deletion"),
     }
     over.store(true, std::sync::atomic::Ordering::SeqCst);

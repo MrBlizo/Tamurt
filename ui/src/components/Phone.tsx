@@ -464,14 +464,21 @@ export function Sheet({ show, children, id }: { show: boolean; children: React.R
 }
 
 /** What an empty list shows: the Tamurt mountains, a line, and maybe a hint. */
+/** Tamurt's envelope with its hills, for places with nothing to show. */
+export function EnvelopeArt() {
+  return (
+    <svg viewBox="0 0 120 84" className="m3-empty-art" aria-hidden>
+      <path d="M6 30 L34 8 L48 20 L84 2 L114 28 V74 Q114 80 108 80 H12 Q6 80 6 74 Z" fill="var(--m3-container-high, var(--sunken))" />
+      <path d="M6 30 L34 8 L48 20 L84 2 L114 28 L60 56 Z" fill="color-mix(in srgb, var(--accent) 55%, transparent)" />
+      <path d="M6 74 Q50 40 114 46 V74 Q114 80 108 80 H12 Q6 80 6 74 Z" fill="color-mix(in srgb, #e8892f 70%, transparent)" />
+    </svg>
+  );
+}
+
 export function EmptyState({ title, text }: { title: string; text?: string }) {
   return (
     <motion.div className="m3-empty" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={SOFT}>
-      <svg viewBox="0 0 120 84" className="m3-empty-art" aria-hidden>
-        <path d="M6 30 L34 8 L48 20 L84 2 L114 28 V74 Q114 80 108 80 H12 Q6 80 6 74 Z" fill="var(--m3-container-high)" />
-        <path d="M6 30 L34 8 L48 20 L84 2 L114 28 L60 56 Z" fill="color-mix(in srgb, var(--accent) 55%, transparent)" />
-        <path d="M6 74 Q50 40 114 46 V74 Q114 80 108 80 H12 Q6 80 6 74 Z" fill="color-mix(in srgb, #e8892f 70%, transparent)" />
-      </svg>
+      <EnvelopeArt />
       <div className="m3-empty-title">{title}</div>
       {text && <div className="m3-empty-text">{text}</div>}
     </motion.div>
