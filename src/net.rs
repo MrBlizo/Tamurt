@@ -2083,6 +2083,10 @@ fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validit
     let count = |s: &mut ImapSession| ask(s).map(|m| (m.0, m.1));
     let mut stood = count(s);
     let mut pushed = false;
+    // read or deleted elsewhere while this line was down
+    if stood.is_some_and(|now| last_count(acc, now).is_some_and(|was| was != now)) {
+        tell(News::Else);
+    }
     loop {
         take_new(conn, acc, s, fid, &mut since, pushed, tell)?;
         pushed = false;
@@ -2127,8 +2131,10 @@ fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validit
                         // one that a filter on the server took away at once isn't asked for again
                         since = since.max(now.2);
                         stood = count(s);
+                        last_count(acc, stood.unwrap_or(UNKNOWN));
                     } else if stood.is_some_and(|w| w != (now.0, now.1)) {
                         stood = Some((now.0, now.1));
+                        last_count(acc, (now.0, now.1));
                         tell(News::Else);
                     }
                     continue;
@@ -2156,20 +2162,37 @@ fn watch_on(conn: &Connection, acc: &Account, s: &mut ImapSession, (fid, validit
             s.noop().map_err(err)?;
         }
         if over() {
+            if other {
+                tell(News::Else); // heard, so it is told, also when the line is given up now
+            }
             return Ok(());
         }
         // Gmail mentions what was read or deleted elsewhere only minutes later: the numbers know
         if pushed {
             stood = None;
+            last_count(acc, UNKNOWN);
         } else {
             let now = count(s);
             other |= stood.is_some() && now.is_some() && now != stood;
             stood = now;
         }
+        if let Some(now) = stood {
+            last_count(acc, now);
+        }
         if other {
             tell(News::Else);
         }
     }
+}
+
+/// New mail came in and nobody counted since: whatever a new line finds, it looks.
+const UNKNOWN: (u32, Option<u32>) = (u32::MAX, None);
+
+/// Remembers how many emails, and how many unread, an Inbox had; gives what it was before.
+fn last_count(acc: &Account, now: (u32, Option<u32>)) -> Option<(u32, Option<u32>)> {
+    type Counts = std::collections::HashMap<(i64, String), (u32, Option<u32>)>;
+    static LAST: std::sync::Mutex<Option<Counts>> = std::sync::Mutex::new(None);
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert((acc.id, acc.email.clone()), now)
 }
 
 /// Saves and announces what came into the Inbox from number `since` on. `pushed`: the server

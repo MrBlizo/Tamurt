@@ -50,6 +50,9 @@ macro_rules! need_server {
     };
 }
 
+/// Waking up cuts every connection of the program: one test at a time does that.
+static WAKES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn admin(c: &Connection, acc: &Account) -> ImapSession {
     net::imap_connect(c, acc).expect("admin sign-in")
 }
@@ -683,6 +686,7 @@ fn drafts_are_kept_on_the_server() {
 #[test]
 fn waking_up_ends_a_dead_wait_at_once() {
     let (c, acc) = need_server!("wake");
+    let _one = WAKES.lock().unwrap_or_else(|e| e.into_inner());
     sync_until_done(&c, &acc);
     let path = c.path().unwrap().to_string();
     let acc2 = acc.clone();
@@ -1017,6 +1021,18 @@ fn the_line_brings_it(c: Connection, acc: db::Account, deaf: bool) {
             assert!(!deaf || at - t < Duration::from_secs(5));
         }
         None => panic!("never heard of the deletion"),
+    }
+    // and deleted at the moment the line is being made again
+    let _one = WAKES.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..2 {
+        while rx.recv_timeout(Duration::from_millis(1500)).is_ok() {}
+        // (one more came in since: the number is the same as when the line was made)
+        append(&mut a, "INBOX", &mail(50, "One more"));
+        wait("One more|1|1");
+        net::wake_all();
+        a.store("1", "+FLAGS (\\Deleted)").unwrap();
+        a.expunge().unwrap();
+        assert!(std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(20)).ok()).any(|(_, what)| what == "else"), "missed while connecting again");
     }
     over.store(true, std::sync::atomic::Ordering::SeqCst);
     while !listener.is_finished() {
