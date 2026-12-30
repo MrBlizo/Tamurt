@@ -153,7 +153,7 @@
   display: flex; flex-direction: column; overflow-y: auto; padding: 8px 12px 24px; box-shadow: 8px 0 32px rgba(0,0,0,.25); touch-action: pan-y; }
 .phone-ui .m3-drawer-head { display: flex; align-items: center; gap: 12px; font-size: 22px; padding: 20px 16px 16px; color: var(--text); font-weight: 500; }
 .phone-ui .m3-drawer .folder-pane { width: auto !important; border: 0; background: none; padding: 0; }
-.phone-ui .m3-drawer .folder-pane-header { position: absolute; top: 16px; right: 12px; padding: 0; border: 0; background: none; }
+.phone-ui .m3-drawer .folder-pane-header { position: absolute; top: 24px; right: 12px; padding: 0; border: 0; background: none; }
 .phone-ui .m3-drawer .new-msg { display: none; }
 .phone-ui .m3-drawer .folder-row { min-height: 52px; border-radius: 26px; padding-left: 16px; font-size: 15px; gap: 12px; }
 .phone-ui .m3-drawer .folder-row svg { width: 20px; height: 20px; }
@@ -650,10 +650,10 @@
 .phone-ui .td-none { font-size: 15px; }
 .td-agenda { padding: 14px 16px 18px; } .td-agenda ol { list-style: none; margin: 0; padding: 0; }
 .td-agenda li button { width: 100%; display: flex; align-items: stretch; gap: 12px; border: 0; background: none; padding: 9px 0; text-align: left; color: var(--text); font-size: 16px; min-height: 58px; }
-.td-agenda time { min-width: 62px; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; } .td-agenda small { display: block; font-size: 14px; color: var(--muted); }
+.td-agenda time { min-width: 5.2em; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; } .td-agenda small { display: block; font-size: 14px; color: var(--muted); }
 .td-agenda i { width: 4px; border-radius: 2px; flex: none; } .td-agenda li span { flex: 1; min-width: 0; } .td-agenda b { display: block; font-weight: 500; }
 .td-agenda li.past { opacity: .55; } .td-agenda li.on button { background: var(--m3-container); border-radius: 16px; padding: 12px 14px; margin: 4px -14px; width: calc(100% + 28px); }
-.td-agenda li.gap { padding: 5px 0 5px 90px; color: var(--muted); font-size: 14px; }
+.td-agenda li.gap { padding: 5px 0 5px 100px; color: var(--muted); font-size: 14px; }
 .phone-ui.wide .today-page { padding-bottom: 24px; } .phone-ui.wide .td-cols { gap: 28px; padding: 22px 24px; grid-template-columns: minmax(280px, 1.1fr) minmax(290px, 1fr); }
 .phone-ui .quick-add.in-tasks { margin: 0 16px 8px; border-radius: 26px; background: var(--m3-container-high); border: 0; padding: 4px 8px 4px 18px; }
 .phone-ui .quick-add.dt-add { display: block; }
