@@ -127,6 +127,8 @@ jobs:
     permissions:
       actions: read
       contents: read
+    # a virtual phone that hangs must not hold the runner for hours
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
