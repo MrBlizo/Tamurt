@@ -5274,7 +5274,7 @@ dependencies = [
 
 [[package]]
 name = "tamurt"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

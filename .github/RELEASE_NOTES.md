@@ -1,9 +1,9 @@
-**Tamurt 3.0.1.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
+**Tamurt 3.0.2.** Mail, contacts, calendar, tasks and notes in one app, for Windows and Android.
 
 ### Download
-- **Windows 10/11:** `Tamurt_3.0.1_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
+- **Windows 10/11:** `Tamurt_3.0.2_x64-setup.exe` (no admin rights needed). Already installed? Tamurt updates itself.
 - **Microsoft Store:** [get Tamurt from the Store](https://apps.microsoft.com/detail/9PMQDTLJNLTZ).
-- **Android 7+:** `Tamurt-3.0.1-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
+- **Android 7+:** `Tamurt-3.0.2-android.apk`. Open it on your phone; Android asks once to allow installs from your browser.
 
 ### What's in it
 - A Today page that puts your meetings, tasks, emails and notes together
